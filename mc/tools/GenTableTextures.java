@@ -1,28 +1,35 @@
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.util.Random;
 
 import javax.imageio.ImageIO;
 
+import mahjong.mc.layout.TableGeom;
+
 /**
- * 生成牌桌贴图。产出直接写进 {@code src/main/resources/assets/mahjong/textures/block/}。
+ * 生成牌桌贴图。
  *
- * <p>两张：</p>
+ * <h2>为什么不手画分区</h2>
+ * <p>桌面上的手牌带 / 副露区 / 牌河 / 牌墙环，<b>全部由 {@link TableGeom} 的常量算出来</b>，
+ * 和 {@code Layout} 用的是同一份数字。改任何一个尺寸，重跑 {@code gen-textures.bat}
+ * 贴图就跟着变 —— <b>贴图和布局在结构上不可能对不上</b>。</p>
+ *
+ * <h2>分区是怎么定的</h2>
+ * <p>桌面上的"半径"是<b>切比雪夫距离</b> {@code max(|x|,|z|)}，所以每一层是一个同心方环。
+ * 但牌河和手牌带不是整圈，是<b>每个座位一段</b>（宽 6 列 / 14 格位），
+ * 所以还要把坐标转到座位坐标系里判断。</p>
+ *
+ * <p>产出到 {@code src/main/resources/assets/mahjong/textures/block/}：</p>
  * <ul>
- *   <li>{@code table_top.png} 256×256 —— 整个 2×2 桌面一张图：木框 + 金线 + 绒布 + 中央暗纹</li>
- *   <li>{@code table_wood.png} 64×64 —— 木料，给侧板 / 裙板 / 桌腿用</li>
+ *   <li>{@code table_top.png} 256×256 —— 整个 2×2 桌面</li>
+ *   <li>{@code table_wood.png} 64×64 —— 木料（侧板 / 裙板 / 桌腿）</li>
  * </ul>
- *
- * <p>木框宽度必须和 {@code TableGeom} 的布局对齐：桌面 2.0 格 = 256 px，
- * 所以 130.9 px/格；牌最外沿在 0.913 格，框从 0.913 到 1.0，正好 11 px。</p>
- *
- * <p>跑法：{@code gen-textures.bat}（在 mc/ 目录下）。</p>
  */
 public final class GenTableTextures {
 
     private static final int TOP = 256;
     private static final int WOOD = 64;
-    private static final int FRAME = 11;
+    /** 每格多少像素。 */
+    private static final double PX_PER_BLOCK = TOP / TableGeom.TABLE_SIZE;
 
     // ---- 木料 ----
     private static final int W_DARK = 0x3A2414;
@@ -34,9 +41,20 @@ public final class GenTableTextures {
     private static final int GOLD_HI = 0xE8CE94;
 
     // ---- 绒布 ----
-    private static final int F_DARK = 0x154438;
-    private static final int F_MID = 0x1D5A4C;
-    private static final int F_LIGHT = 0x2C7564;
+    private static final int F_MID = 0x1E5E4F;
+
+    // 分区编号
+    private static final byte Z_EMPTY = 0;
+    private static final byte Z_CENTER = 1;
+    private static final byte Z_WALL = 2;
+    private static final byte Z_RIVER = 3;
+    private static final byte Z_BAND = 4;
+    private static final byte Z_RIM = 5;
+
+    /** 手牌带的名义半宽（14 格位）。 */
+    private static final double HAND_HALF = TableGeom.HAND_SPAN / 2;
+    /** 牌河的名义半宽（6 列）。 */
+    private static final double RIVER_HALF = TableGeom.RIVER_COLS * TableGeom.TILE_W / 2;
 
     private GenTableTextures() {
     }
@@ -49,76 +67,219 @@ public final class GenTableTextures {
         ImageIO.write(top(), "PNG", new File(dir, "table_top.png"));
         ImageIO.write(wood(), "PNG", new File(dir, "table_wood.png"));
         System.out.println("写出 table_top.png (256x256) 与 table_wood.png (64x64) 到 " + dir.getAbsolutePath());
+        System.out.printf("每格 %.1f px；墙环 %.0f~%.0f px，牌河 %.0f~%.0f px，手牌带 %.0f~%.0f px%n",
+                PX_PER_BLOCK,
+                TableGeom.WALL_IN * PX_PER_BLOCK, TableGeom.WALL_OUT * PX_PER_BLOCK,
+                TableGeom.RIVER_IN * PX_PER_BLOCK, TableGeom.RIVER_OUT * PX_PER_BLOCK,
+                TableGeom.BAND_IN * PX_PER_BLOCK, TableGeom.BAND_OUT * PX_PER_BLOCK);
     }
 
+    // ================================================================
+    // 桌面
     // ================================================================
 
     private static BufferedImage top() {
         BufferedImage img = new BufferedImage(TOP, TOP, BufferedImage.TYPE_INT_ARGB);
 
-        // 1. 先铺两层木料当底色，让框里的纹理连续
-        for (int y = 0; y < TOP; y++) {
-            int rowTone = grainRow(y);
-            for (int x = 0; x < TOP; x++) {
-                img.setRGB(x, y, woodAt(x, y, rowTone));
+        // 1. 先算每个像素属于哪个区
+        byte[] zone = new byte[TOP * TOP];
+        for (int py = 0; py < TOP; py++) {
+            double wz = (py + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+            for (int px = 0; px < TOP; px++) {
+                double wx = (px + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+                zone[py * TOP + px] = classify(wx, wz);
             }
         }
 
-        // 2. 绒布：留出 FRAME 宽的框
-        int inner = TOP - FRAME;
+        // 2. 铺底色
         double cx = TOP / 2.0;
-        for (int y = FRAME; y < inner; y++) {
-            for (int x = FRAME; x < inner; x++) {
-                img.setRGB(x, y, feltAt(x, y, cx));
+        for (int py = 0; py < TOP; py++) {
+            for (int px = 0; px < TOP; px++) {
+                byte z = zone[py * TOP + px];
+                if (z == Z_RIM) {
+                    img.setRGB(px, py, woodAt(px, py, grainRow(py)));
+                } else {
+                    img.setRGB(px, py, feltFor(z, px, py, cx));
+                }
             }
         }
 
-        // 3. 绒布中央的暗纹（两道圆角方框，麻将桌很典型）
-        medallion(img, 38);
-        medallion(img, 46);
-
-        // 4. 绒布内边一圈暗色，营造"框压住布"的层次
-        line(img, FRAME, FRAME, inner - 1, FRAME, shade(F_DARK, -6));
-        line(img, FRAME, FRAME, FRAME, inner - 1, shade(F_DARK, -6));
-        line(img, FRAME, inner - 1, inner - 1, inner - 1, shade(F_DARK, 10));
-        line(img, inner - 1, FRAME, inner - 1, inner - 1, shade(F_DARK, 10));
-
-        // 5. 金线：压在木框和绒布的缝上
-        line(img, FRAME - 1, FRAME - 1, inner, FRAME - 1, GOLD);
-        line(img, FRAME - 1, FRAME - 1, FRAME - 1, inner, GOLD);
-        line(img, FRAME - 1, inner, inner, inner, GOLD_HI);
-        line(img, inner, FRAME - 1, inner, inner, GOLD_HI);
-
-        // 6. 外缘倒角：上左提亮、下右压暗
-        for (int i = 0; i < 2; i++) {
-            int tone = W_LIGHT + (1 - i) * 0x08;
-            line(img, i, i, TOP - 1 - i, i, tone);
-            line(img, i, i, i, TOP - 1 - i, tone);
-            int dark = shade(W_DARK, -6 + i * 4);
-            line(img, i, TOP - 1 - i, TOP - 1 - i, TOP - 1 - i, dark);
-            line(img, TOP - 1 - i, i, TOP - 1 - i, TOP - 1 - i, dark);
-        }
+        // 3. 区内的格位线（牌河 6×4、手牌带 14 格）
+        gridLines(img, zone);
+        // 4. 区与区之间的描边
+        borders(img, zone);
+        // 5. 中央的暗纹
+        medallion(img, zone);
 
         return img;
     }
 
-    private static void medallion(BufferedImage img, int inset) {
-        int x0 = inset;
-        int x1 = TOP - 1 - inset;
-        int tone = shade(F_LIGHT, -8);
-        line(img, x0, x0, x1, x0, tone);
-        line(img, x0, x1, x1, x1, tone);
-        line(img, x0, x0, x0, x1, tone);
-        line(img, x1, x0, x1, x1, tone);
-        // 四角留个小缺口，别像个死板的方框
-        int cut = 6;
-        int bg = F_MID;
-        line(img, x0, x0, x0 + cut, x0, bg);
-        line(img, x1 - cut, x0, x1, x0, bg);
-        line(img, x0, x1, x0 + cut, x1, bg);
-        line(img, x1 - cut, x1, x1, x1, bg);
+    /** 判断一个世界坐标点属于哪个区。 */
+    private static byte classify(double x, double z) {
+        double ring = Math.max(Math.abs(x), Math.abs(z));
+        if (ring <= TableGeom.WALL_IN) {
+            return Z_CENTER;
+        }
+        if (ring <= TableGeom.WALL_OUT) {
+            return Z_WALL;
+        }
+        for (int seat = 0; seat < 4; seat++) {
+            double along;
+            double r;
+            switch (seat) {
+                case 0:
+                    along = z;
+                    r = x;
+                    break;
+                case 1:
+                    along = -x;
+                    r = z;
+                    break;
+                case 2:
+                    along = -z;
+                    r = -x;
+                    break;
+                default:
+                    along = x;
+                    r = -z;
+                    break;
+            }
+            if (r >= TableGeom.BAND_IN && r <= TableGeom.BAND_OUT && Math.abs(along) <= HAND_HALF) {
+                return Z_BAND;
+            }
+            if (r >= TableGeom.RIVER_IN && r <= TableGeom.RIVER_OUT && Math.abs(along) <= RIVER_HALF) {
+                return Z_RIVER;
+            }
+        }
+        return ring > TableGeom.BAND_OUT ? Z_RIM : Z_EMPTY;
     }
 
+    /** 各区的绒布底色：中央压暗、牌河提亮、手牌带再亮一点，靠明度区分。 */
+    private static int feltFor(byte zone, int px, int py, double cx) {
+        int base = switch (zone) {
+            case Z_CENTER -> -13;
+            case Z_WALL -> -5;
+            case Z_RIVER -> 7;
+            case Z_BAND -> 10;
+            default -> 0;
+        };
+
+        double dx = (px - cx) / cx;
+        double dy = (py - cx) / cx;
+        double d = Math.min(1.0, Math.sqrt(dx * dx + dy * dy) / 1.28);
+
+        int weave = ((px / 2 + py / 2) % 2 == 0) ? 3 : -2;
+        int noise = ((px * 31 + py * 17) % 7) - 3;
+        return shade(F_MID, base + weave + noise + 3 + (int) (-26 * d));
+    }
+
+    // ================================================================
+
+    /** 牌河 6×4 的格位线、手牌带 14 格的分隔线。 */
+    private static void gridLines(BufferedImage img, byte[] zone) {
+        for (int py = 0; py < TOP; py++) {
+            for (int px = 0; px < TOP; px++) {
+                byte z = zone[py * TOP + px];
+                if (z != Z_RIVER && z != Z_BAND) {
+                    continue;
+                }
+                double x = (px + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+                double zz = (py + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+
+                boolean onLine = false;
+                for (int seat = 0; seat < 4 && !onLine; seat++) {
+                    double along;
+                    double r;
+                    switch (seat) {
+                        case 0:
+                            along = zz;
+                            r = x;
+                            break;
+                        case 1:
+                            along = -x;
+                            r = zz;
+                            break;
+                        case 2:
+                            along = -zz;
+                            r = -x;
+                            break;
+                        default:
+                            along = x;
+                            r = -zz;
+                            break;
+                    }
+                    double step = TableGeom.TILE_W;
+                    double a = along / step;
+                    if (Math.abs(a - Math.rint(a)) * step < 0.006) {
+                        onLine = true;
+                    }
+                    if (z == Z_RIVER) {
+                        double b = (r - TableGeom.RIVER_IN) / TableGeom.RIVER_ROW_STEP;
+                        onLine |= Math.abs(b - Math.rint(b)) * TableGeom.RIVER_ROW_STEP < 0.006;
+                    }
+                }
+                if (onLine) {
+                    img.setRGB(px, py, shade(img.getRGB(px, py), -9));
+                }
+            }
+        }
+    }
+
+    /** 区与区的交界画一条暗线，边界自动跟常量走。 */
+    private static void borders(BufferedImage img, byte[] zone) {
+        for (int py = 0; py < TOP; py++) {
+            for (int px = 0; px < TOP; px++) {
+                byte z = zone[py * TOP + px];
+                boolean edge = false;
+                if (px + 1 < TOP && zone[py * TOP + px + 1] != z) {
+                    edge = true;
+                }
+                if (py + 1 < TOP && zone[(py + 1) * TOP + px] != z) {
+                    edge = true;
+                }
+                if (edge) {
+                    img.setRGB(px, py, shade(img.getRGB(px, py), -20));
+                }
+            }
+        }
+        // 交界内侧再补一圈亮线，做出"凹槽"的感觉
+        for (int py = 1; py < TOP - 1; py++) {
+            for (int px = 1; px < TOP - 1; px++) {
+                byte z = zone[py * TOP + px];
+                if (zone[(py - 1) * TOP + px] != z || zone[py * TOP + px - 1] != z) {
+                    img.setRGB(px, py, shade(img.getRGB(px, py), -10));
+                }
+            }
+        }
+    }
+
+    /** 中央方区的暗纹：双线框 + 内圈留白。 */
+    private static void medallion(BufferedImage img, byte[] zone) {
+        int inner = (int) Math.round(TableGeom.WALL_IN * PX_PER_BLOCK);
+        int c = TOP / 2;
+        for (int ring : new int[]{inner - 9, inner - 14, 26}) {
+            box(img, c - ring, c - ring, c + ring, c + ring, shade(F_MID, 9));
+        }
+        // 中央一个十字，标"发牌区"
+        for (int i = -14; i <= 14; i++) {
+            img.setRGB(c + i, c, GOLD);
+            img.setRGB(c, c + i, GOLD);
+        }
+    }
+
+    private static void box(BufferedImage img, int x0, int y0, int x1, int y1, int rgb) {
+        for (int x = x0; x <= x1; x++) {
+            img.setRGB(x, y0, rgb);
+            img.setRGB(x, y1, rgb);
+        }
+        for (int y = y0; y <= y1; y++) {
+            img.setRGB(x0, y, rgb);
+            img.setRGB(x1, y, rgb);
+        }
+    }
+
+    // ================================================================
+    // 木料
     // ================================================================
 
     private static BufferedImage wood() {
@@ -129,7 +290,6 @@ public final class GenTableTextures {
                 img.setRGB(x, y, woodAt(x, y, rowTone));
             }
         }
-        // 顶部一点高光、底部压暗，让立面有体积感
         for (int x = 0; x < WOOD; x++) {
             img.setRGB(x, 0, shade(W_LIGHT, 6));
             img.setRGB(x, 1, shade(W_LIGHT, -2));
@@ -138,14 +298,12 @@ public final class GenTableTextures {
         return img;
     }
 
-    /** 每行的木纹明暗（一条行 = 一道纹理）。 */
     private static int grainRow(int y) {
         int a = (y * 5) % 17 - 8;
         int b = ((y / 7) % 3) - 1;
         return a + b * 3;
     }
 
-    /** 木料像素：底色 + 行向纹理 + 细噪声 + 偶发深纹。 */
     private static int woodAt(int x, int y, int rowTone) {
         int noise = ((x * 13 + y * 29) % 7) - 3;
         int v = rowTone + noise;
@@ -158,34 +316,8 @@ public final class GenTableTextures {
         return shade(v >= 0 ? W_LIGHT : W_MID, v);
     }
 
-    /** 绒布像素：底色 + 织纹 + 径向压暗。 */
-    private static int feltAt(int x, int y, double cx) {
-        double dx = (x - cx) / cx;
-        double dy = (y - cx) / cx;
-        double d = Math.min(1.0, Math.sqrt(dx * dx + dy * dy) / 1.28);
-
-        // 2×2 的织纹更明显，让一大片绿不至于死板
-        int weave = ((x / 2 + y / 2) % 2 == 0) ? 3 : -2;
-        int noise = ((x * 31 + y * 17) % 7) - 3;
-        int v = 5 + (int) (-30 * d) + weave + noise;
-        return shade(F_MID, v);
-    }
-
     // ================================================================
 
-    private static void line(BufferedImage img, int x0, int y0, int x1, int y1, int rgb) {
-        int n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-        for (int i = 0; i <= n; i++) {
-            double t = n == 0 ? 0 : (double) i / n;
-            int x = (int) Math.round(x0 + (x1 - x0) * t);
-            int y = (int) Math.round(y0 + (y1 - y0) * t);
-            if (x >= 0 && y >= 0 && x < img.getWidth() && y < img.getHeight()) {
-                img.setRGB(x, y, 0xFF000000 | (rgb & 0xFFFFFF));
-            }
-        }
-    }
-
-    /** 在基色上加减一个亮度值，保持色相。 */
     private static int shade(int rgb, int delta) {
         int r = clamp(((rgb >> 16) & 0xFF) + delta);
         int g = clamp(((rgb >> 8) & 0xFF) + delta);
@@ -196,8 +328,4 @@ public final class GenTableTextures {
     private static int clamp(int v) {
         return v < 0 ? 0 : Math.min(v, 255);
     }
-
-    /** 保留：以后加随机的花纹时用。 */
-    @SuppressWarnings("unused")
-    private static final Random RNG = new Random(20261125L);
 }

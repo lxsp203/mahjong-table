@@ -1,11 +1,13 @@
 @echo off
 rem Regenerate table textures into src\main\resources\assets\mahjong\textures\block\
-rem Keep this file ASCII-only: cmd decodes .bat as the system codepage.
+rem The zone layout comes from mahjong.mc.layout.TableGeom, so the texture and the
+rem tile layout can never drift apart. Keep this file ASCII-only (cmd codepage).
 cd /d "%~dp0"
 
-if not exist out-tools mkdir out-tools
+if exist out-tools rmdir /s /q out-tools
+mkdir out-tools
 
-javac -encoding UTF-8 -d out-tools tools\GenTableTextures.java
+javac -encoding UTF-8 -d out-tools src\main\java\mahjong\mc\layout\*.java tools\GenTableTextures.java
 if errorlevel 1 (
     echo BUILD FAILED
     exit /b 1
