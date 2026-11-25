@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="mahjong"
+version="0.1.0"
+displayName="Mahjong Table"
+authors="lxxxp"
+description='''
+A playable mahjong table with a real rules engine. Sit down, and the tiles are on the table.
+'''
+
+[[dependencies.mahjong]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+
+[[dependencies.mahjong]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
