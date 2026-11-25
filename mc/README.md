@@ -69,7 +69,17 @@ List<PlacedTile> tiles = Layout.layout(snap);
 
 ## 下一步
 
-- [ ] `TableBlock` + `TableBlockEntity`（自定义 VoxelShape，1.96 格）
-- [ ] `TableRenderer`（BER，把 `Layout` 的输出画成 136 个盒子）
+- [x] `TableBlock` + `TableBlockEntity`（2×2 多块，1.96 格，碰撞天然正确）
+- [x] `TableRenderer`（BER，目前只画桌子本体：木框 + 绒布）
+- [ ] 把 `Layout` 的 136 个盒子画出来（牌）
 - [ ] 牌面贴图 34 张（256×256）
 - [ ] 坐下 / 起身 / 相机回弹
+
+## 在游戏里看
+
+```
+gradlew runClient
+```
+
+进去后 `/give @s mahjong:table`，或者在**功能方块**创造标签里找「麻将桌」。
+它是 **2×2** 的，放在平地上，四格都得是空的才会放下去；拆任何一块整桌消失。
