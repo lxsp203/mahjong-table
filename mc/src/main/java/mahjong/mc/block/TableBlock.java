@@ -21,23 +21,23 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * 麻将桌：一个 <b>4 × 4 = 16 块</b>的多块结构。
+ * 麻将桌：一个 <b>5 × 5 = 25 块</b>的多块结构。
  *
  * <p>为什么必须多块：桌面 4 格见方，而 Minecraft 会把一个方块的碰撞箱裁在它自己那一格里。
  * 十六块拼成一个 4.0 × 0.69 × 4.0 的整桌，碰撞箱天然正确，不需要自定义形状。</p>
  *
- * <p>{@link #PART} 是 <b>0..15</b>：{@code part = dx + 4 * dz}，
- * {@code dx / dz ∈ 0..3} 是相对主块的偏移。主块是 {@code part = 0}（最小 x / 最小 z 那个角）。</p>
+ * <p>{@link #PART} 是 <b>0..24</b>：{@code part = dx + 4 * dz}，
+ * {@code dx / dz ∈ 0..4} 是相对主块的偏移。主块是 {@code part = 0}（最小 x / 最小 z 那个角）。</p>
  *
  * <p>桌子是正方形、四边对称，所以<b>不需要朝向属性</b>。</p>
  */
 public class TableBlock extends BaseEntityBlock {
 
-    /** 16 块里的第几块：{@code dx + 4 * dz}。 */
-    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 15);
+    /** 25 块里的第几块：{@code dx + 5 * dz}。 */
+    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 24);
 
     /** 单块边长为 4 时的偏移掩码。 */
-    private static final int SIDE = 4;
+    private static final int SIDE = 5;
 
     /** 单块碰撞箱：1 × 1 见方、0.69 格高（台面 0.66 + 凸边 0.03）。 */
     private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 11.04, 16.0);
@@ -67,7 +67,7 @@ public class TableBlock extends BaseEntityBlock {
     // 放置
     // ================================================================
 
-    /** 主块放在点击位置，其余 15 块朝 +X / +Z 铺开。16 格必须都能替换。 */
+    /** 主块放在点击位置，其余 24 块朝 +X / +Z 铺开。25 格必须都能替换。 */
     @Nullable
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {

@@ -17,7 +17,7 @@ import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.TableGeom;
 
 /**
- * 牌桌渲染器。整张 4×4 的桌子由<b>主块</b>一次画完，另外十五块直接返回。
+ * 牌桌渲染器。整张 5×5 的桌子由<b>主块</b>一次画完，另外十五块直接返回。
  *
  * <h2>结构（自下而上）</h2>
  * <pre>
@@ -45,21 +45,21 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final float SLAB_T = 0.08f;
     private static final float LIP_Y = FELT_Y + 0.03f;
     /** 凸边内沿：就在手牌带外面一点点。 */
-    private static final float LIP_IN = (float) TableGeom.BAND_OUT + 0.010f;
-    private static final float APRON_HALF = HALF - 0.10f;
+    private static final float LIP_IN = (float) TableGeom.BAND_OUT + 0.012f;
+    private static final float APRON_HALF = HALF - 0.13f;
     private static final float APRON_Y1 = FELT_Y - SLAB_T;
 
-    private static final float LEG_HALF = 0.10f;
-    private static final float LEG_AT = HALF - 0.25f;
+    private static final float LEG_HALF = 0.13f;
+    private static final float LEG_AT = HALF - 0.31f;
 
     /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
     private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
     /** 立牌半宽 / 半高。 */
-    private static final float WIND_W = 0.14f;
-    private static final float WIND_H = 0.17f;
+    private static final float WIND_W = 0.17f;
+    private static final float WIND_H = 0.21f;
     /** 火焰半宽 / 半高。 */
-    private static final float FLAME_W = 0.23f;
-    private static final float FLAME_H = 0.31f;
+    private static final float FLAME_W = 0.28f;
+    private static final float FLAME_H = 0.38f;
 
     public TableRenderer(BlockEntityRendererProvider.Context context) {
     }
@@ -72,8 +72,8 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
 
         pose.pushPose();
-        // 渲染原点在主块，桌子中心在 4×4 的正中
-        pose.translate(2.0, 0.0, 2.0);
+        // 渲染原点在主块，桌子中心在 5×5 的正中
+        pose.translate(2.5, 0.0, 2.5);
         Matrix4f m = pose.last().pose();
 
         VertexConsumer wood = buffers.getBuffer(WOOD_TYPE);
@@ -203,8 +203,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                     rtx, rtz, nx, nz, u0, u0 + 0.5f, v0, v0 + 0.5f);
 
             if (flames != null) {
-                // 火苗略微贴在字牌前面，避免共面
-                standing(flames, m, full, ov, true, cx + nx * 0.004f, cz + nz * 0.004f, FELT_Y,
+                // 火苗放在字牌【后面】。加法混合的亮火盖在字前面会把字洗白 ——
+                // 放到背后，字挡住火，火只从字的四周窜出来。
+                standing(flames, m, full, ov, true, cx - nx * 0.004f, cz - nz * 0.004f, FELT_Y,
                         FLAME_W, FLAME_H, rtx, rtz, nx, nz, 0f, 1f, 1f, 0f);
             }
         }

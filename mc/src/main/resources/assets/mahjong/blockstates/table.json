@@ -15,6 +15,15 @@
     "part=12": { "model": "mahjong:block/table" },
     "part=13": { "model": "mahjong:block/table" },
     "part=14": { "model": "mahjong:block/table" },
-    "part=15": { "model": "mahjong:block/table" }
+    "part=15": { "model": "mahjong:block/table" },
+    "part=16": { "model": "mahjong:block/table" },
+    "part=17": { "model": "mahjong:block/table" },
+    "part=18": { "model": "mahjong:block/table" },
+    "part=19": { "model": "mahjong:block/table" },
+    "part=20": { "model": "mahjong:block/table" },
+    "part=21": { "model": "mahjong:block/table" },
+    "part=22": { "model": "mahjong:block/table" },
+    "part=23": { "model": "mahjong:block/table" },
+    "part=24": { "model": "mahjong:block/table" }
   }
 }

@@ -36,25 +36,25 @@ public final class TableGeom {
     // 桌面
     // ================================================================
 
-    /** 桌面边长（格）。4×4 = 16 块。 */
-    public static final double TABLE_SIZE = 4.0;
+    /** 桌面边长（格）。5×5 = 25 块。 */
+    public static final double TABLE_SIZE = 5.0;
     /** 桌面半宽。 */
     public static final double TABLE_HALF = TABLE_SIZE / 2;
     /** 桌面上表面高度（离地）。 */
     public static final double TABLE_TOP_Y = 0.66;
-    /** 最外圈桌沿宽度（装饰，不放牌）。 */
-    public static final double RIM = TABLE_HALF - 1.811;
+    /** 最外圈桌沿宽度（装饰，不放牌）。比 BAND_OUT 到桌边的余量再收 4mm，避免刚好相等。 */
+    public static final double RIM = TABLE_HALF - 2.266 - 0.004;
 
     // ================================================================
     // 牌（宽 × 高 × 厚）
     // ================================================================
 
     /** 牌宽（沿桌边方向，所有格位的节距都是它）。 */
-    public static final double TILE_W = 0.100;
+    public static final double TILE_W = 0.125;
     /** 牌高（立起来时的高度）。 */
-    public static final double TILE_H = 0.135;
+    public static final double TILE_H = 0.169;
     /** 牌厚（立起来时的径向进深）。 */
-    public static final double TILE_T = 0.069;
+    public static final double TILE_T = 0.086;
 
     // ================================================================
     // 牌墙：方环，四边各 17 墩，每墩 2 张
@@ -65,7 +65,7 @@ public final class TableGeom {
     /** 方环边长 = 17 张牌宽。 */
     public static final double WALL_SIDE = WALL_STACKS_PER_SIDE * TILE_W;
     /** 牌墙内沿。必须大于 {@code WALL_SIDE / 2}，否则四个转角互相压盖。 */
-    public static final double WALL_IN = WALL_SIDE / 2 + 0.025;
+    public static final double WALL_IN = WALL_SIDE / 2 + 0.031;
     /** 牌墙中心线半径。 */
     public static final double WALL_R = WALL_IN + TILE_H / 2;
     /** 牌墙外沿。 */
@@ -78,8 +78,8 @@ public final class TableGeom {
     public static final int RIVER_COLS = 6;
     public static final int RIVER_ROWS = 4;
     public static final int RIVER_CAP = RIVER_COLS * RIVER_ROWS;
-    public static final double RIVER_IN = WALL_OUT + 0.020;
-    public static final double RIVER_ROW_STEP = TILE_H + 0.003;
+    public static final double RIVER_IN = WALL_OUT + 0.025;
+    public static final double RIVER_ROW_STEP = TILE_H + 0.004;
     public static final double RIVER_OUT = RIVER_IN + RIVER_ROWS * RIVER_ROW_STEP;
 
     // ================================================================
@@ -87,7 +87,7 @@ public final class TableGeom {
     // ================================================================
 
     /** 副露带内沿。 */
-    public static final double MELD_IN = RIVER_OUT + 0.015;
+    public static final double MELD_IN = RIVER_OUT + 0.019;
     /** 副露带外沿：平放的牌要吃掉整个牌高。 */
     public static final double MELD_OUT = MELD_IN + TILE_H;
 
@@ -96,7 +96,7 @@ public final class TableGeom {
     // ================================================================
 
     /** 手牌带内沿。 */
-    public static final double BAND_IN = MELD_OUT + 0.010;
+    public static final double BAND_IN = MELD_OUT + 0.0125;
     /** 手牌带外沿：立牌只吃牌厚。 */
     public static final double BAND_OUT = BAND_IN + TILE_T;
 
@@ -114,7 +114,7 @@ public final class TableGeom {
     // ================================================================
 
     /** 座位离桌心的水平距离。站着打，不用坐姿。 */
-    public static final double SEAT_R = 2.776;
+    public static final double SEAT_R = 3.473;
     /**
      * 站姿视点高于桌面的距离。
      *

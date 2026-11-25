@@ -32,7 +32,7 @@ import mahjong.mc.layout.TableGeom;
  */
 public final class GenTableTextures {
 
-    private static final int TOP = 512;
+    private static final int TOP = 640;
     private static final int WOOD = 64;
     /** 相对 256 基准的缩放，用来放像素级的细节（字体、线宽、边距）。 */
     private static final double SCALE = TOP / 256.0;
