@@ -70,14 +70,15 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final String[] WINDS = {"東", "南", "西", "北"};
     /** 每个座位对应的 Y 轴旋转，让字正对自己那一侧。 */
     private static final float[] WIND_ANGLE = {90f, 0f, -90f, 180f};
-    private static final int WIND_COLOR = 0xFFD9B36A;
+    private static final int WIND_COLOR_TOP = 0xFFFFE3A3;
+    private static final int WIND_COLOR_BOTTOM = 0xFF3FA46E;
     /** 字体缩放：MC 字形高 8 px，乘 0.035 约 0.28 格。 */
     private static final float WIND_SCALE = 0.035f;
     /** 字心离绒布的高度。 */
     private static final float WIND_TEXT_Y = 0.20f;
-    /** 火焰半宽 / 半高，紧贴字框。 */
-    private static final float FLAME_W = 0.22f;
-    private static final float FLAME_H = 0.30f;
+    /** 渐变在字体局部坐标里的上下沿（drawInBatch 的 y 传 -4，字形高 8）。 */
+    private static final float WIND_GRAD_TOP = -4f;
+    private static final float WIND_GRAD_BOTTOM = 4f;
 
     private static final float EPS = 1e-5f;
 
@@ -106,7 +107,7 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         VertexConsumer top = buffers.getBuffer(TOP_TYPE);
 
         if (be.getLevel() != null) {
-            WindFlame.tick((be.getLevel().getGameTime() + partialTick) / 20.0f);
+            // 目前没有随时间变化的元素；保留这个位置给以后的动画
         }
 
         // ---- 桌腿 ----
@@ -155,21 +156,17 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     // ================================================================
 
     /**
-     * 画四家的方位：一块<b>立起来的字牌</b>，字上烧着绿火。
+     * 画四家的方位：一块<b>立起来的字牌</b>，字是纵向渐变色。
      *
-     * <p><b>字不用贴图</b>：直接调游戏的 {@link Font} 画，零贴图资产、跟着游戏字体设置走、
-     * 以后还能按庄家换色、做中英文。</p>
+     * <p><b>不用贴图、也不用着色器</b>：字直接调游戏的 {@link Font} 画，
+     * 渐变由 {@link GradientFont} 在每个顶点上按局部 y 插值实现。</p>
      *
-     * <p>火走自定义着色器（{@link WindFlame}），纯程序化噪声，也不采样任何贴图。
-     * 火在字后面、紧贴字框，字再往观察者方向偏 1cm 压在火前面 ——
-     * 观感是"字立在绿火里"。</p>
+     * <p>好处：零资产、跟着游戏字体设置走、以后能按庄家换色、能做中英文。</p>
      *
      * <p>每块只画落在自己这一列里的方位，保证和桌子其它部分一起出现、一起消失。</p>
      */
     private static void drawWinds(MultiBufferSource buffers, PoseStack pose, Matrix4f m,
                                   float cx0, float cx1, float cz0, float cz1) {
-        RenderType flameType = WindFlame.type();
-        VertexConsumer flames = flameType == null ? null : buffers.getBuffer(flameType);
         Font font = Minecraft.getInstance().font;
 
         for (int seat = 0; seat < 4; seat++) {
@@ -215,49 +212,24 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                     break;
             }
 
-            if (cx + FLAME_W <= cx0 || cx - FLAME_W >= cx1
-                    || cz + FLAME_W <= cz0 || cz - FLAME_W >= cz1) {
+            if (cx + WIND_SCALE * 12f <= cx0 || cx - WIND_SCALE * 12f >= cx1
+                    || cz + WIND_SCALE * 12f <= cz0 || cz - WIND_SCALE * 12f >= cz1) {
                 continue;
             }
 
-            // 火
-            if (flames != null) {
-                standing(flames, m, cx, cz, FELT_Y, FLAME_W, FLAME_H, rtx, rtz,
-                        0f, 1f, 1f, 0f);
-            }
-
-            // 字：往观察者这边偏一点，压在火前面
+            // 字：游戏字体 + 纵向渐变，不用贴图也不用 shader
             String text = WINDS[seat];
             float w = font.width(text);
             pose.pushPose();
-            pose.translate(cx + nx * 0.012f, FELT_Y + WIND_TEXT_Y, cz + nz * 0.012f);
+            pose.translate(cx, FELT_Y + WIND_TEXT_Y, cz);
             pose.mulPose(Axis.YP.rotationDegrees(WIND_ANGLE[seat]));
             pose.scale(WIND_SCALE, -WIND_SCALE, WIND_SCALE);
-            font.drawInBatch(text, -w / 2f, -4f, WIND_COLOR, false,
-                    pose.last().pose(), buffers, Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
+            GradientFont.draw(font, text, -w / 2f, -4f, pose.last().pose(), buffers,
+                    WIND_GRAD_TOP, WIND_GRAD_BOTTOM, WIND_COLOR_TOP, WIND_COLOR_BOTTOM);
             pose.popPose();
         }
     }
 
-    /**
-     * 一块立在桌面上的四边形。顶点格式是 {@code POSITION_COLOR_TEX}，
-     * 所以只写位置 / 颜色 / UV，不写光照和法线。
-     */
-    private static void standing(VertexConsumer vc, Matrix4f m,
-                                 float cx, float cz, float baseY, float halfW, float halfH,
-                                 float rtx, float rtz,
-                                 float u0, float u1, float vTop, float vBottom) {
-        float y0 = baseY;
-        float y1 = baseY + halfH * 2f;
-        vc.vertex(m, cx - rtx * halfW, y0, cz - rtz * halfW)
-                .color(255, 255, 255, 255).uv(u0, vBottom).endVertex();
-        vc.vertex(m, cx + rtx * halfW, y0, cz + rtz * halfW)
-                .color(255, 255, 255, 255).uv(u1, vBottom).endVertex();
-        vc.vertex(m, cx + rtx * halfW, y1, cz + rtz * halfW)
-                .color(255, 255, 255, 255).uv(u1, vTop).endVertex();
-        vc.vertex(m, cx - rtx * halfW, y1, cz - rtz * halfW)
-                .color(255, 255, 255, 255).uv(u0, vTop).endVertex();
-    }
 
     // ================================================================
     // 几何
