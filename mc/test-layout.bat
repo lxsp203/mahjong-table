@@ -1,6 +1,7 @@
 @echo off
-rem 布局自检：纯 Java，零 Minecraft 依赖，秒级跑完。
-rem 改 TableGeom 里任何一个数字之后，先跑这个。
+rem Layout self-test: pure Java, zero Minecraft dependency, runs in about a second.
+rem Run this after changing any number in TableGeom.
+rem Keep this file ASCII-only: cmd decodes .bat as the system codepage.
 cd /d "%~dp0"
 
 if exist out-layout rmdir /s /q out-layout

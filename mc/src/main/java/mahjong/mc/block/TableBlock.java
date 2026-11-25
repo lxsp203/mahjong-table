@@ -21,25 +21,23 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * 麻将桌：一个 <b>2 × 2 的多块结构</b>。
+ * 麻将桌：一个 <b>4 × 4 = 16 块</b>的多块结构。
  *
- * <p>为什么不是单块：桌面必须 1.96 格（牌墙 17 墩 + 牌河 4 行 + 14 格位手牌带
- * 的径向预算决定的，见 {@code mahjong.mc.layout.TableGeom}），而 Minecraft 会把
- * 一个方块的碰撞箱裁在它自己那一格里。所以只能用四块拼。</p>
+ * <p>为什么必须多块：桌面 4 格见方，而 Minecraft 会把一个方块的碰撞箱裁在它自己那一格里。
+ * 十六块拼成一个 4.0 × 0.69 × 4.0 的整桌，碰撞箱天然正确，不需要自定义形状。</p>
  *
- * <p>四块的形态很简单：每块就是 <b>1 × 1 × 0.62 的实心台阶</b>，
- * 拼起来正好是 1.96 × 0.62 × 1.96。碰撞箱天然正确，不需要自定义形状。</p>
- *
- * <p>{@link #PART} 标记自己是四块里的哪一块：0 是主块（最小 x / 最小 z 那个角），
- * 1 = +X，2 = +Z，3 = +X+Z。桌面整体由主块的 {@code BlockEntityRenderer} 一次画完，
- * 另外三块什么都不画。</p>
+ * <p>{@link #PART} 是 <b>0..15</b>：{@code part = dx + 4 * dz}，
+ * {@code dx / dz ∈ 0..3} 是相对主块的偏移。主块是 {@code part = 0}（最小 x / 最小 z 那个角）。</p>
  *
  * <p>桌子是正方形、四边对称，所以<b>不需要朝向属性</b>。</p>
  */
 public class TableBlock extends BaseEntityBlock {
 
-    /** 四块里的第几块：0 主块，1 = +X，2 = +Z，3 = +X+Z。 */
-    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 3);
+    /** 16 块里的第几块：{@code dx + 4 * dz}。 */
+    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 15);
+
+    /** 单块边长为 4 时的偏移掩码。 */
+    private static final int SIDE = 4;
 
     /** 单块碰撞箱：1 × 1 见方、0.69 格高（台面 0.66 + 凸边 0.03）。 */
     private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 11.04, 16.0);
@@ -69,14 +67,14 @@ public class TableBlock extends BaseEntityBlock {
     // 放置
     // ================================================================
 
-    /** 主块放在点击位置，另外三块朝 +X / +Z 铺开。四格必须都能替换，否则放不下。 */
+    /** 主块放在点击位置，其余 15 块朝 +X / +Z 铺开。16 格必须都能替换。 */
     @Nullable
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
-        for (int dx = 0; dx <= 1; dx++) {
-            for (int dz = 0; dz <= 1; dz++) {
+        for (int dx = 0; dx < SIDE; dx++) {
+            for (int dz = 0; dz < SIDE; dz++) {
                 if (!level.getBlockState(pos.offset(dx, 0, dz)).canBeReplaced(context)) {
                     return null;
                 }
@@ -91,13 +89,13 @@ public class TableBlock extends BaseEntityBlock {
         if (level.isClientSide) {
             return;
         }
-        for (int dx = 0; dx <= 1; dx++) {
-            for (int dz = 0; dz <= 1; dz++) {
+        for (int dx = 0; dx < SIDE; dx++) {
+            for (int dz = 0; dz < SIDE; dz++) {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
                 level.setBlock(pos.offset(dx, 0, dz),
-                        defaultBlockState().setValue(PART, dx + 2 * dz), Block.UPDATE_ALL);
+                        defaultBlockState().setValue(PART, dx + SIDE * dz), Block.UPDATE_ALL);
             }
         }
     }
@@ -111,8 +109,8 @@ public class TableBlock extends BaseEntityBlock {
     public void playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide) {
             BlockPos master = masterPos(pos, state);
-            for (int dx = 0; dx <= 1; dx++) {
-                for (int dz = 0; dz <= 1; dz++) {
+            for (int dx = 0; dx < SIDE; dx++) {
+                for (int dz = 0; dz < SIDE; dz++) {
                     BlockPos p = master.offset(dx, 0, dz);
                     if (!p.equals(pos) && level.getBlockState(p).is(this)) {
                         level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
@@ -130,7 +128,7 @@ public class TableBlock extends BaseEntityBlock {
     /** 由任意一块反推主块位置。 */
     public static BlockPos masterPos(BlockPos pos, BlockState state) {
         int part = state.getValue(PART);
-        return pos.offset(-(part & 1), 0, -(part >> 1));
+        return pos.offset(-(part % SIDE), 0, -(part / SIDE));
     }
 
     @Nullable

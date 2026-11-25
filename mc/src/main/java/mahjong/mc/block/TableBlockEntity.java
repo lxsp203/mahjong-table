@@ -32,9 +32,9 @@ public class TableBlockEntity extends BlockEntity {
         return TableBlock.masterPos(worldPosition, getBlockState());
     }
 
-    /** 桌子在世界里的中心点（2×2 的正中）。渲染和布局都从这里算。 */
+    /** 桌子在世界里的中心点（4×4 的正中）。渲染和布局都从这里算。 */
     public net.minecraft.world.phys.Vec3 tableCenter() {
         BlockPos m = masterPos();
-        return new net.minecraft.world.phys.Vec3(m.getX() + 1.0, m.getY(), m.getZ() + 1.0);
+        return new net.minecraft.world.phys.Vec3(m.getX() + 2.0, m.getY(), m.getZ() + 2.0);
     }
 }

@@ -1,3 +1,9 @@
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
 
@@ -26,8 +32,10 @@ import mahjong.mc.layout.TableGeom;
  */
 public final class GenTableTextures {
 
-    private static final int TOP = 256;
+    private static final int TOP = 512;
     private static final int WOOD = 64;
+    /** 相对 256 基准的缩放，用来放像素级的细节（字体、线宽、边距）。 */
+    private static final double SCALE = TOP / 256.0;
     /** 每格多少像素。 */
     private static final double PX_PER_BLOCK = TOP / TableGeom.TABLE_SIZE;
 
@@ -50,6 +58,7 @@ public final class GenTableTextures {
     private static final byte Z_RIVER = 3;
     private static final byte Z_BAND = 4;
     private static final byte Z_RIM = 5;
+    private static final byte Z_MELD = 6;
 
     /** 手牌带的名义半宽（14 格位）。 */
     private static final double HAND_HALF = TableGeom.HAND_SPAN / 2;
@@ -66,12 +75,45 @@ public final class GenTableTextures {
         }
         ImageIO.write(top(), "PNG", new File(dir, "table_top.png"));
         ImageIO.write(wood(), "PNG", new File(dir, "table_wood.png"));
-        System.out.println("写出 table_top.png (256x256) 与 table_wood.png (64x64) 到 " + dir.getAbsolutePath());
+
+        // 调试图：同一份 classify，只是换成高饱和配色，用来核对分区边界
+        File docs = new File("docs");
+        if (!docs.isDirectory() && !docs.mkdirs()) {
+            throw new IllegalStateException("无法创建目录 " + docs.getAbsolutePath());
+        }
+        ImageIO.write(zoneDebug(), "PNG", new File(docs, "table-zones-debug.png"));
+
+        System.out.println("写出 table_top.png (" + TOP + "x" + TOP + ") 与 table_wood.png (64x64) 到 "
+                + dir.getAbsolutePath());
+        System.out.println("写出 docs/table-zones-debug.png（高饱和分区图，核对边界用）");
         System.out.printf("每格 %.1f px；墙环 %.0f~%.0f px，牌河 %.0f~%.0f px，手牌带 %.0f~%.0f px%n",
                 PX_PER_BLOCK,
                 TableGeom.WALL_IN * PX_PER_BLOCK, TableGeom.WALL_OUT * PX_PER_BLOCK,
                 TableGeom.RIVER_IN * PX_PER_BLOCK, TableGeom.RIVER_OUT * PX_PER_BLOCK,
                 TableGeom.BAND_IN * PX_PER_BLOCK, TableGeom.BAND_OUT * PX_PER_BLOCK);
+    }
+
+    /** 高饱和分区图，纯调试用。 */
+    private static BufferedImage zoneDebug() {
+        BufferedImage img = new BufferedImage(TOP, TOP, BufferedImage.TYPE_INT_ARGB);
+        for (int py = 0; py < TOP; py++) {
+            double wz = (py + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+            for (int px = 0; px < TOP; px++) {
+                double wx = (px + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+                int c = switch (classify(wx, wz)) {
+                    case Z_CENTER -> 0x55555A;
+                    case Z_WALL -> 0xE0C040;
+                    case Z_RIVER -> 0x3D7EC4;
+                    case Z_BAND -> 0xD9534A;
+                    case Z_MELD -> 0xE08A3C;
+                    case Z_RIM -> 0x8B5A2B;
+                    default -> 0x2A2A2E;
+                };
+                img.setRGB(px, py, 0xFF000000 | c);
+            }
+        }
+        winds(img);
+        return img;
     }
 
     // ================================================================
@@ -109,7 +151,9 @@ public final class GenTableTextures {
         // 4. 区与区之间的描边
         borders(img, zone);
         // 5. 中央的暗纹
-        medallion(img, zone);
+        medallion(img);
+        // 6. 四家的方位字
+        winds(img);
 
         return img;
     }
@@ -147,6 +191,9 @@ public final class GenTableTextures {
             if (r >= TableGeom.BAND_IN && r <= TableGeom.BAND_OUT && Math.abs(along) <= HAND_HALF) {
                 return Z_BAND;
             }
+            if (r >= TableGeom.MELD_IN && r <= TableGeom.MELD_OUT && Math.abs(along) <= HAND_HALF) {
+                return Z_MELD;
+            }
             if (r >= TableGeom.RIVER_IN && r <= TableGeom.RIVER_OUT && Math.abs(along) <= RIVER_HALF) {
                 return Z_RIVER;
             }
@@ -160,6 +207,7 @@ public final class GenTableTextures {
             case Z_CENTER -> -13;
             case Z_WALL -> -5;
             case Z_RIVER -> 7;
+            case Z_MELD -> 5;
             case Z_BAND -> 10;
             default -> 0;
         };
@@ -170,7 +218,24 @@ public final class GenTableTextures {
 
         int weave = ((px / 2 + py / 2) % 2 == 0) ? 3 : -2;
         int noise = ((px * 31 + py * 17) % 7) - 3;
-        return shade(F_MID, base + weave + noise + 3 + (int) (-26 * d));
+        int v = base + weave + noise + 3 + (int) (-26 * d);
+
+        // 手牌带：右端（along 为负）偏暖，暗示副露从那一头长出来。
+        // 边界是动态的（取决于已经碰了几次），所以这里只做渐变，不画死线。
+        if (zone == Z_BAND || zone == Z_MELD) {
+            double x = (px + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+            double z = (py + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
+            double along = Math.abs(x) > Math.abs(z)
+                    ? (x > 0 ? z : -z)
+                    : (z > 0 ? -x : x);
+            double warmth = Math.max(0, Math.min(1, -along / HAND_HALF));
+            int rgb = shade(F_MID, v + (int) (warmth * 8));
+            int r = Math.min(255, ((rgb >> 16) & 0xFF) + (int) (warmth * 26));
+            int b = Math.max(0, (rgb & 0xFF) - (int) (warmth * 16));
+            return 0xFF000000 | (r << 16) | (((rgb >> 8) & 0xFF) << 8) | b;
+        }
+
+        return shade(F_MID, v);
     }
 
     // ================================================================
@@ -180,7 +245,7 @@ public final class GenTableTextures {
         for (int py = 0; py < TOP; py++) {
             for (int px = 0; px < TOP; px++) {
                 byte z = zone[py * TOP + px];
-                if (z != Z_RIVER && z != Z_BAND) {
+                if (z != Z_RIVER && z != Z_BAND && z != Z_MELD) {
                     continue;
                 }
                 double x = (px + 0.5) / PX_PER_BLOCK - TableGeom.TABLE_HALF;
@@ -253,18 +318,74 @@ public final class GenTableTextures {
         }
     }
 
-    /** 中央方区的暗纹：双线框 + 内圈留白。 */
-    private static void medallion(BufferedImage img, byte[] zone) {
+    /**
+     * 中央方区的暗纹：靠墙的一圈内框 + 中心十字（发牌区）。
+     *
+     * <p>刻意留出中间大片空白 —— 那里要放东南西北四个方位字。</p>
+     */
+    private static void medallion(BufferedImage img) {
         int inner = (int) Math.round(TableGeom.WALL_IN * PX_PER_BLOCK);
         int c = TOP / 2;
-        for (int ring : new int[]{inner - 9, inner - 14, 26}) {
-            box(img, c - ring, c - ring, c + ring, c + ring, shade(F_MID, 9));
-        }
-        // 中央一个十字，标"发牌区"
-        for (int i = -14; i <= 14; i++) {
+        int a = (int) Math.round(5 * SCALE);
+        int b = (int) Math.round(7 * SCALE);
+        box(img, c - inner + a, c - inner + a, c + inner - a, c + inner - a, shade(F_MID, 9));
+        box(img, c - inner + b, c - inner + b, c + inner - b, c + inner - b, shade(F_MID, 3));
+        int arm = (int) Math.round(12 * SCALE);
+        for (int i = -arm; i <= arm; i++) {
             img.setRGB(c + i, c, GOLD);
             img.setRGB(c, c + i, GOLD);
         }
+    }
+
+    /**
+     * 东南西北，一家一个，写在<b>中央方区</b>里：每个字贴着它自己那一侧，按那个座位的视角旋转。
+     *
+     * <p>为什么放中央：桌面外圈全被手牌带和牌河占满，只剩中间这块是空的；
+     * 而且中央本来就是麻将桌上放骰子/方位标的位置，四家都能看见。</p>
+     *
+     * <p>径向取 {@code WALL_IN × 0.70}（约 0.34 格），既避开中心的十字，
+     * 也离内框有距离，不会被裁。</p>
+     */
+    private static void winds(BufferedImage img) {
+        String[] glyph = {"東", "南", "西", "北"};
+        int[] angle = {270, 0, 90, 180};
+        double r = TableGeom.WALL_IN * 0.70;
+
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setFont(new Font("Microsoft YaHei", Font.BOLD, (int) Math.round(18 * SCALE)));
+        g.setColor(new Color(0xC9, 0xA9, 0x63, 170));
+        FontMetrics fm = g.getFontMetrics();
+
+        for (int seat = 0; seat < 4; seat++) {
+            double x = 0;
+            double z = 0;
+            switch (seat) {
+                case 0:
+                    x = r;
+                    break;
+                case 1:
+                    z = r;
+                    break;
+                case 2:
+                    x = -r;
+                    break;
+                default:
+                    z = -r;
+                    break;
+            }
+            int px = (int) Math.round((x + TableGeom.TABLE_HALF) * PX_PER_BLOCK);
+            int py = (int) Math.round((z + TableGeom.TABLE_HALF) * PX_PER_BLOCK);
+
+            AffineTransform old = g.getTransform();
+            g.translate(px, py);
+            g.rotate(Math.toRadians(angle[seat]));
+            g.drawString(glyph[seat], -fm.stringWidth(glyph[seat]) / 2,
+                    (fm.getAscent() - fm.getDescent()) / 2);
+            g.setTransform(old);
+        }
+        g.dispose();
     }
 
     private static void box(BufferedImage img, int x0, int y0, int x1, int y1, int rgb) {

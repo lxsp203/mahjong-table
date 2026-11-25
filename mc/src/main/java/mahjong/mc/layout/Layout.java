@@ -139,8 +139,9 @@ public final class Layout {
             int[] meld = melds.get(m);
             for (int i = 0; i < meld.length; i++) {
                 double pre = (i == 0 && m > 0) ? MELD_GAP : 0;
-                // 副露平放且转 90°，所以切向尺寸是牌高、径向尺寸是牌厚
-                slots.add(new Slot(meld[i], PlacedTile.Zone.MELD, pre, TILE_H));
+                // 副露平放，但<b>仍然占一个标准格位</b>（沿桌边方向 TILE_W），
+                // 这样它和手牌、和桌面贴图上的 14 格线，用的是同一个节距。
+                slots.add(new Slot(meld[i], PlacedTile.Zone.MELD, pre, TILE_W));
             }
         }
 
@@ -162,17 +163,22 @@ public final class Layout {
             span += s.pre + s.width;
         }
 
+        // 手牌和副露各占一条独立的环带：手牌立在外圈，副露平放在它里侧。
+        // 两条带的格位节距都是 TILE_W，所以沿桌边方向永远对齐。
+        double handR = TableGeom.bandCenter();
+        double meldR = TableGeom.meldCenter();
+
         double a = -span / 2;
         for (Slot s : slots) {
             a += s.pre;
             double along = a + s.width / 2;
             if (s.zone == PlacedTile.Zone.MELD) {
-                // 平放，正面朝上
-                out.add(place(seat, s.kind, along, BAND_IN + TILE_W / 2, TILE_T / 2,
-                        TILE_H, TILE_T, TILE_W, PlacedTile.Face.UP, PlacedTile.Zone.MELD));
+                // 平放：(切向, 垂直, 径向) = (TILE_W, TILE_T, TILE_H)
+                out.add(place(seat, s.kind, along, meldR, TILE_T / 2,
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.MELD));
             } else {
-                // 立着，正面朝自己（别人看到的是背面）
-                out.add(place(seat, s.kind, along, BAND_IN + TILE_T / 2, TILE_H / 2,
+                // 立着：(切向, 垂直, 径向) = (TILE_W, TILE_H, TILE_T)
+                out.add(place(seat, s.kind, along, handR, TILE_H / 2,
                         TILE_W, TILE_H, TILE_T, outward(seat), PlacedTile.Zone.HAND));
             }
             a += s.width;
