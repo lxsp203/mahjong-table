@@ -1,9 +1,7 @@
 package mahjong.mc;
 
 import com.mojang.logging.LogUtils;
-import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
@@ -11,6 +9,7 @@ import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import org.slf4j.Logger;
 
 import mahjong.mc.registry.ModBlocks;
+import mahjong.mc.registry.ModCreativeTabs;
 
 /**
  * Mod 入口。
@@ -31,20 +30,14 @@ public final class MahjongMod {
         ModBlocks.BLOCKS.register(modBus);
         ModBlocks.ITEMS.register(modBus);
         ModBlocks.BLOCK_ENTITIES.register(modBus);
+        ModCreativeTabs.TABS.register(modBus);
 
         modBus.addListener(this::commonSetup);
-        modBus.addListener(this::buildCreativeTabs);
 
         MinecraftForge.EVENT_BUS.register(this);
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
         LOG.info("[mahjong] common setup");
-    }
-
-    private void buildCreativeTabs(final BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey() == CreativeModeTabs.FUNCTIONAL_BLOCKS) {
-            event.accept(ModBlocks.TABLE_ITEM.get());
-        }
     }
 }

@@ -41,8 +41,8 @@ public class TableBlock extends BaseEntityBlock {
     /** 四块里的第几块：0 主块，1 = +X，2 = +Z，3 = +X+Z。 */
     public static final IntegerProperty PART = IntegerProperty.create("part", 0, 3);
 
-    /** 单块碰撞箱：1 × 1 见方、0.62 格高。 */
-    private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 9.92, 16.0);
+    /** 单块碰撞箱：1 × 1 见方、0.69 格高（台面 0.66 + 凸边 0.03）。 */
+    private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 11.04, 16.0);
 
     public TableBlock(Properties properties) {
         super(properties);

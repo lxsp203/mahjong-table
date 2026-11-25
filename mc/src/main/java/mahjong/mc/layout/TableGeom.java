@@ -33,12 +33,12 @@ public final class TableGeom {
     // 桌面
     // ================================================================
 
-    /** 桌面边长（格）。 */
-    public static final double TABLE_SIZE = 1.96;
+    /** 桌面边长（格）。正好占满 2×2 方块的脚印，和网格对齐。 */
+    public static final double TABLE_SIZE = 2.0;
     /** 桌面半宽。 */
     public static final double TABLE_HALF = TABLE_SIZE / 2;
-    /** 桌面高度（离地），即上表面的 y。 */
-    public static final double TABLE_TOP_Y = 0.62;
+    /** 桌面高度（离地），即上表面的 y。桌腿 0.52 + 裙板 0.08 + 台面 0.06。 */
+    public static final double TABLE_TOP_Y = 0.66;
     /** 桌沿宽度（纯装饰，牌不越过的缓冲）。 */
     public static final double RIM = 0.03;
 
