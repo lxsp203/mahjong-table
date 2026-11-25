@@ -32,9 +32,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_top.png");
     private static final ResourceLocation WOOD_TEX =
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_wood.png");
+    private static final ResourceLocation WIND_TEX =
+            new ResourceLocation(MahjongMod.MODID, "textures/block/table_winds.png");
 
     private static final RenderType TOP_TYPE = RenderType.entityCutoutNoCull(TOP_TEX);
     private static final RenderType WOOD_TYPE = RenderType.entityCutoutNoCull(WOOD_TEX);
+    private static final RenderType WIND_TYPE = RenderType.entityCutoutNoCull(WIND_TEX);
 
     private static final float HALF = (float) TableGeom.TABLE_HALF;
     private static final float FELT_Y = (float) TableGeom.TABLE_TOP_Y;
@@ -47,6 +50,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     private static final float LEG_HALF = 0.10f;
     private static final float LEG_AT = HALF - 0.25f;
+
+    /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
+    private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
+    /** 方位字的半边长。 */
+    private static final float WIND_HALF = 0.16f;
+    /** 抬高一丁点，避免和绒布共面闪烁。 */
+    private static final float WIND_LIFT = 0.002f;
 
     public TableRenderer(BlockEntityRendererProvider.Context context) {
     }
@@ -97,6 +107,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         box(wood, null, m, packedLight, packedOverlay,
                 LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false);
 
+        // ---- 东南西北：运行时画，不烤进桌面贴图 ----
+        drawWinds(buffers.getBuffer(WIND_TYPE), m, packedLight, packedOverlay);
+
         pose.popPose();
     }
 
@@ -108,6 +121,87 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     @Override
     public int getViewDistance() {
         return 160;
+    }
+
+    // ================================================================
+    // 东南西北
+    // ================================================================
+
+    /**
+     * 在桌面上画四家的方位字。
+     *
+     * <p><b>为什么不在贴图里烤死</b>：风水位是游戏状态，不是美术资产。庄家轮转、
+     * 座位变化、以后要把东风高亮，都要求这张图能跟着变。所以字单独做成
+     * {@code table_winds.png} 图集，运行时按<b>真实世界方位</b>贴上去。</p>
+     *
+     * <p>每个字的"上"朝向桌心、右方向按该座位的视角算，所以四个人坐在自己那侧
+     * 低头看，字都是正的。</p>
+     */
+    private static void drawWinds(VertexConsumer vc, Matrix4f m, int light, int ov) {
+        for (int seat = 0; seat < 4; seat++) {
+            float cx;
+            float cz;
+            float upx;
+            float upz;
+            float rtx;
+            float rtz;
+            // 座位 = 世界方位：0 東(+X) 1 南(+Z) 2 西(−X) 3 北(−Z)
+            // up = 朝桌心；rt = 该座位看过去的右手方向
+            switch (seat) {
+                case 0:
+                    cx = WIND_R;
+                    cz = 0f;
+                    upx = -1f;
+                    upz = 0f;
+                    rtx = 0f;
+                    rtz = -1f;
+                    break;
+                case 1:
+                    cx = 0f;
+                    cz = WIND_R;
+                    upx = 0f;
+                    upz = -1f;
+                    rtx = 1f;
+                    rtz = 0f;
+                    break;
+                case 2:
+                    cx = -WIND_R;
+                    cz = 0f;
+                    upx = 1f;
+                    upz = 0f;
+                    rtx = 0f;
+                    rtz = 1f;
+                    break;
+                default:
+                    cx = 0f;
+                    cz = -WIND_R;
+                    upx = 0f;
+                    upz = 1f;
+                    rtx = -1f;
+                    rtz = 0f;
+                    break;
+            }
+            // 图集 2×2：東(0,0) 南(.5,0) 西(0,.5) 北(.5,.5)
+            float u0 = (seat % 2) * 0.5f;
+            float v0 = (seat / 2) * 0.5f;
+            glyph(vc, m, light, ov, cx, cz, FELT_Y + WIND_LIFT, WIND_HALF,
+                    upx, upz, rtx, rtz, u0, v0, u0 + 0.5f, v0 + 0.5f);
+        }
+    }
+
+    /** 一个贴在桌面上的方形字。 */
+    private static void glyph(VertexConsumer vc, Matrix4f m, int light, int ov,
+                              float cx, float cz, float y, float h,
+                              float upx, float upz, float rtx, float rtz,
+                              float u0, float v0, float u1, float v1) {
+        // 左上
+        vertex(vc, m, cx - rtx * h + upx * h, y, cz - rtz * h + upz * h, u0, v0, 0, 1, 0, light, ov);
+        // 右上
+        vertex(vc, m, cx + rtx * h + upx * h, y, cz + rtz * h + upz * h, u1, v0, 0, 1, 0, light, ov);
+        // 右下
+        vertex(vc, m, cx + rtx * h - upx * h, y, cz + rtz * h - upz * h, u1, v1, 0, 1, 0, light, ov);
+        // 左下
+        vertex(vc, m, cx - rtx * h - upx * h, y, cz - rtz * h - upz * h, u0, v1, 0, 1, 0, light, ov);
     }
 
     // ================================================================

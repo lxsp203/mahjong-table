@@ -75,6 +75,8 @@ public final class GenTableTextures {
         }
         ImageIO.write(top(), "PNG", new File(dir, "table_top.png"));
         ImageIO.write(wood(), "PNG", new File(dir, "table_wood.png"));
+        // 东南西北单独一张图集：运行时按真实方位画，不烤进桌面贴图
+        ImageIO.write(windAtlas(), "PNG", new File(dir, "table_winds.png"));
 
         // 调试图：同一份 classify，只是换成高饱和配色，用来核对分区边界
         File docs = new File("docs");
@@ -152,8 +154,6 @@ public final class GenTableTextures {
         borders(img, zone);
         // 5. 中央的暗纹
         medallion(img);
-        // 6. 四家的方位字
-        winds(img);
 
         return img;
     }
@@ -338,13 +338,43 @@ public final class GenTableTextures {
     }
 
     /**
-     * 东南西北，一家一个，写在<b>中央方区</b>里：每个字贴着它自己那一侧，按那个座位的视角旋转。
+     * 东南西北的图集：128×128，2×2 四格，每格 64×64。
      *
-     * <p>为什么放中央：桌面外圈全被手牌带和牌河占满，只剩中间这块是空的；
-     * 而且中央本来就是麻将桌上放骰子/方位标的位置，四家都能看见。</p>
+     * <pre>
+     *   (0,0) 東    (64,0) 南
+     *   (0,64) 西   (64,64) 北
+     * </pre>
      *
-     * <p>径向取 {@code WALL_IN × 0.70}（约 0.34 格），既避开中心的十字，
-     * 也离内框有距离，不会被裁。</p>
+     * <p>这张图<b>不烤进桌面</b>，由 {@code TableRenderer} 在运行时按真实方位贴到桌面上 ——
+     * 这样庄家轮转、桌子朝向变化、以后要做高亮，都不用重画贴图。</p>
+     */
+    private static BufferedImage windAtlas() {
+        int cell = 64;
+        BufferedImage img = new BufferedImage(cell * 2, cell * 2, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setFont(new Font("Microsoft YaHei", Font.BOLD, 46));
+        g.setColor(new Color(0xE8, 0xCE, 0x94, 255));
+        FontMetrics fm = g.getFontMetrics();
+
+        String[] glyph = {"東", "南", "西", "北"};
+        for (int i = 0; i < glyph.length; i++) {
+            int col = i % 2;
+            int row = i / 2;
+            int cx = col * cell + cell / 2;
+            int cy = row * cell + cell / 2;
+            g.drawString(glyph[i], cx - fm.stringWidth(glyph[i]) / 2,
+                    cy + (fm.getAscent() - fm.getDescent()) / 2);
+        }
+        g.dispose();
+        return img;
+    }
+
+    /**
+     * 把四个方位字画进<b>调试图</b>（只是为了让调试图好读，游戏里不用这张）。
+     *
+     * <p>游戏里的字由 {@code TableRenderer} 运行时画，见 {@link #windAtlas()}。</p>
      */
     private static void winds(BufferedImage img) {
         String[] glyph = {"東", "南", "西", "北"};
