@@ -4,7 +4,11 @@ import org.joml.Matrix4f;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Axis;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -43,13 +47,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_top.png");
     private static final ResourceLocation WOOD_TEX =
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_wood.png");
-    private static final ResourceLocation WIND_TEX =
-            new ResourceLocation(MahjongMod.MODID, "textures/block/table_winds.png");
-
-    /** 方位字图集，给 {@link WindFlame} 的渲染类型用。 */
-    static ResourceLocation windTexture() {
-        return WIND_TEX;
-    }
 
     private static final RenderType TOP_TYPE = RenderType.entityCutoutNoCull(TOP_TEX);
     private static final RenderType WOOD_TYPE = RenderType.entityCutoutNoCull(WOOD_TEX);
@@ -68,9 +65,19 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
     private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
-    /** 立牌半宽 / 半高。字和火共用这一个四边形。 */
-    private static final float WIND_W = 0.17f;
-    private static final float WIND_H = 0.21f;
+
+    /** 四家的字。用游戏字体画，不做贴图。 */
+    private static final String[] WINDS = {"東", "南", "西", "北"};
+    /** 每个座位对应的 Y 轴旋转，让字正对自己那一侧。 */
+    private static final float[] WIND_ANGLE = {90f, 0f, -90f, 180f};
+    private static final int WIND_COLOR = 0xFFD9B36A;
+    /** 字体缩放：MC 字形高 8 px，乘 0.035 约 0.28 格。 */
+    private static final float WIND_SCALE = 0.035f;
+    /** 字心离绒布的高度。 */
+    private static final float WIND_TEXT_Y = 0.20f;
+    /** 火焰半宽 / 半高，紧贴字框。 */
+    private static final float FLAME_W = 0.22f;
+    private static final float FLAME_H = 0.30f;
 
     private static final float EPS = 1e-5f;
 
@@ -133,7 +140,7 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                 LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false, cx0, cx1, cz0, cz1);
 
         // ---- 东南西北：只由盖住它的那一块画 ----
-        drawWinds(buffers, m, cx0, cx1, cz0, cz1);
+        drawWinds(buffers, pose, m, cx0, cx1, cz0, cz1);
 
         pose.popPose();
     }
@@ -150,24 +157,28 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     /**
      * 画四家的方位：一块<b>立起来的字牌</b>，字上烧着绿火。
      *
-     * <p><b>火不是另画一块平面</b>：每个座位只有一个四边形，字形贴图和火焰都在
-     * 同一个面上，由 {@link WindFlame} 的片元着色器合成 —— 火的"燃料"就是字形的 alpha。</p>
+     * <p><b>字不用贴图</b>：直接调游戏的 {@link Font} 画，零贴图资产、跟着游戏字体设置走、
+     * 以后还能按庄家换色、做中英文。</p>
      *
-     * <p>每块只画落在自己这一列里的字，和桌子其它部分一起出现、一起消失。</p>
+     * <p>火走自定义着色器（{@link WindFlame}），纯程序化噪声，也不采样任何贴图。
+     * 火在字后面、紧贴字框，字再往观察者方向偏 1cm 压在火前面 ——
+     * 观感是"字立在绿火里"。</p>
+     *
+     * <p>每块只画落在自己这一列里的方位，保证和桌子其它部分一起出现、一起消失。</p>
      */
-    private static void drawWinds(MultiBufferSource buffers, Matrix4f m,
+    private static void drawWinds(MultiBufferSource buffers, PoseStack pose, Matrix4f m,
                                   float cx0, float cx1, float cz0, float cz1) {
-        RenderType type = WindFlame.type();
-        if (type == null) {
-            return;
-        }
-        VertexConsumer vc = buffers.getBuffer(type);
+        RenderType flameType = WindFlame.type();
+        VertexConsumer flames = flameType == null ? null : buffers.getBuffer(flameType);
+        Font font = Minecraft.getInstance().font;
 
         for (int seat = 0; seat < 4; seat++) {
             float cx;
             float cz;
             float rtx;
             float rtz;
+            float nx;
+            float nz;
             // 座位 = 世界方位：0 東(+X) 1 南(+Z) 2 西(−X) 3 北(−Z)
             switch (seat) {
                 case 0:
@@ -175,37 +186,56 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                     cz = 0f;
                     rtx = 0f;
                     rtz = -1f;
+                    nx = 1f;
+                    nz = 0f;
                     break;
                 case 1:
                     cx = 0f;
                     cz = WIND_R;
                     rtx = 1f;
                     rtz = 0f;
+                    nx = 0f;
+                    nz = 1f;
                     break;
                 case 2:
                     cx = -WIND_R;
                     cz = 0f;
                     rtx = 0f;
                     rtz = 1f;
+                    nx = -1f;
+                    nz = 0f;
                     break;
                 default:
                     cx = 0f;
                     cz = -WIND_R;
                     rtx = -1f;
                     rtz = 0f;
+                    nx = 0f;
+                    nz = -1f;
                     break;
             }
 
-            if (cx + WIND_W <= cx0 || cx - WIND_W >= cx1
-                    || cz + WIND_W <= cz0 || cz - WIND_W >= cz1) {
+            if (cx + FLAME_W <= cx0 || cx - FLAME_W >= cx1
+                    || cz + FLAME_W <= cz0 || cz - FLAME_W >= cz1) {
                 continue;
             }
 
-            // 图集 2×2：東(0,0) 南(.5,0) 西(0,.5) 北(.5,.5)
-            float u0 = (seat % 2) * 0.5f;
-            float v0 = (seat / 2) * 0.5f;
-            standing(vc, m, cx, cz, FELT_Y, WIND_W, WIND_H, rtx, rtz,
-                    u0, u0 + 0.5f, v0, v0 + 0.5f);
+            // 火
+            if (flames != null) {
+                standing(flames, m, cx, cz, FELT_Y, FLAME_W, FLAME_H, rtx, rtz,
+                        0f, 1f, 1f, 0f);
+            }
+
+            // 字：往观察者这边偏一点，压在火前面
+            String text = WINDS[seat];
+            float w = font.width(text);
+            pose.pushPose();
+            pose.translate(cx + nx * 0.012f, FELT_Y + WIND_TEXT_Y, cz + nz * 0.012f);
+            pose.mulPose(Axis.YP.rotationDegrees(WIND_ANGLE[seat]));
+            pose.scale(WIND_SCALE, -WIND_SCALE, WIND_SCALE);
+            font.drawInBatch(text, -w / 2f, -4f, WIND_COLOR, false,
+                    pose.last().pose(), buffers, Font.DisplayMode.NORMAL, 0, LightTexture.FULL_BRIGHT);
+            pose.popPose();
         }
     }
 

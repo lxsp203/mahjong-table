@@ -65,14 +65,14 @@ public final class WindFlame {
         return shader;
     }
 
-    /** 字的渲染类型。着色器还没加载好时返回 null，调用方跳过。 */
+    /** 火焰的渲染类型。着色器还没加载好时返回 null，调用方跳过。 */
     public static RenderType type() {
         if (shader == null) {
             return null;
         }
         if (type == null) {
             type = RenderType.create(
-                    "mahjong_wind_glyph",
+                    "mahjong_wind_flame",
                     DefaultVertexFormat.POSITION_COLOR_TEX,
                     Mode.QUADS,
                     256,
@@ -80,8 +80,6 @@ public final class WindFlame {
                     true,
                     RenderType.CompositeState.builder()
                             .setShaderState(new RenderStateShard.ShaderStateShard(WindFlame::shader))
-                            .setTextureState(new RenderStateShard.TextureStateShard(
-                                    TableRenderer.windTexture(), false, false))
                             .setTransparencyState(BLEND)
                             .setWriteMaskState(COLOR_ONLY)
                             .setCullState(NO_CULL)
