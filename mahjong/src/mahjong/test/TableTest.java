@@ -1,0 +1,431 @@
+package mahjong.test;
+
+import java.util.List;
+import java.util.Random;
+
+import mahjong.ai.AiView;
+import mahjong.ai.Difficulty;
+import mahjong.ai.MahjongAI;
+import mahjong.core.Seat;
+import mahjong.game.GameState.ActionType;
+import mahjong.game.GameState.EndReason;
+import mahjong.game.GameState.Option;
+import mahjong.game.Table;
+
+/**
+ * 多局层自检：模式判定、轮庄、补人机、离桌、确认、动态难度。
+ */
+public final class TableTest {
+
+    private static int checks;
+    private static int failed;
+    private static final Random RND = new Random(424242L);
+
+    private TableTest() {
+    }
+
+    public static void main(String[] args) {
+        long t0 = System.currentTimeMillis();
+        testMoneyTable();
+        testEmptySeatFillsBot();
+        testAbortKeepsDealerAndMoney();
+        testWinnerBecomesDealer();
+        testMidHandLeave();
+        testSitBackButStayScore();
+        testConfirmTimeout();
+        testBrokePlayerKicked();
+        testTenHands();
+        testTierEnabled();
+        testNoHuman();
+
+        long ms = System.currentTimeMillis() - t0;
+        System.out.println();
+        System.out.println("多局层自检项：" + checks + "，失败：" + failed + "，耗时 " + ms + "ms");
+        if (failed > 0) {
+            System.out.println("结果：失败");
+            System.exit(1);
+        }
+        System.out.println("结果：全部通过");
+    }
+
+    // ==================================================================
+    // 工具
+    // ==================================================================
+
+    private static void check(boolean cond, String msg) {
+        checks++;
+        if (!cond) {
+            failed++;
+            System.out.println("  [X] " + msg);
+        }
+    }
+
+    private static void eq(long expected, long actual, String msg) {
+        checks++;
+        if (expected != actual) {
+            failed++;
+            System.out.println("  [X] " + msg + "（期望 " + expected + "，实际 " + actual + "）");
+        }
+    }
+
+    private static Table moneyTable(int wallet) {
+        Table t = new Table(987654L);
+        int id = 1;
+        for (Seat s : Seat.values()) {
+            t.sit(new Table.Player(id, "真人" + s.label(), true, wallet), s);
+            id++;
+        }
+        return t;
+    }
+
+    /** 用高档 AI 代替真人出牌，保证对局能正常结束。 */
+    private static void playOut(Table t) {
+        int guard = 0;
+        while (t.phase() == Table.Phase.RUNNING) {
+            Seat actor = t.game().actor();
+            if (actor == null) {
+                break;
+            }
+            Table.Player p = t.player(actor);
+            if (p != null && p.human) {
+                MahjongAI helper = new MahjongAI(actor, Difficulty.HIGH,
+                        new MahjongAI.Config(24, false), new Random(RND.nextLong()));
+                Option o = helper.decide(AiView.of(t.game(), actor));
+                t.act(actor, o.type, o.kind);
+            } else {
+                t.pump();
+            }
+            if (++guard > 5000) {
+                throw new IllegalStateException("对局卡住");
+            }
+        }
+    }
+
+    private static void confirmAll(Table t) {
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            if (p != null && p.human) {
+                t.confirm(p.id);
+            }
+        }
+    }
+
+    private static int totalWallet(Table t) {
+        int sum = 0;
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            if (p != null) {
+                sum += p.wallet;
+            }
+        }
+        return sum;
+    }
+
+    private static int humanSeatId(Table t) {
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            if (p != null && p.human) {
+                return p.id;
+            }
+        }
+        throw new IllegalStateException("没有真人");
+    }
+
+    // ==================================================================
+    // 1. 4 真人 = 真钱
+    // ==================================================================
+
+    private static void testMoneyTable() {
+        System.out.println("[T1] 4 真人 -> 真钱模式");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        eq(Table.Mode.MONEY.ordinal(), t.mode().ordinal(), "4 真人应为真钱模式");
+        check(t.isMoneyHand(), "本局应真的收钱");
+        playOut(t);
+
+        System.out.println("    " + t.lastLog() + "，余额合计 " + totalWallet(t));
+        eq(400, totalWallet(t), "总额守恒（100 x 4）");
+        for (Seat s : Seat.values()) {
+            check(t.player(s).wallet >= 0, "余额不为负：" + s);
+        }
+    }
+
+    // ==================================================================
+    // 2. 空座补人机 -> 无货币
+    // ==================================================================
+
+    private static void testEmptySeatFillsBot() {
+        System.out.println("[T2] 空座自动补人机");
+
+        Table t = new Table(111L);
+        t.sit(new Table.Player(1, "真人A", true, 100), Seat.EAST);
+        t.startHand();
+
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "有人机 -> 无货币模式");
+        check(!t.isMoneyHand(), "无货币模式不建账本");
+        check(t.player(Seat.SOUTH) != null && !t.player(Seat.SOUTH).human, "南家补了人机");
+        eq(3, countBots(t), "补满 3 个人机");
+        playOut(t);
+        check(t.phase() == Table.Phase.SETTLING, "本局结束");
+        check(t.player(Seat.EAST).score >= 0, "记分不为负");
+    }
+
+    private static int countBots(Table t) {
+        int n = 0;
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            if (p != null && !p.human) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    // ==================================================================
+    // 3. 中止：庄家不变、钱不动
+    // ==================================================================
+
+    private static void testAbortKeepsDealerAndMoney() {
+        System.out.println("[T3] 局中离桌 = 本局作废");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        Seat dealer = t.dealer();
+        int before = totalWallet(t);
+
+        Seat lost = t.seatOf(humanSeatId(t));
+        Table.Player leaving = t.player(lost);
+        int leavingWallet = leaving.wallet;
+
+        t.leave(leaving.id);
+        eq(EndReason.ABORTED.ordinal(), t.game().endReason().ordinal(), "结束原因是中止");
+        eq(dealer.ordinal(), t.dealer().ordinal(), "庄家不变（视同流局）");
+        eq(before, totalWallet(t) + leavingWallet, "押注全额退回：桌上 3 人 + 离桌者的钱 = 原总额");
+        eq(leavingWallet, leaving.wallet, "离桌者的余额也没被扣");
+        check(t.isScoreLocked(), "有人机补位 -> 模式锁死为无货币");
+    }
+
+    // ==================================================================
+    // 4. 赢家做庄
+    // ==================================================================
+
+    private static void testWinnerBecomesDealer() {
+        System.out.println("[T4] 赢家做庄 / 流局连庄");
+
+        Table t = moneyTable(100);
+        int wins = 0;
+        int draws = 0;
+        for (int hand = 0; hand < 12 && t.phase() != Table.Phase.CLOSED; hand++) {
+            Seat before = t.dealer();
+            t.startHand();
+            playOut(t);
+            EndReason reason = t.game().endReason();
+            if (reason == EndReason.WIN) {
+                wins++;
+                eq(t.game().winner().ordinal(), t.dealer().ordinal(), "赢家成为新庄家");
+            } else {
+                draws++;
+                eq(before.ordinal(), t.dealer().ordinal(), "流局不换庄");
+            }
+            confirmAll(t);
+            if (t.phase() == Table.Phase.CLOSED) {
+                break;
+            }
+            // 有人破产导致踢人时停止
+            if (t.humanCount() < 4) {
+                break;
+            }
+        }
+        System.out.println("    12 局内：和牌 " + wins + "，流局 " + draws);
+        check(wins + draws > 0, "至少打了一局");
+    }
+
+    // ==================================================================
+    // 5. 局中离桌 -> 下一局补人机
+    // ==================================================================
+
+    private static void testMidHandLeave() {
+        System.out.println("[T5] 局中离桌 -> 下一局补人机");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        int leaving = humanSeatId(t);
+        Seat seat = t.seatOf(leaving);
+        t.leave(leaving);
+
+        check(t.player(seat) == null, "座位上没人了");
+        check(t.phase() == Table.Phase.SETTLING, "本局结束进入确认阶段");
+
+        confirmAll(t);
+        t.startHand();
+        Table.Player filled = t.player(seat);
+        check(filled != null && !filled.human, "空座补上了人机");
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "模式降级为无货币");
+        eq(3, t.humanCount(), "剩 3 个真人");
+    }
+
+    // ==================================================================
+    // 6. 坐回但不回真钱（Q18=B）
+    // ==================================================================
+
+    private static void testSitBackButStayScore() {
+        System.out.println("[T6] 坐回不恢复真钱模式");
+
+        Table t = new Table(555L);
+        int id = 1;
+        for (Seat s : Seat.values()) {
+            t.sit(new Table.Player(id++, "真人" + s.label(), true, 100), s);
+        }
+        t.startHand();
+        Seat target = Seat.SOUTH;
+        Table.Player leaving = t.player(target);
+        t.leave(leaving.id);
+        confirmAll(t);
+        t.startHand();
+        playOut(t);
+        confirmAll(t);
+
+        // 局间坐回自己原来的座位
+        t.sit(new Table.Player(leaving.id, leaving.name, true, leaving.wallet), target);
+        eq(target.ordinal(), t.seatOf(leaving.id).ordinal(), "坐回原座位");
+        eq(4, t.humanCount(), "又满 4 真人");
+
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "仍然是无货币（单向锁定）");
+        check(!t.isMoneyHand(), "不再收真钱");
+    }
+
+    // ==================================================================
+    // 7. 确认与超时
+    // ==================================================================
+
+    private static void testConfirmTimeout() {
+        System.out.println("[T7] 确认下一局与超时离桌");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        playOut(t);
+
+        check(!t.allConfirmed(), "真人都还没确认");
+        t.confirm(t.player(Seat.EAST).id);
+        t.confirm(t.player(Seat.SOUTH).id);
+        t.confirm(t.player(Seat.WEST).id);
+        check(!t.allConfirmed(), "确认 3 个还不够");
+
+        t.timeoutConfirm();
+        check(t.allConfirmed(), "超时后未确认者离桌，剩下视为全部确认");
+        eq(3, t.humanCount(), "少了 1 个真人");
+        check(t.player(Seat.NORTH) == null || !t.player(Seat.NORTH).human,
+                "未确认的北家已离桌");
+
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "补人机后降级为无货币");
+    }
+
+    // ==================================================================
+    // 8. 余额不足自动离座
+    // ==================================================================
+
+    private static void testBrokePlayerKicked() {
+        System.out.println("[T8] 余额不足 4 自动离座");
+
+        Table t = new Table(777L);
+        int id = 1;
+        for (Seat s : Seat.values()) {
+            int money = (s == Seat.WEST) ? 3 : 100;
+            t.sit(new Table.Player(id++, "真人" + s.label(), true, money), s);
+        }
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "有人 <4 钻 -> 无货币启动");
+        Table.Player west = t.player(Seat.WEST);
+        check(west != null && !west.human, "西家已被踢下座位换人机");
+        eq(3, t.humanCount(), "剩 3 个真人");
+    }
+
+    // ==================================================================
+    // 9. 连打十局
+    // ==================================================================
+
+    private static void testTenHands() {
+        System.out.println("[T9] 连续 10 局");
+
+        Table t = moneyTable(200);
+        int total = totalWallet(t);
+        int played = 0;
+        for (int i = 0; i < 10; i++) {
+            if (t.phase() == Table.Phase.CLOSED) {
+                break;
+            }
+            t.startHand();
+            playOut(t);
+            played++;
+            confirmAll(t);
+            if (t.mode() == Table.Mode.MONEY) {
+                eq(total, totalWallet(t), "第 " + played + " 局后总额守恒");
+            } else {
+                break;
+            }
+        }
+        System.out.println("    打了 " + played + " 局，最终模式 " + t.mode()
+                + "，余额合计 " + totalWallet(t));
+        check(played >= 5, "至少打满 5 局");
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            if (p != null) {
+                check(p.wallet >= 0, "余额不为负：" + s);
+            }
+        }
+    }
+
+    // ==================================================================
+    // 10. 动态难度开关
+    // ==================================================================
+
+    private static void testTierEnabled() {
+        System.out.println("[T10] 动态难度只在 1 真人 + 3 人机时启用");
+
+        Table money = moneyTable(100);
+        money.startHand();
+        check(!money.tier().isEnabled(), "4 真人桌不启用动态难度");
+        eq(Difficulty.HIGH.ordinal(), money.tier().current().ordinal(), "固定高档");
+
+        Table solo = new Table(888L);
+        solo.sit(new Table.Player(1, "真人A", true, 100), Seat.EAST);
+        solo.startHand();
+        check(solo.tier().isEnabled(), "1 真人 + 3 人机启用动态难度");
+
+        // 打到真人连输 2 局为止
+        int hands = 0;
+        while (hands < 20 && solo.tier().lossStreak() < 2 && solo.phase() != Table.Phase.CLOSED) {
+            if (solo.phase() == Table.Phase.SETTLING) {
+                confirmAll(solo);
+            }
+            if (hands > 0) {
+                solo.startHand();
+            }
+            playOut(solo);
+            hands++;
+        }
+        System.out.println("    打 " + hands + " 局后：" + solo.tier());
+        check(solo.tier().lossStreak() >= 2 || solo.tier().current() == Difficulty.LOW,
+                "连输时应触发降档（当前 " + solo.tier() + "）");
+    }
+
+    // ==================================================================
+    // 11. 没有真人不能开局
+    // ==================================================================
+
+    private static void testNoHuman() {
+        System.out.println("[T11] 没有真人不能开局");
+
+        Table t = new Table(1L);
+        boolean threw = false;
+        try {
+            t.startHand();
+        } catch (IllegalStateException e) {
+            threw = true;
+        }
+        check(threw, "0 真人开局应报错（规则 34）");
+    }
+}

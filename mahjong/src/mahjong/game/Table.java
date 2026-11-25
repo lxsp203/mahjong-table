@@ -1,0 +1,422 @@
+package mahjong.game;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Random;
+
+import mahjong.ai.AiView;
+import mahjong.ai.MahjongAI;
+import mahjong.ai.TierController;
+import mahjong.core.Seat;
+import mahjong.game.GameState.ActionType;
+import mahjong.game.GameState.EndReason;
+import mahjong.game.GameState.Option;
+
+/**
+ * 牌桌 / 多局层（规则 24–34、36–43、47–50）。
+ *
+ * <p>职责：</p>
+ * <ul>
+ *   <li>座位与模式：4 真人 = 真钱，出现人机 = 只记分（规则 36 / 36b / 41）</li>
+ *   <li>轮庄：赢家做庄；庄家赢或流局则连庄（规则 28 / 30b）</li>
+ *   <li>补人机：空座、离桌、超时未确认（规则 33 / 33b / 33c）</li>
+ *   <li>确认下一局：真人对局需手动确认，人机自动确认（规则 31 / 50）</li>
+ *   <li>动态难度：只在 1 真人 + 3 人机时启用（规则 48）</li>
+ * </ul>
+ *
+ * <p><b>模式是单向的</b>（Q18=B）：一旦桌上出现过人机，本桌从此只记分，
+ * 直到散桌重开。真人在局间坐回也不会恢复真实结算。</p>
+ */
+public final class Table {
+
+    /** 结算模式。 */
+    public enum Mode {
+        /** 4 个真人，真实钻石。 */
+        MONEY,
+        /** 桌上有人机，只记分（不下注、不扣钱）。 */
+        SCORE
+    }
+
+    /** 牌桌阶段。 */
+    public enum Phase {
+        /** 等待开局 / 局间等待。 */
+        WAITING,
+        /** 牌局进行中（不可入座）。 */
+        RUNNING,
+        /** 本局已结束，等所有人确认下一局。 */
+        SETTLING,
+        /** 没有真人了，桌子关闭。 */
+        CLOSED
+    }
+
+    /** 一个参与者。 */
+    public static final class Player {
+        public final int id;
+        public final String name;
+        public final boolean human;
+        /** 真实钻石余额（只在 MONEY 模式变动）。 */
+        public int wallet;
+        /** 人机模式的累计分（只增不减，规则 43）。 */
+        public int score;
+
+        public Player(int id, String name, boolean human, int wallet) {
+            this.id = id;
+            this.name = name;
+            this.human = human;
+            this.wallet = wallet;
+        }
+
+        @Override
+        public String toString() {
+            return name + (human ? "" : "[AI]");
+        }
+    }
+
+    /** 固定底注（规则 35）。 */
+    public static final int STAKE = 4;
+
+    private final Player[] seats = new Player[4];
+    private final MahjongAI[] bots = new MahjongAI[4];
+    private final boolean[] confirmed = new boolean[4];
+    private final TierController tier = new TierController(false);
+    private final List<String> log = new ArrayList<>();
+    private final Random random;
+    private final long seedBase;
+
+    private Mode mode = Mode.SCORE;
+    /** 一旦转成只记分，就再也不回真钱（Q18=B）。 */
+    private boolean scoreLocked;
+    private Phase phase = Phase.WAITING;
+    private Seat dealer = Seat.EAST;      // 规则 27：首局东侧座位做庄
+    private GameState game;
+    private int handNumber;
+
+    public Table() {
+        this(20260101L);
+    }
+
+    public Table(long seed) {
+        this.seedBase = seed;
+        this.random = new Random(seed);
+    }
+
+    // ==================================================================
+    // 座位
+    // ==================================================================
+
+    /** 局间入座 / 坐回自己座位（规则 32 / 33d）。 */
+    public void sit(Player player, Seat seat) {
+        if (phase == Phase.RUNNING) {
+            throw new IllegalStateException("局中不能加入（规则 32）");
+        }
+        Player current = seats[seat.index()];
+        if (current != null && current.human) {
+            throw new IllegalStateException(seat + " 已有人");
+        }
+        seats[seat.index()] = player;
+        phase = Phase.WAITING;
+        note(player + " 入座 " + seat);
+    }
+
+    /** 离桌（规则 33c / 33b）。局中离桌会让本局作废。 */
+    public void leave(int playerId) {
+        Seat seat = seatOf(playerId);
+        if (seat == null) {
+            return;
+        }
+        Player p = seats[seat.index()];
+        note(p + " 离桌 " + seat);
+        if (phase == Phase.RUNNING) {
+            game.abort();
+            scoreLocked = true;               // 有人机补位 -> 无货币
+            seats[seat.index()] = null;
+            afterHand();
+        } else {
+            seats[seat.index()] = null;
+            confirmed[seat.index()] = true;
+            if (phase == Phase.SETTLING && allConfirmed()) {
+                phase = Phase.WAITING;
+            }
+        }
+        if (humanCount() == 0) {
+            phase = Phase.CLOSED;
+            note("没有真人了，桌子关闭");
+        }
+    }
+
+    public Seat seatOf(int playerId) {
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p != null && p.id == playerId) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    public Player player(Seat seat) {
+        return seats[seat.index()];
+    }
+
+    public int humanCount() {
+        int n = 0;
+        for (Player p : seats) {
+            if (p != null && p.human) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    // ==================================================================
+    // 开局
+    // ==================================================================
+
+    /**
+     * 开始一局。调用前应确保 {@link #allConfirmed()} 为真（或首局）。
+     */
+    public void startHand() {
+        if (phase == Phase.RUNNING) {
+            throw new IllegalStateException("上一局还没结束");
+        }
+        prepareSeats();
+        if (humanCount() < 1) {
+            throw new IllegalStateException("真人最少 1 个（规则 34）");
+        }
+        handNumber++;
+
+        game = new GameState(dealer, seedBase + handNumber * 7919L, mode == Mode.MONEY);
+        if (mode == Mode.MONEY) {
+            for (Seat s : Seat.values()) {
+                game.setBalance(s, seats[s.index()].wallet);
+                game.seatIn(s, STAKE);
+            }
+        }
+        game.start();
+        for (int i = 0; i < 4; i++) {
+            confirmed[i] = false;
+        }
+        phase = Phase.RUNNING;
+        note("第 " + handNumber + " 局开始，庄家 " + dealer + "，模式 " + mode);
+        pump();
+    }
+
+    /** 检查座位、决定模式、补人机。 */
+    private void prepareSeats() {
+        // 规则 33：空座补人机
+        for (Seat s : Seat.values()) {
+            if (seats[s.index()] == null) {
+                seats[s.index()] = makeBot(s);
+                note("空座 " + s + " 补人机");
+            }
+        }
+        // 规则 36b：真人余额不足 4 -> 自动离座补人机
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p.human && p.wallet < STAKE) {
+                note(p + " 余额 " + p.wallet + " < " + STAKE + "，自动离座");
+                seats[s.index()] = makeBot(s);
+            }
+        }
+        // 模式：4 个真人且没锁死才是 MONEY
+        boolean allHuman = true;
+        for (Seat s : Seat.values()) {
+            if (!seats[s.index()].human) {
+                allHuman = false;
+            }
+        }
+        mode = (!scoreLocked && allHuman) ? Mode.MONEY : Mode.SCORE;
+        if (mode == Mode.SCORE) {
+            scoreLocked = true;
+        }
+        // 规则 48：动态难度只在 1 真人 + 3 人机时启用
+        tier.setEnabled(humanCount() == 1);
+        for (Seat s : Seat.values()) {
+            if (!seats[s.index()].human) {
+                bots[s.index()] = new MahjongAI(s, tier.current(),
+                        new MahjongAI.Config(), new Random(random.nextLong()));
+            }
+        }
+    }
+
+    private Player makeBot(Seat seat) {
+        return new Player(-1 - seat.index(), "人机" + seat.label(), false, 0);
+    }
+
+    // ==================================================================
+    // 推进
+    // ==================================================================
+
+    /** 一直跑 AI，直到需要真人动作或本局结束。 */
+    public void pump() {
+        while (phase == Phase.RUNNING) {
+            Seat actor = game.actor();
+            if (actor == null) {
+                break;
+            }
+            Player p = seats[actor.index()];
+            if (p != null && p.human) {
+                break;
+            }
+            Option o = bots[actor.index()].decide(AiView.of(game, actor));
+            game.act(actor, o.type, o.kind);
+            if (game.phase() == GameState.Phase.ENDED) {
+                afterHand();
+            }
+        }
+    }
+
+    /** 真人动作。 */
+    public void act(Seat seat, ActionType type, int kind) {
+        if (phase != Phase.RUNNING) {
+            throw new IllegalStateException("现在不是牌局进行中");
+        }
+        game.act(seat, type, kind);
+        if (game.phase() == GameState.Phase.ENDED) {
+            afterHand();
+        } else {
+            pump();
+        }
+    }
+
+    private void afterHand() {
+        phase = Phase.SETTLING;
+
+        // 结算落账
+        if (mode == Mode.MONEY && game.ledger() != null) {
+            for (Seat s : Seat.values()) {
+                if (seats[s.index()] != null) {
+                    seats[s.index()].wallet = game.ledger().balance(s);
+                }
+            }
+        } else {
+            for (Seat s : Seat.values()) {
+                if (seats[s.index()] != null) {
+                    seats[s.index()].score += game.score(s);
+                }
+            }
+        }
+
+        // 轮庄（规则 28 / 30b）
+        if (game.endReason() == EndReason.WIN) {
+            dealer = game.winner();
+            note("第 " + handNumber + " 局：" + seats[dealer.index()] + " 和牌，×"
+                    + game.winResult().multiplier);
+        } else if (game.endReason() == EndReason.ABORTED) {
+            note("第 " + handNumber + " 局：中止，本局作废");
+        } else {
+            note("第 " + handNumber + " 局：流局，本局作废");
+        }
+
+        // 动态难度（规则 48）
+        if (tier.isEnabled()) {
+            boolean humanWon = game.endReason() == EndReason.WIN
+                    && seats[game.winner().index()] != null
+                    && seats[game.winner().index()].human;
+            tier.onHandEnd(humanWon, game.endReason() != EndReason.WIN);
+        }
+
+        // 确认下一局：人机自动确认（规则 50）
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            confirmed[s.index()] = (p == null || !p.human);
+        }
+    }
+
+    // ==================================================================
+    // 确认下一局（规则 31 / 33b）
+    // ==================================================================
+
+    public void confirm(int playerId) {
+        Seat seat = seatOf(playerId);
+        if (seat == null) {
+            return;
+        }
+        confirmed[seat.index()] = true;
+    }
+
+    public boolean allConfirmed() {
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p != null && p.human && !confirmed[s.index()]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 超时未确认 -> 视为离桌，补人机（规则 33b）。 */
+    public void timeoutConfirm() {
+        if (phase != Phase.SETTLING) {
+            return;
+        }
+        List<Seat> leaving = new ArrayList<>();
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p != null && p.human && !confirmed[s.index()]) {
+                leaving.add(s);
+            }
+        }
+        for (Seat s : leaving) {
+            note(seats[s.index()] + " 超时未确认，视为离桌");
+            seats[s.index()] = null;
+            confirmed[s.index()] = true;
+        }
+        if (humanCount() == 0) {
+            phase = Phase.CLOSED;
+        }
+    }
+
+    // ==================================================================
+    // 查询
+    // ==================================================================
+
+    public Mode mode() {
+        return mode;
+    }
+
+    public Phase phase() {
+        return phase;
+    }
+
+    public Seat dealer() {
+        return dealer;
+    }
+
+    public GameState game() {
+        return game;
+    }
+
+    public int handNumber() {
+        return handNumber;
+    }
+
+    public TierController tier() {
+        return tier;
+    }
+
+    public boolean isScoreLocked() {
+        return scoreLocked;
+    }
+
+    /** 本局是否真的收了钱。 */
+    public boolean isMoneyHand() {
+        return game != null && game.ledger() != null;
+    }
+
+    public List<String> log() {
+        return Collections.unmodifiableList(log);
+    }
+
+    public String lastLog() {
+        return log.isEmpty() ? "" : log.get(log.size() - 1);
+    }
+
+    private void note(String s) {
+        log.add(s);
+        if (log.size() > 200) {
+            log.remove(0);
+        }
+    }
+}

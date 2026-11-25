@@ -1,0 +1,968 @@
+package mahjong.test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.List;
+import java.util.Random;
+
+import mahjong.core.Hand;
+import mahjong.core.Ledger;
+import mahjong.core.Meld;
+import mahjong.core.Scorer;
+import mahjong.core.Seat;
+import mahjong.core.Tile;
+import mahjong.core.Wall;
+import mahjong.core.WinChecker;
+import mahjong.game.GameState;
+import mahjong.game.GameState.ActionType;
+import mahjong.game.GameState.EndReason;
+import mahjong.game.GameState.Option;
+import mahjong.game.GameState.Phase;
+
+/**
+ * 离线自检。不依赖 MC / 网络 / UI。
+ *
+ * <pre>
+ * java -cp out mahjong.test.SelfTest
+ * </pre>
+ */
+public final class SelfTest {
+
+    private static int checks;
+    private static int failed;
+
+    private SelfTest() {
+    }
+
+    public static void main(String[] args) {
+        long t0 = System.currentTimeMillis();
+        testTileEncoding();
+        testSeatOrder();
+        testBasicWin();
+        testHonorRules();
+        testSevenPairs();
+        testWithMelds();
+        testWaitingTiles();
+        testScorerMultipliers();
+        testScorerMaxMultiplier();
+        testLedgerBasic();
+        testLedgerTruncation();
+        testLedgerProportional();
+        testLedgerVoid();
+        testResponseOrder();
+        testDrawAndRefund();
+        testHeavenlyWin();
+        testRandomGames();
+        testEarthlyWin();
+
+        long ms = System.currentTimeMillis() - t0;
+        System.out.println();
+        System.out.println("自检项：" + checks + "，失败：" + failed + "，耗时 " + ms + "ms");
+        if (failed > 0) {
+            System.out.println("结果：失败");
+            System.exit(1);
+        }
+        System.out.println("结果：全部通过");
+    }
+
+    // ==================================================================
+    // 工具
+    // ==================================================================
+
+    private static void check(boolean cond, String msg) {
+        checks++;
+        if (!cond) {
+            failed++;
+            System.out.println("  [X] " + msg);
+        }
+    }
+
+    private static void eq(long expected, long actual, String msg) {
+        checks++;
+        if (expected != actual) {
+            failed++;
+            System.out.println("  [X] " + msg + "（期望 " + expected + "，实际 " + actual + "）");
+        }
+    }
+
+    /**
+     * 简写解析：1-9 + m/p/s/z 后缀。
+     * z: 1-4=东南西北，5=白，6=中，7=发。
+     */
+    private static Hand H(String s) {
+        Hand h = new Hand();
+        List<Integer> digits = new ArrayList<>();
+        for (char c : s.toCharArray()) {
+            if (c == ' ' || c == '|' || c == '+') {
+                continue;
+            }
+            if (c >= '1' && c <= '9') {
+                digits.add(c - '0');
+                continue;
+            }
+            int suit;
+            switch (c) {
+                case 'm': case 'w': suit = 0; break;
+                case 'p': suit = 1; break;
+                case 's': suit = 2; break;
+                case 'z': suit = 3; break;
+                default: throw new IllegalArgumentException("非法字符：" + c);
+            }
+            for (int d : digits) {
+                if (suit == 3) {
+                    if (d <= 4) {
+                        h.add(Tile.of(Tile.SUIT_WIND, d - 1));
+                    } else {
+                        h.add(Tile.of(Tile.SUIT_DRAGON, d - 5));
+                    }
+                } else {
+                    h.add(Tile.of(suit, d - 1));
+                }
+            }
+            digits.clear();
+        }
+        if (!digits.isEmpty()) {
+            throw new IllegalArgumentException("末尾缺后缀：" + s);
+        }
+        return h;
+    }
+
+    private static Hand handOf(int... kinds) {
+        Hand h = new Hand();
+        for (int k : kinds) {
+            h.add(k);
+        }
+        return h;
+    }
+
+    private static int[] concat(int[]... arrays) {
+        int n = 0;
+        for (int[] a : arrays) {
+            n += a.length;
+        }
+        int[] out = new int[n];
+        int i = 0;
+        for (int[] a : arrays) {
+            System.arraycopy(a, 0, out, i, a.length);
+            i += a.length;
+        }
+        return out;
+    }
+
+    // ==================================================================
+    // 1. 牌与编码
+    // ==================================================================
+
+    private static void testTileEncoding() {
+        System.out.println("[1] 牌池与编码");
+        eq(34, Tile.KIND_COUNT, "种类 34");
+        eq(136, Tile.TOTAL, "总数 136");
+        eq(136, Tile.fullDeck().length, "牌堆 136 张");
+
+        int[] counts = new int[Tile.KIND_COUNT];
+        for (int k : Tile.fullDeck()) {
+            counts[k]++;
+        }
+        boolean allFour = true;
+        for (int c : counts) {
+            if (c != 4) {
+                allFour = false;
+            }
+        }
+        check(allFour, "每种恰好 4 张");
+
+        eq(0, Tile.suitOf(0), "0 = 万");
+        eq(0, Tile.suitOf(8), "8 = 万9");
+        eq(1, Tile.suitOf(9), "9 = 饼");
+        eq(2, Tile.suitOf(18), "18 = 条");
+        eq(Tile.SUIT_WIND, Tile.suitOf(27), "27 = 风");
+        eq(Tile.SUIT_DRAGON, Tile.suitOf(31), "31 = 箭");
+
+        check(!Tile.isHonor(26), "26 不是字牌");
+        check(Tile.isHonor(27), "27 是字牌");
+        check(Tile.isSequenceStart(0), "万1 可为顺子起点");
+        check(Tile.isSequenceStart(6), "万7 可为顺子起点");
+        check(!Tile.isSequenceStart(7), "万8 不能为顺子起点");
+        check(!Tile.isSequenceStart(8), "万9 不能为顺子起点");
+        check(!Tile.isSequenceStart(27), "东 不能为顺子起点");
+        check(!Tile.isSequenceStart(31), "白 不能为顺子起点");
+
+        eq(0, Tile.rankOf(0), "万1 rank=0");
+        eq(8, Tile.rankOf(8), "万9 rank=8");
+        eq(0, Tile.rankOf(27), "东 rank=0");
+        eq(3, Tile.rankOf(30), "北 rank=3");
+        eq(2, Tile.rankOf(33), "发 rank=2");
+
+        check("1万".equals(Tile.name(0)), "0 显示 1万");
+        check("东".equals(Tile.name(27)), "27 显示 东");
+        check("发".equals(Tile.name(33)), "33 显示 发");
+    }
+
+    // ==================================================================
+    // 2. 座次
+    // ==================================================================
+
+    private static void testSeatOrder() {
+        System.out.println("[2] 座次与下家");
+        check(Seat.EAST.next() == Seat.SOUTH, "东的下家是南");
+        check(Seat.SOUTH.next() == Seat.WEST, "南的下家是西");
+        check(Seat.WEST.next() == Seat.NORTH, "西的下家是北");
+        check(Seat.NORTH.next() == Seat.EAST, "北的下家是东");
+        check(Seat.EAST.prev() == Seat.NORTH, "东的上家是北");
+
+        eq(1, Seat.stepFrom(Seat.EAST, Seat.SOUTH), "东→南 1 步");
+        eq(3, Seat.stepFrom(Seat.EAST, Seat.NORTH), "东→北 3 步");
+        eq(0, Seat.stepFrom(Seat.WEST, Seat.WEST), "同一家 0 步");
+        check(Seat.after(Seat.NORTH, 2) == Seat.SOUTH, "北的第 2 个下家是南");
+    }
+
+    // ==================================================================
+    // 3. 基本和牌
+    // ==================================================================
+
+    private static void testBasicWin() {
+        System.out.println("[3] 基本和牌判定");
+
+        check(WinChecker.isWinning(H("123m456m789m123p11s")), "4 组 + 1 对（含顺子）");
+        check(WinChecker.isWinning(H("111m222m333m444m55m")), "4 刻子 + 1 对");
+        check(WinChecker.isWinning(H("111m222m333m444m55s")), "跨门刻子 + 对");
+        check(!WinChecker.isWinning(H("123m456m789m123p12s")), "两张不同作雀头 -> 不和");
+        check(!WinChecker.isWinning(H("123m456m789m123p")), "只有 12 张 -> 不和");
+
+        // 8-9-1 不能绕回
+        Hand wrap = handOf(7, 8, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4);
+        check(!WinChecker.isWinning(wrap), "8-9-1 不是顺子");
+
+        // 顺子不能跨门
+        Hand cross = handOf(6, 7, 9, 10, 10, 10, 11, 11, 11, 12, 12, 12, 13, 13);
+        check(!WinChecker.isWinning(cross), "顺子不能跨门");
+
+        // 多拆法都要枚举出来
+        List<WinChecker.Decomp> ds = WinChecker.decompositions(H("11122233344455m"));
+        check(ds.size() >= 2, "11122233344455 至少 2 种拆法");
+        boolean hasTriplets = false;
+        boolean hasNormal = false;
+        for (WinChecker.Decomp d : ds) {
+            if (d.allTriplets) {
+                hasTriplets = true;
+            } else {
+                hasNormal = true;
+            }
+        }
+        check(hasTriplets, "存在全刻子拆法（碰碰胡）");
+        check(hasNormal, "存在顺子拆法（普通）");
+    }
+
+    // ==================================================================
+    // 4. 字牌约束
+    // ==================================================================
+
+    private static void testHonorRules() {
+        System.out.println("[4] 字牌不能组顺子");
+
+        Hand h = handOf(27, 28, 29, 0, 0, 0, 1, 1, 1, 2, 2, 2, 9, 9);
+        check(!WinChecker.isWinning(h), "东南西 不能当顺子");
+
+        Hand h2 = handOf(31, 32, 33, 0, 0, 0, 1, 1, 1, 2, 2, 2, 9, 9);
+        check(!WinChecker.isWinning(h2), "白中发 不能当顺子");
+
+        check(WinChecker.isWinning(H("111z222z333z444z55z")), "东南西北 各 3 张 + 白对 = 和牌");
+        check(WinChecker.isWinning(H("111m222z333z444z55z")), "万刻 + 字刻 混搭");
+    }
+
+    // ==================================================================
+    // 5. 七对
+    // ==================================================================
+
+    private static void testSevenPairs() {
+        System.out.println("[5] 七对 / 龙七对");
+
+        check(WinChecker.isSevenPairs(H("1122334455p6677s")), "7 个对子");
+        check(!WinChecker.isSevenPairs(H("11223344556678m")), "6 对 + 2 单 -> 不是七对");
+        check(!WinChecker.isDragonSevenPairs(H("1122334455p6677s")), "普通七对不是龙七对");
+        check(WinChecker.isDragonSevenPairs(H("1111m2222m3333p44s")), "含四张 -> 龙七对");
+        check(WinChecker.isSevenPairs(H("1111m22334455p66s")), "四张算两对");
+
+        Hand melded = H("1122334455p6677s");
+        melded.addMeld(Meld.pong(0, Seat.SOUTH));
+        check(!WinChecker.isSevenPairs(melded), "有副露就不是七对");
+
+        check(WinChecker.isStandardWin(H("11223344556677m")), "同一手牌也能拆成标准型");
+    }
+
+    // ==================================================================
+    // 6. 带副露
+    // ==================================================================
+
+    private static void testWithMelds() {
+        System.out.println("[6] 副露张数与和牌");
+
+        Hand h = H("123m456m789m11s");
+        h.addMeld(Meld.pong(9, Seat.SOUTH));
+        eq(11, h.concealedTiles(), "1 副露 -> 暗牌 11 张");
+        eq(14, h.concealedTiles() + 3, "总张数 14");
+        check(WinChecker.isWinning(h), "1 碰 + 3 组 + 1 对 = 和牌");
+
+        Hand h2 = H("123m456m11s");
+        h2.addMeld(Meld.pong(9, Seat.SOUTH));
+        h2.addMeld(Meld.kongConcealed(10, Seat.EAST));
+        eq(8, h2.concealedTiles(), "2 副露（含杠）-> 暗牌 8 张");
+        eq(15, h2.concealedTiles() + 3 + 4, "含杠总张数 = 14 + 1");
+        eq(1, h2.kongCount(), "杠数 1");
+        check(WinChecker.isWinning(h2), "碰 + 暗杠 + 2 组 + 1 对 = 和牌");
+
+        Hand bad = H("123m456m11s");
+        bad.addMeld(Meld.pong(9, Seat.SOUTH));
+        check(!WinChecker.isWinning(bad), "暗牌 8 张 + 1 碰（共 11 张）不和");
+
+        Hand m1 = H("123m456m789m11s");
+        m1.addMeld(Meld.kongConcealed(9, Seat.EAST));
+        check(m1.isConcealedHand(), "只有暗杠 -> 仍是门清");
+
+        Hand m2 = H("123m456m789m11s");
+        m2.addMeld(Meld.pong(9, Seat.SOUTH));
+        check(!m2.isConcealedHand(), "碰 -> 破坏门清");
+
+        Hand m3 = H("123m456m789m11s");
+        m3.addMeld(Meld.kongExposed(9, Seat.SOUTH));
+        check(!m3.isConcealedHand(), "明杠 -> 破坏门清");
+
+        Hand m4 = H("123m456m789m11s");
+        m4.addMeld(Meld.kongAdded(9, Seat.SOUTH, Seat.EAST));
+        check(!m4.isConcealedHand(), "补杠 -> 破坏门清");
+    }
+
+    // ==================================================================
+    // 7. 听牌
+    // ==================================================================
+
+    private static void testWaitingTiles() {
+        System.out.println("[7] 听牌");
+
+        Hand h = H("123m456m789m123p5s");
+        BitSet w = WinChecker.waitingTiles(h);
+        eq(1, w.cardinality(), "只有 1 个进张");
+        check(w.get(Tile.of(2, 4)), "进张 = 5条");
+
+        // 4 张全在手里不算进张
+        Hand h4 = H("1111m222m333m44m5m");
+        BitSet w4 = WinChecker.waitingTiles(h4);
+        check(!w4.get(Tile.of(0, 0)), "手里已有 4 张 1万，不可能再摸到");
+
+        // 明显不听
+        check(!WinChecker.isTenpai(H("159m159p159s1234z")), "13 张孤张不听");
+
+        // 13 张听牌
+        check(WinChecker.isTenpai(H("123m456m789m123p5s")), "13 张听牌");
+    }
+
+    // ==================================================================
+    // 8. 倍数
+    // ==================================================================
+
+    private static void testScorerMultipliers() {
+        System.out.println("[8] 倍数表");
+
+        Scorer.Context self = Scorer.Context.selfDraw();
+        Scorer.Context plain = Scorer.Context.plain();
+
+        // 七对 ×2（不叠门清）
+        eq(2, Scorer.score(H("1122334455p6677s"), self).multiplier, "七对 = 2");
+
+        // 龙七对 ×4（不是 ×8）
+        eq(4, Scorer.score(H("1111m2222m3333p44s"), self).multiplier, "龙七对 = 4");
+
+        // 七对 + 清一色 = 4
+        eq(4, Scorer.score(H("11223344556677p"), self).multiplier, "七对 + 清一色 = 4");
+
+        // 龙七对 + 清一色 = 8
+        eq(8, Scorer.score(H("11112222333344m"), self).multiplier, "龙七对 + 清一色 = 8");
+
+        // 天胡 + 龙七对 + 字一色 = 8*4*4 = 128
+        Hand dragonHonors = H("1111z2222z3333z44z");
+        check(WinChecker.isDragonSevenPairs(dragonHonors), "字牌龙七对成立");
+        eq(128, Scorer.score(dragonHonors, new Scorer.Context(false, false, true, false)).multiplier,
+                "天胡 + 龙七对 + 字一色 = 128");
+
+        // 碰碰胡 + 清一色 + 门清 = 8
+        eq(8, Scorer.score(H("111m222m333m444m55m"), self).multiplier,
+                "碰碰胡 + 清一色 + 门清 = 8");
+
+        // 清一色 + 门清 = 4
+        eq(4, Scorer.score(H("123m456m789m234m55m"), self).multiplier, "清一色 + 门清 = 4");
+
+        // 普通 + 门清 = 2
+        eq(2, Scorer.score(H("123m456m789m123p55s"), self).multiplier, "普通 + 门清 = 2");
+        eq(2, Scorer.score(H("123m456m789m123p55s"), plain).multiplier, "点炮同样 = 2");
+
+        // 字一色 + 碰碰胡 + 门清 = 16
+        eq(16, Scorer.score(H("111z222z333z444z55z"), self).multiplier,
+                "字一色 + 碰碰胡 + 门清 = 16");
+
+        // 天胡 + 字一色 + 碰碰胡 = 8*4*2 = 64（天胡不叠门清）
+        eq(64, Scorer.score(H("111z222z333z444z55z"), new Scorer.Context(false, false, true, false)).multiplier,
+                "天胡 + 字一色 + 碰碰胡 = 64");
+
+        // 杠上开花：暗杠不破门清 -> 碰碰胡 2 * 门清 2 * 杠花 4 = 16
+        Hand kongDark = H("222m333m444m55m");
+        kongDark.addMeld(Meld.kongConcealed(Tile.of(Tile.SUIT_WIND, 0), Seat.EAST));
+        eq(16, Scorer.score(kongDark, new Scorer.Context(true, true, false, false)).multiplier,
+                "碰碰胡 + 门清（暗杠）+ 杠上开花 = 16");
+
+        // 明杠破门清 -> 碰碰胡 2 * 杠花 4 = 8
+        Hand kongLight = H("222m333m444m55m");
+        kongLight.addMeld(Meld.kongExposed(Tile.of(Tile.SUIT_WIND, 0), Seat.SOUTH));
+        eq(8, Scorer.score(kongLight, new Scorer.Context(true, true, false, false)).multiplier,
+                "碰碰胡（明杠破门清）+ 杠上开花 = 8");
+
+        // 从高不从低
+        eq(8, Scorer.score(H("11122233344455m"), self).multiplier,
+                "11122233344455m 取碰碰胡拆法 = 8");
+
+        // 清一色 / 字一色
+        check(Scorer.isFlush(H("123m456m789m234m55m")), "清一色判定");
+        check(!Scorer.isFlush(H("123m456m789m234p55m")), "混门不是清一色");
+        check(Scorer.isAllHonors(H("111z222z333z444z55z")), "字一色判定");
+        check(!Scorer.isAllHonors(H("111z222z333m444z55z")), "有万不是字一色");
+    }
+
+    private static void testScorerMaxMultiplier() {
+        System.out.println("[9] 理论最大倍数");
+        Hand h = H("111z222z333z444z55z");
+        Scorer.Result r = Scorer.score(h, new Scorer.Context(true, false, false, true));
+        eq(128, r.multiplier, "地胡+字一色+碰碰胡+门清 = 128");
+        System.out.println("    最大倍数明细：" + r);
+    }
+
+    // ==================================================================
+    // 10. 账本
+    // ==================================================================
+
+    private static void testLedgerBasic() {
+        System.out.println("[10] 账本：基本点炮");
+
+        Ledger l = new Ledger();
+        for (Seat s : Seat.values()) {
+            l.setBalance(s, 100);
+        }
+        for (Seat s : Seat.values()) {
+            l.seatIn(s, 4);
+        }
+        eq(96, l.balance(Seat.EAST), "入座后余额 96");
+        eq(4, l.escrow(Seat.EAST), "入座后托管 4");
+        eq(100, l.total(Seat.EAST), "可用总额仍 100");
+
+        l.charge(Seat.SOUTH, Seat.EAST, 4, "点炮");
+        Ledger.Settlement st = l.commit();
+        eq(4, st.paid[Seat.SOUTH.index()], "输家实付 4");
+        eq(4, st.received[Seat.EAST.index()], "赢家实收 4");
+        eq(96, l.balance(Seat.SOUTH), "输家余额 96（净损 4）");
+        eq(104, l.balance(Seat.EAST), "赢家余额 104");
+        eq(0, l.escrow(Seat.SOUTH), "结算后托管清零");
+
+        int sum = 0;
+        for (Seat s : Seat.values()) {
+            sum += l.balance(s);
+        }
+        eq(400, sum, "总额守恒");
+    }
+
+    private static void testLedgerTruncation() {
+        System.out.println("[11] 账本：余额截断");
+
+        Ledger l = new Ledger();
+        for (Seat s : Seat.values()) {
+            l.setBalance(s, 20);
+            l.seatIn(s, 4);
+        }
+        l.charge(Seat.SOUTH, Seat.EAST, 32, "点炮");
+        Ledger.Settlement st = l.commit();
+        eq(32, st.owed[Seat.SOUTH.index()], "应付 32");
+        eq(20, st.paid[Seat.SOUTH.index()], "实付 20（减到 0）");
+        eq(0, l.balance(Seat.SOUTH), "输家余额归零");
+        eq(40, l.balance(Seat.EAST), "赢家只收实付 20（原 20 + 收 20）");
+
+        int sum = 0;
+        for (Seat s : Seat.values()) {
+            sum += l.balance(s);
+        }
+        eq(80, sum, "截断后总额仍守恒");
+    }
+
+    private static void testLedgerProportional() {
+        System.out.println("[12] 账本：多债权人按比例");
+
+        Ledger l = new Ledger();
+        for (Seat s : Seat.values()) {
+            l.setBalance(s, 0);
+        }
+        l.setBalance(Seat.SOUTH, 100);
+        l.charge(Seat.SOUTH, Seat.EAST, 512, "点炮");
+        l.charge(Seat.SOUTH, Seat.WEST, 4, "杠款");
+        l.charge(Seat.SOUTH, Seat.NORTH, 4, "杠款");
+        Ledger.Settlement st = l.commit();
+        eq(100, st.paid[Seat.SOUTH.index()], "实付 100");
+        eq(98, st.received[Seat.EAST.index()], "最大债权人得 98");
+        eq(1, st.received[Seat.WEST.index()], "小额债权人得 1");
+        eq(1, st.received[Seat.NORTH.index()], "小额债权人得 1");
+        eq(100, st.received[Seat.EAST.index()] + st.received[Seat.WEST.index()]
+                + st.received[Seat.NORTH.index()], "分配总额 = 实付");
+    }
+
+    private static void testLedgerVoid() {
+        System.out.println("[13] 账本：流局作废");
+
+        Ledger l = new Ledger();
+        for (Seat s : Seat.values()) {
+            l.setBalance(s, 100);
+            l.seatIn(s, 4);
+        }
+        l.charge(Seat.NORTH, Seat.EAST, 12, "暗杠");
+        eq(1, l.pendingEntries().size(), "杠款已记账");
+        l.voidHand();
+        eq(100, l.balance(Seat.EAST), "流局后押注退回");
+        eq(100, l.balance(Seat.NORTH), "流局后付款方余额不变");
+        eq(0, l.pendingEntries().size(), "账本清空");
+    }
+
+    // ==================================================================
+    // 14. 响应窗口顺序
+    // ==================================================================
+
+    /** 构造可控牌墙：指定位置换成指定 kind，其余用剩下的牌补满。 */
+    private static Wall buildWall(int[] positions, int[] tiles) {
+        int[] seq = new int[136];
+        Arrays.fill(seq, -1);
+        int[] remaining = new int[Tile.KIND_COUNT];
+        Arrays.fill(remaining, 4);
+        for (int i = 0; i < positions.length; i++) {
+            int pos = positions[i];
+            int kind = tiles[i];
+            if (seq[pos] != -1) {
+                throw new IllegalArgumentException("位置重复：" + pos);
+            }
+            seq[pos] = kind;
+            remaining[kind]--;
+            if (remaining[kind] < 0) {
+                throw new IllegalArgumentException("牌超额：kind " + kind);
+            }
+        }
+        int k = 0;
+        for (int i = 0; i < seq.length; i++) {
+            if (seq[i] != -1) {
+                continue;
+            }
+            while (remaining[k] == 0) {
+                k++;
+            }
+            seq[i] = k;
+            remaining[k]--;
+        }
+        return Wall.fromSequence(seq);
+    }
+
+    /** 发牌顺序：第 r 轮第 s 座位 = seq[r*4 + s]；庄家额外拿 seq[52]。 */
+    private static Wall wallFor(int[] east, int[] south, int[] west, int[] north) {
+        if (east.length != 14 || south.length != 13 || west.length != 13 || north.length != 13) {
+            throw new IllegalArgumentException("张数不对");
+        }
+        int[][] hands = {east, south, west, north};
+        int[] pos = new int[53];
+        int[] tiles = new int[53];
+        int i = 0;
+        for (int r = 0; r < 13; r++) {
+            for (int s = 0; s < 4; s++) {
+                pos[i] = r * 4 + s;
+                tiles[i] = hands[s][r];
+                i++;
+            }
+        }
+        pos[i] = 52;
+        tiles[i] = east[13];
+        return buildWall(pos, tiles);
+    }
+
+    private static void testResponseOrder() {
+        System.out.println("[14] 响应窗口：多家能胡，最近者优先");
+
+        int[] east = {
+                Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0),
+                Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1),
+                Tile.of(3, 2), Tile.of(3, 2), Tile.of(3, 2),
+                Tile.of(3, 3), Tile.of(3, 3), Tile.of(3, 3),
+                Tile.of(2, 4), Tile.of(4, 0)
+        };
+        // 南：123m 456m 789m 234p + 5条（听 5条）
+        int[] south = {
+                Tile.of(0, 0), Tile.of(0, 1), Tile.of(0, 2),
+                Tile.of(0, 3), Tile.of(0, 4), Tile.of(0, 5),
+                Tile.of(0, 6), Tile.of(0, 7), Tile.of(0, 8),
+                Tile.of(1, 1), Tile.of(1, 2), Tile.of(1, 3),
+                Tile.of(2, 4)
+        };
+        // 西：杂牌，不含 5条
+        int[] west = {
+                Tile.of(2, 0), Tile.of(2, 1), Tile.of(2, 2),
+                Tile.of(2, 6), Tile.of(2, 7), Tile.of(2, 8),
+                Tile.of(4, 0), Tile.of(4, 0),
+                Tile.of(4, 1), Tile.of(4, 1),
+                Tile.of(4, 2), Tile.of(4, 2),
+                Tile.of(0, 0)
+        };
+        // 北：111p 222p 333p 456s + 5条（也听 5条）
+        int[] north = {
+                Tile.of(1, 0), Tile.of(1, 0), Tile.of(1, 0),
+                Tile.of(1, 1), Tile.of(1, 1), Tile.of(1, 1),
+                Tile.of(1, 2), Tile.of(1, 2), Tile.of(1, 2),
+                Tile.of(2, 3), Tile.of(2, 4), Tile.of(2, 5),
+                Tile.of(2, 4)
+        };
+
+        Wall wall = wallFor(east, south, west, north);
+        GameState g = new GameState(Seat.EAST, wall, false);
+        g.start();
+
+        eq(13, g.hand(Seat.SOUTH).concealedTiles(), "南家 13 张");
+        eq(14, g.hand(Seat.EAST).concealedTiles(), "庄家 14 张");
+
+        g.act(Seat.EAST, ActionType.DISCARD, Tile.of(2, 4));
+        check(g.phase() == Phase.RESPONSE, "进入响应窗口");
+        check(g.actor() == Seat.SOUTH, "最近的一家（南）先被询问");
+
+        boolean canWin = false;
+        for (Option o : g.options()) {
+            if (o.type == ActionType.WIN) {
+                canWin = true;
+            }
+        }
+        check(canWin, "南家可以胡");
+
+        g.pass(Seat.SOUTH);
+        check(g.actor() == Seat.NORTH, "南家过后顺延到北家");
+
+        g.act(Seat.NORTH, ActionType.WIN, Tile.of(2, 4));
+        check(g.phase() == Phase.ENDED, "北家胡牌结束");
+        check(g.winner() == Seat.NORTH, "赢家是北家");
+        check(g.endReason() == EndReason.WIN, "结束原因是和牌");
+        eq(2, g.winResult().multiplier, "北家倍数 = 门清 ×2");
+    }
+
+    // ==================================================================
+    // 15. 流局与退款
+    // ==================================================================
+
+    private static void testDrawAndRefund() {
+        System.out.println("[15] 流局与押注退回");
+
+        int[] seq = new int[53];
+        int[] remaining = new int[Tile.KIND_COUNT];
+        Arrays.fill(remaining, 4);
+        for (int i = 0; i < 53; i++) {
+            int k = 0;
+            while (remaining[k] == 0) {
+                k++;
+            }
+            seq[i] = k;
+            remaining[k]--;
+        }
+        Wall wall = Wall.fromSequence(seq);
+
+        GameState g = new GameState(Seat.EAST, wall, true);
+        for (Seat s : Seat.values()) {
+            g.setBalance(s, 100);
+            g.seatIn(s, 4);
+        }
+        g.start();
+        eq(0, g.wall().remaining(), "发完 53 张后牌墙为空");
+        check(g.phase() == Phase.SELF_ACTION, "庄家仍要先打一张");
+
+        g.act(Seat.EAST, ActionType.DISCARD, firstKind(g.hand(Seat.EAST)));
+        check(g.phase() == Phase.ENDED, "下家摸牌时流局");
+        check(g.endReason() == EndReason.DRAW, "结束原因是流局");
+
+        for (Seat s : Seat.values()) {
+            eq(100, g.ledger().balance(s), "流局后押注全额退回：" + s);
+        }
+    }
+
+    private static int firstKind(Hand h) {
+        for (int k = 0; k < Tile.KIND_COUNT; k++) {
+            if (h.count(k) > 0) {
+                return k;
+            }
+        }
+        throw new IllegalStateException("空手牌");
+    }
+
+    // ==================================================================
+    // 16. 天胡
+    // ==================================================================
+
+    private static void testHeavenlyWin() {
+        System.out.println("[16] 天胡");
+
+        int[] east = {
+                Tile.of(0, 0), Tile.of(0, 0), Tile.of(0, 0),
+                Tile.of(0, 1), Tile.of(0, 1), Tile.of(0, 1),
+                Tile.of(0, 2), Tile.of(0, 2), Tile.of(0, 2),
+                Tile.of(0, 3), Tile.of(0, 3), Tile.of(0, 3),
+                Tile.of(0, 4), Tile.of(0, 4)
+        };
+        int[] filler13 = {
+                Tile.of(1, 0), Tile.of(1, 1), Tile.of(1, 2), Tile.of(1, 3),
+                Tile.of(1, 4), Tile.of(1, 5), Tile.of(1, 6), Tile.of(1, 7),
+                Tile.of(2, 0), Tile.of(2, 1), Tile.of(2, 2), Tile.of(2, 3), Tile.of(2, 4)
+        };
+        Wall wall = wallFor(east, filler13, filler13, filler13);
+        GameState g = new GameState(Seat.EAST, wall, false);
+        g.start();
+
+        boolean canWin = false;
+        for (Option o : g.options()) {
+            if (o.type == ActionType.WIN) {
+                canWin = true;
+            }
+        }
+        check(canWin, "庄家起手即可胡（天胡）");
+
+        g.act(Seat.EAST, ActionType.WIN, -1);
+        check(g.winner() == Seat.EAST, "庄家天胡");
+        eq(32, g.winResult().multiplier, "天胡 + 碰碰胡 + 清一色 = 32");
+    }
+
+    // ==================================================================
+    // 18. 地胡（Q1=A：第一次「正常摸牌」即胡，杠的补牌不算）
+    // ==================================================================
+
+    private static void testEarthlyWin() {
+        System.out.println("[18] 地胡");
+
+        int[] east = {
+                Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0),
+                Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1),
+                Tile.of(3, 2), Tile.of(3, 2), Tile.of(3, 2),
+                Tile.of(3, 3), Tile.of(3, 3), Tile.of(3, 3),
+                Tile.of(4, 0), Tile.of(4, 2)
+        };
+        // 南：123m456m789m234p + 5条（听 5条）
+        int[] south = {
+                Tile.of(0, 0), Tile.of(0, 1), Tile.of(0, 2),
+                Tile.of(0, 3), Tile.of(0, 4), Tile.of(0, 5),
+                Tile.of(0, 6), Tile.of(0, 7), Tile.of(0, 8),
+                Tile.of(1, 1), Tile.of(1, 2), Tile.of(1, 3),
+                Tile.of(2, 4)
+        };
+        int[] west = {
+                Tile.of(2, 0), Tile.of(2, 1), Tile.of(2, 2),
+                Tile.of(2, 6), Tile.of(2, 7), Tile.of(2, 8),
+                Tile.of(4, 0), Tile.of(4, 0),
+                Tile.of(4, 1), Tile.of(4, 1),
+                Tile.of(0, 0), Tile.of(0, 1), Tile.of(0, 2)
+        };
+        int[] north = {
+                Tile.of(1, 0),
+                Tile.of(1, 5), Tile.of(1, 5), Tile.of(1, 5),
+                Tile.of(1, 6), Tile.of(1, 6), Tile.of(1, 6),
+                Tile.of(1, 7), Tile.of(1, 7), Tile.of(1, 7),
+                Tile.of(1, 8), Tile.of(1, 8), Tile.of(1, 8)
+        };
+
+        // 第 54 张（= 南家第一次摸牌）放 5条
+        int[][] hands = {east, south, west, north};
+        int[] pos = new int[54];
+        int[] tiles = new int[54];
+        int i = 0;
+        for (int r = 0; r < 13; r++) {
+            for (int s = 0; s < 4; s++) {
+                pos[i] = r * 4 + s;
+                tiles[i] = hands[s][r];
+                i++;
+            }
+        }
+        pos[i] = 52;
+        tiles[i] = east[13];
+        i++;
+        pos[i] = 53;
+        tiles[i] = Tile.of(2, 4);   // 南家第一次摸到 5条
+
+        Wall wall = buildWall(pos, tiles);
+        GameState g = new GameState(Seat.EAST, wall, false);
+        g.start();
+
+        // 庄家打一张没人要的牌（发）
+        g.act(Seat.EAST, ActionType.DISCARD, Tile.of(4, 2));
+        check(g.phase() == Phase.SELF_ACTION, "无人响应，轮到南家");
+
+        boolean canWin = false;
+        for (Option o : g.options()) {
+            if (o.type == ActionType.WIN) {
+                canWin = true;
+            }
+        }
+        check(canWin, "南家第一次摸牌即胡（地胡）");
+
+        g.act(Seat.SOUTH, ActionType.WIN, Tile.of(2, 4));
+        check(g.winner() == Seat.SOUTH, "地胡赢家是南家");
+        // 地胡 ×8 × 门清 ×2 = 16
+        eq(16, g.winResult().multiplier, "地胡 + 门清 = 16");
+    }
+
+    // ==================================================================
+    // 19. 随机对局
+    // ==================================================================
+
+    /** 一点点牌效：留对子、留搭子，打孤张。纯随机打牌和牌率接近 0，测不到和牌路径。 */
+    private static int heuristicDiscard(Hand h, Random rnd) {
+        int best = -1;
+        double bestScore = Double.MAX_VALUE;
+        for (int k = 0; k < Tile.KIND_COUNT; k++) {
+            int c = h.count(k);
+            if (c == 0) {
+                continue;
+            }
+            double s = c >= 2 ? 10 + c : 0;
+            if (Tile.isNumber(k)) {
+                for (int d = -2; d <= 2; d++) {
+                    if (d == 0) {
+                        continue;
+                    }
+                    int n = k + d;
+                    if (n < 0 || n >= Tile.KIND_COUNT) {
+                        continue;
+                    }
+                    if (Tile.isNumber(n) && Tile.suitOf(n) == Tile.suitOf(k) && h.count(n) > 0) {
+                        s += 3.0 - Math.abs(d);
+                    }
+                }
+            }
+            s += rnd.nextDouble() * 0.5;
+            if (s < bestScore) {
+                bestScore = s;
+                best = k;
+            }
+        }
+        return best;
+    }
+
+    private static void testRandomGames() {
+        System.out.println("[17] 随机对局（状态机压力测试）");
+
+        int hands = 300;
+        int wins = 0;
+        int draws = 0;
+        int maxSteps = 0;
+        int totalKongs = 0;
+        int totalPongs = 0;
+        Random rnd = new Random(20260101L);
+
+        for (int i = 0; i < hands; i++) {
+            Seat dealer = Seat.of(i % 4);
+            boolean money = (i % 2 == 0);
+            GameState g = new GameState(dealer, 1000L + i, money);
+            if (money) {
+                for (Seat s : Seat.values()) {
+                    g.setBalance(s, 40 + rnd.nextInt(60));
+                    g.seatIn(s, 4);
+                }
+            }
+            g.start();
+
+            int steps = 0;
+            while (g.phase() != Phase.ENDED) {
+                Seat actor = g.actor();
+                List<Option> opts = g.options();
+                if (opts.isEmpty()) {
+                    throw new IllegalStateException("无可行动作：" + g);
+                }
+                // 自检：能胡就必须能选胡
+                boolean hasWin = false;
+                for (Option o : opts) {
+                    if (o.type == ActionType.WIN) {
+                        hasWin = true;
+                    }
+                }
+                if (g.phase() == Phase.SELF_ACTION) {
+                    boolean shouldWin = WinChecker.isWinning(g.hand(actor));
+                    if (shouldWin != hasWin) {
+                        throw new IllegalStateException("自摸检测不一致：" + g.hand(actor));
+                    }
+                }
+
+                Option chosen = null;
+                for (Option o : opts) {
+                    if (o.type == ActionType.WIN) {
+                        chosen = o;
+                        break;
+                    }
+                }
+                if (chosen == null && g.phase() == Phase.SELF_ACTION) {
+                    List<Option> kongs = new ArrayList<>();
+                    for (Option o : opts) {
+                        if (o.type == ActionType.KONG_CONCEALED || o.type == ActionType.KONG_ADDED) {
+                            kongs.add(o);
+                        }
+                    }
+                    if (!kongs.isEmpty() && rnd.nextBoolean()) {
+                        chosen = kongs.get(rnd.nextInt(kongs.size()));
+                    } else {
+                        chosen = new Option(ActionType.DISCARD, heuristicDiscard(g.hand(actor), rnd));
+                    }
+                }
+                if (chosen == null) {
+                    // 响应窗口：碰/杠以一定概率接受，否则过
+                    List<Option> acts = new ArrayList<>();
+                    for (Option o : opts) {
+                        if (o.type != ActionType.PASS) {
+                            acts.add(o);
+                        }
+                    }
+                    if (!acts.isEmpty() && rnd.nextInt(100) < 70) {
+                        chosen = acts.get(rnd.nextInt(acts.size()));
+                        if (chosen.type == ActionType.KONG_EXPOSED) {
+                            totalKongs++;
+                        } else if (chosen.type == ActionType.PONG) {
+                            totalPongs++;
+                        }
+                    } else {
+                        chosen = new Option(ActionType.PASS, -1);
+                    }
+                }
+
+                g.act(actor, chosen.type, chosen.kind);
+                steps++;
+                if (steps > 4000) {
+                    throw new IllegalStateException("对局未在 4000 步内结束：" + g);
+                }
+            }
+            maxSteps = Math.max(maxSteps, steps);
+
+            if (g.endReason() == EndReason.WIN) {
+                wins++;
+            } else {
+                draws++;
+            }
+            if (g.ledger() != null) {
+                int sum = 0;
+                for (Seat s : Seat.values()) {
+                    if (g.ledger().balance(s) < 0) {
+                        throw new IllegalStateException("余额为负：" + s);
+                    }
+                    sum += g.ledger().balance(s);
+                }
+                if (g.endReason() == EndReason.DRAW) {
+                    // 流局不该改变任何人的余额
+                    // （这里只能验非负，具体退款在 [15] 已单独验）
+                }
+            }
+        }
+
+        System.out.println("    " + hands + " 局：" + wins + " 和牌 / " + draws + " 流局，最长 "
+                + maxSteps + " 步，杠 " + totalKongs + " 次、碰 " + totalPongs + " 次");
+        eq(hands, wins + draws, "每局都正常结束");
+        check(wins > hands * 3 / 4, "和牌率应高于 75%（实际 " + wins + "/" + hands + "）");
+        check(draws > 0, "应该出现流局（验证流局分支被覆盖）");
+        check(totalKongs > 0, "应该出现杠（验证杠流程）");
+        check(totalPongs > 0, "应该出现碰（验证碰流程）");
+    }
+}
