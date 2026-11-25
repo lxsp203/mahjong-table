@@ -5,11 +5,11 @@ import org.joml.Matrix4f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 
 import mahjong.mc.MahjongMod;
@@ -17,14 +17,24 @@ import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.TableGeom;
 
 /**
- * 牌桌渲染器。整张 5×5 的桌子由<b>主块</b>一次画完，另外十五块直接返回。
+ * 牌桌渲染器。
+ *
+ * <h2>为什么是"每块画自己那一列"</h2>
+ *
+ * <p>Minecraft 是按<b>区块段</b>（16×16×16）做视锥剔除的：一个 BlockEntityRenderer
+ * 只会在<b>它所在区块段可见</b>时被调用。如果整张 5×5 桌子的几何全挂在主块上，
+ * 那么主块所在的段一出视锥，<b>整张桌子就会瞬间消失</b>。</p>
+ *
+ * <p>所以这里把几何按块分摊：每块只画落在自己那一列 1×1 范围内的部分，
+ * 而且被切开的那一面不画（那是块与块之间的剖切面，不是真实表面）。
+ * 这样无论从哪个角度看，视野里的块各自画自己那一份，桌子永远完整。</p>
  *
  * <h2>结构（自下而上）</h2>
  * <pre>
- *   桌腿   0.00 → 0.50   四根 0.20 见方，内缩到 ±1.75
- *   裙板   0.50 → 0.58   内缩，压出阴影线
- *   台面   0.58 → 0.66   4.0 × 4.0 的板，顶面用 table_top 贴图
- *   凸边   0.66 → 0.69   内沿 BAND_OUT 的木框，<b>真的比绒布高 3cm</b>
+ *   桌腿   0.00 → 0.50   四根，内缩
+ *   裙板   0.50 → 0.58   比台面内缩，压出阴影线
+ *   台面   0.58 → 0.66   5.0 × 5.0，顶面用 table_top 贴图
+ *   凸边   0.66 → 0.69   内沿 BAND_OUT，比绒布高 3cm
  * </pre>
  */
 public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
@@ -36,13 +46,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final ResourceLocation WIND_TEX =
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_winds.png");
 
-    private static final RenderType TOP_TYPE = RenderType.entityCutoutNoCull(TOP_TEX);
-    private static final RenderType WOOD_TYPE = RenderType.entityCutoutNoCull(WOOD_TEX);
-
     /** 方位字图集，给 {@link WindFlame} 的渲染类型用。 */
     static ResourceLocation windTexture() {
         return WIND_TEX;
     }
+
+    private static final RenderType TOP_TYPE = RenderType.entityCutoutNoCull(TOP_TEX);
+    private static final RenderType WOOD_TYPE = RenderType.entityCutoutNoCull(WOOD_TEX);
 
     private static final float HALF = (float) TableGeom.TABLE_HALF;
     private static final float FELT_Y = (float) TableGeom.TABLE_TOP_Y;
@@ -62,25 +72,32 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final float WIND_W = 0.17f;
     private static final float WIND_H = 0.21f;
 
+    private static final float EPS = 1e-5f;
+
     public TableRenderer(BlockEntityRendererProvider.Context context) {
     }
 
     @Override
     public void render(TableBlockEntity be, float partialTick, PoseStack pose,
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
-        if (!be.isMaster()) {
-            return;
-        }
+        BlockPos master = be.masterPos();
+        int dx = be.getBlockPos().getX() - master.getX();
+        int dz = be.getBlockPos().getZ() - master.getZ();
 
         pose.pushPose();
-        // 渲染原点在主块，桌子中心在 5×5 的正中
-        pose.translate(2.5, 0.0, 2.5);
+        // 渲染原点是本块的角，移到桌子中心
+        pose.translate(2.5 - dx, 0.0, 2.5 - dz);
         Matrix4f m = pose.last().pose();
+
+        // 本块负责的那一列（以桌心为原点）
+        float cx0 = dx - 2.5f;
+        float cx1 = cx0 + 1.0f;
+        float cz0 = dz - 2.5f;
+        float cz1 = cz0 + 1.0f;
 
         VertexConsumer wood = buffers.getBuffer(WOOD_TYPE);
         VertexConsumer top = buffers.getBuffer(TOP_TYPE);
 
-        // 火焰的时间推进：用世界时间，暂停/时间流速变化都会跟着走
         if (be.getLevel() != null) {
             WindFlame.tick((be.getLevel().getGameTime() + partialTick) / 20.0f);
         }
@@ -88,48 +105,42 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         // ---- 桌腿 ----
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
-                float cx = sx * LEG_AT;
-                float cz = sz * LEG_AT;
+                float x = sx * LEG_AT;
+                float z = sz * LEG_AT;
                 box(wood, null, m, packedLight, packedOverlay,
-                        cx - LEG_HALF, 0f, cz - LEG_HALF,
-                        cx + LEG_HALF, APRON_Y1, cz + LEG_HALF, false);
+                        x - LEG_HALF, 0f, z - LEG_HALF,
+                        x + LEG_HALF, APRON_Y1, z + LEG_HALF, false, cx0, cx1, cz0, cz1);
             }
         }
 
         // ---- 裙板 ----
         box(wood, null, m, packedLight, packedOverlay,
                 -APRON_HALF, APRON_Y1 - 0.08f, -APRON_HALF,
-                APRON_HALF, APRON_Y1, APRON_HALF, false);
+                APRON_HALF, APRON_Y1, APRON_HALF, false, cx0, cx1, cz0, cz1);
 
-        // ---- 台面（顶面用桌面贴图）----
+        // ---- 台面 ----
         box(wood, top, m, packedLight, packedOverlay,
-                -HALF, APRON_Y1, -HALF,
-                HALF, FELT_Y, HALF, true);
+                -HALF, APRON_Y1, -HALF, HALF, FELT_Y, HALF, true, cx0, cx1, cz0, cz1);
 
-        // ---- 凸边：四条，真的比绒布高 ----
+        // ---- 凸边 ----
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, -HALF, HALF, LIP_Y, -LIP_IN, false);
+                -HALF, FELT_Y, -HALF, HALF, LIP_Y, -LIP_IN, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, LIP_IN, HALF, LIP_Y, HALF, false);
+                -HALF, FELT_Y, LIP_IN, HALF, LIP_Y, HALF, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, -LIP_IN, -LIP_IN, LIP_Y, LIP_IN, false);
+                -HALF, FELT_Y, -LIP_IN, -LIP_IN, LIP_Y, LIP_IN, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false);
+                LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false, cx0, cx1, cz0, cz1);
 
-        // ---- 东南西北：立起来 + 绿色火焰 ----
-        drawWinds(buffers, m);
+        // ---- 东南西北：只由盖住它的那一块画 ----
+        drawWinds(buffers, m, cx0, cx1, cz0, cz1);
 
         pose.popPose();
     }
 
     @Override
-    public boolean shouldRenderOffScreen(TableBlockEntity be) {
-        return true;
-    }
-
-    @Override
     public int getViewDistance() {
-        return 160;
+        return 96;
     }
 
     // ================================================================
@@ -139,14 +150,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     /**
      * 画四家的方位：一块<b>立起来的字牌</b>，字上烧着绿火。
      *
-     * <p><b>为什么不在贴图里烤死</b>：方位是游戏状态，不是美术资产。庄家轮转、
-     * 座位变化、以后要把东风高亮，都要求它能跟着变。</p>
-     *
      * <p><b>火不是另画一块平面</b>：每个座位只有一个四边形，字形贴图和火焰都在
-     * 同一个面上，由 {@link WindFlame} 的片元着色器合成 —— 火的"燃料"就是字形的 alpha。
-     * 所以火是<b>烧在笔画上</b>的，不是垫在字后面的一团光。</p>
+     * 同一个面上，由 {@link WindFlame} 的片元着色器合成 —— 火的"燃料"就是字形的 alpha。</p>
+     *
+     * <p>每块只画落在自己这一列里的字，和桌子其它部分一起出现、一起消失。</p>
      */
-    private static void drawWinds(MultiBufferSource buffers, Matrix4f m) {
+    private static void drawWinds(MultiBufferSource buffers, Matrix4f m,
+                                  float cx0, float cx1, float cz0, float cz1) {
         RenderType type = WindFlame.type();
         if (type == null) {
             return;
@@ -159,7 +169,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             float rtx;
             float rtz;
             // 座位 = 世界方位：0 東(+X) 1 南(+Z) 2 西(−X) 3 北(−Z)
-            // rt = 该座位看过去时的"右"
             switch (seat) {
                 case 0:
                     cx = WIND_R;
@@ -187,6 +196,11 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                     break;
             }
 
+            if (cx + WIND_W <= cx0 || cx - WIND_W >= cx1
+                    || cz + WIND_W <= cz0 || cz - WIND_W >= cz1) {
+                continue;
+            }
+
             // 图集 2×2：東(0,0) 南(.5,0) 西(0,.5) 北(.5,.5)
             float u0 = (seat % 2) * 0.5f;
             float v0 = (seat / 2) * 0.5f;
@@ -198,9 +212,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     /**
      * 一块立在桌面上的四边形。顶点格式是 {@code POSITION_COLOR_TEX}，
      * 所以只写位置 / 颜色 / UV，不写光照和法线。
-     *
-     * @param vTop    顶边的 V（图集里格子的上沿，值更小）
-     * @param vBottom 底边的 V（格子下沿，值更大）
      */
     private static void standing(VertexConsumer vc, Matrix4f m,
                                  float cx, float cz, float baseY, float halfW, float halfH,
@@ -222,30 +233,59 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     // 几何
     // ================================================================
 
+    /**
+     * 轴对齐长方体，<b>裁剪到本列</b>。
+     *
+     * <p>被切开的那四个侧面不画 —— 它们是块与块之间的剖切面，画了会看到内部。</p>
+     */
     private static void box(VertexConsumer wood, VertexConsumer topTex,
                             Matrix4f m, int light, int ov,
                             float x0, float y0, float z0,
                             float x1, float y1, float z1,
-                            boolean texturedTop) {
+                            boolean texturedTop,
+                            float cx0, float cx1, float cz0, float cz1) {
+        float ax0 = Math.max(x0, cx0);
+        float ax1 = Math.min(x1, cx1);
+        float az0 = Math.max(z0, cz0);
+        float az1 = Math.min(z1, cz1);
+        if (ax0 >= ax1 || az0 >= az1) {
+            return;
+        }
+
+        // 上 +Y
         if (texturedTop && topTex != null) {
-            topFace(topTex, m, light, ov, x0, y0, z0, x1, y1, z1);
+            topFace(topTex, m, light, ov, ax0, y0, az0, ax1, y1, az1);
         } else {
             quad(wood, m, light, ov,
-                    x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0);
+                    ax0, y1, az1, ax1, y1, az1, ax1, y1, az0, ax0, y1, az0, 0, 1, 0);
         }
+        // 下 -Y
         quad(wood, m, light, ov,
-                x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0);
-        quad(wood, m, light, ov,
-                x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0, 0, -1);
-        quad(wood, m, light, ov,
-                x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1);
-        quad(wood, m, light, ov,
-                x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0);
-        quad(wood, m, light, ov,
-                x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0);
+                ax0, y0, az0, ax1, y0, az0, ax1, y0, az1, ax0, y0, az1, 0, -1, 0);
+
+        // 北 -Z：只有原始表面就在这一侧时才画
+        if (z0 >= cz0 - EPS) {
+            quad(wood, m, light, ov,
+                    ax1, y0, az0, ax0, y0, az0, ax0, y1, az0, ax1, y1, az0, 0, 0, -1);
+        }
+        // 南 +Z
+        if (z1 <= cz1 + EPS) {
+            quad(wood, m, light, ov,
+                    ax0, y0, az1, ax1, y0, az1, ax1, y1, az1, ax0, y1, az1, 0, 0, 1);
+        }
+        // 西 -X
+        if (x0 >= cx0 - EPS) {
+            quad(wood, m, light, ov,
+                    ax0, y0, az0, ax0, y0, az1, ax0, y1, az1, ax0, y1, az0, -1, 0, 0);
+        }
+        // 东 +X
+        if (x1 <= cx1 + EPS) {
+            quad(wood, m, light, ov,
+                    ax1, y0, az1, ax1, y0, az0, ax1, y1, az0, ax1, y1, az1, 1, 0, 0);
+        }
     }
 
-    /** 顶面：整张桌面图按世界坐标铺，所以 UV 由位置反算，和布局用同一套映射。 */
+    /** 顶面：整张桌面图按世界坐标铺，所以 UV 由位置反算。 */
     private static void topFace(VertexConsumer vc, Matrix4f m, int light, int ov,
                                 float x0, float y0, float z0,
                                 float x1, float y1, float z1) {
