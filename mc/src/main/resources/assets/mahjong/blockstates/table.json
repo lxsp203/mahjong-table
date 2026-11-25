@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "part=0": { "model": "mahjong:block/table" },
+    "part=1": { "model": "mahjong:block/table" },
+    "part=2": { "model": "mahjong:block/table" },
+    "part=3": { "model": "mahjong:block/table" }
+  }
+}
