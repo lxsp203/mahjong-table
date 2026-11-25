@@ -5,6 +5,7 @@ import org.joml.Matrix4f;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -53,10 +54,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
     private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
-    /** 方位字的半边长。 */
-    private static final float WIND_HALF = 0.16f;
-    /** 抬高一丁点，避免和绒布共面闪烁。 */
-    private static final float WIND_LIFT = 0.002f;
+    /** 立牌半宽 / 半高。 */
+    private static final float WIND_W = 0.14f;
+    private static final float WIND_H = 0.17f;
+    /** 火焰半宽 / 半高。 */
+    private static final float FLAME_W = 0.23f;
+    private static final float FLAME_H = 0.31f;
 
     public TableRenderer(BlockEntityRendererProvider.Context context) {
     }
@@ -75,6 +78,11 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
         VertexConsumer wood = buffers.getBuffer(WOOD_TYPE);
         VertexConsumer top = buffers.getBuffer(TOP_TYPE);
+
+        // 火焰的时间推进：用世界时间，暂停/时间流速变化都会跟着走
+        if (be.getLevel() != null) {
+            WindFlame.tick((be.getLevel().getGameTime() + partialTick) / 20.0f);
+        }
 
         // ---- 桌腿 ----
         for (int sx = -1; sx <= 1; sx += 2) {
@@ -107,8 +115,8 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         box(wood, null, m, packedLight, packedOverlay,
                 LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false);
 
-        // ---- 东南西北：运行时画，不烤进桌面贴图 ----
-        drawWinds(buffers.getBuffer(WIND_TYPE), m, packedLight, packedOverlay);
+        // ---- 东南西北：立起来 + 绿色火焰 ----
+        drawWinds(buffers, m, packedOverlay);
 
         pose.popPose();
     }
@@ -128,80 +136,113 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     // ================================================================
 
     /**
-     * 在桌面上画四家的方位字。
+     * 画四家的方位：一块<b>立起来</b>的字牌，加一团绿色火焰。
      *
-     * <p><b>为什么不在贴图里烤死</b>：风水位是游戏状态，不是美术资产。庄家轮转、
-     * 座位变化、以后要把东风高亮，都要求这张图能跟着变。所以字单独做成
-     * {@code table_winds.png} 图集，运行时按<b>真实世界方位</b>贴上去。</p>
+     * <p><b>为什么不在贴图里烤死</b>：方位是游戏状态，不是美术资产。庄家轮转、
+     * 座位变化、以后要把东风高亮，都要求它能跟着变。</p>
      *
-     * <p>每个字的"上"朝向桌心、右方向按该座位的视角算，所以四个人坐在自己那侧
-     * 低头看，字都是正的。</p>
+     * <p>字牌朝向桌外、正对各自那一家的座位，所以谁坐在自己那侧，看到的字都是正的。
+     * 火焰走自定义着色器（{@link WindFlame}），纯程序化，不用贴图。</p>
      */
-    private static void drawWinds(VertexConsumer vc, Matrix4f m, int light, int ov) {
+    private static void drawWinds(MultiBufferSource buffers, Matrix4f m, int ov) {
+        VertexConsumer glyphs = buffers.getBuffer(WIND_TYPE);
+        RenderType flameType = WindFlame.type();
+        VertexConsumer flames = flameType == null ? null : buffers.getBuffer(flameType);
+
+        // 字牌和火焰都自发光，不吃房间光照
+        int full = LightTexture.FULL_BRIGHT;
+
         for (int seat = 0; seat < 4; seat++) {
             float cx;
             float cz;
-            float upx;
-            float upz;
             float rtx;
             float rtz;
+            float nx;
+            float nz;
             // 座位 = 世界方位：0 東(+X) 1 南(+Z) 2 西(−X) 3 北(−Z)
-            // up = 朝桌心；rt = 该座位看过去的右手方向
+            // rt = 该座位看过去时的"右"；n = 牌面法线（朝桌外）
             switch (seat) {
                 case 0:
                     cx = WIND_R;
                     cz = 0f;
-                    upx = -1f;
-                    upz = 0f;
                     rtx = 0f;
                     rtz = -1f;
+                    nx = 1f;
+                    nz = 0f;
                     break;
                 case 1:
                     cx = 0f;
                     cz = WIND_R;
-                    upx = 0f;
-                    upz = -1f;
                     rtx = 1f;
                     rtz = 0f;
+                    nx = 0f;
+                    nz = 1f;
                     break;
                 case 2:
                     cx = -WIND_R;
                     cz = 0f;
-                    upx = 1f;
-                    upz = 0f;
                     rtx = 0f;
                     rtz = 1f;
+                    nx = -1f;
+                    nz = 0f;
                     break;
                 default:
                     cx = 0f;
                     cz = -WIND_R;
-                    upx = 0f;
-                    upz = 1f;
                     rtx = -1f;
                     rtz = 0f;
+                    nx = 0f;
+                    nz = -1f;
                     break;
             }
+
             // 图集 2×2：東(0,0) 南(.5,0) 西(0,.5) 北(.5,.5)
             float u0 = (seat % 2) * 0.5f;
             float v0 = (seat / 2) * 0.5f;
-            glyph(vc, m, light, ov, cx, cz, FELT_Y + WIND_LIFT, WIND_HALF,
-                    upx, upz, rtx, rtz, u0, v0, u0 + 0.5f, v0 + 0.5f);
+            standing(glyphs, m, full, ov, false, cx, cz, FELT_Y, WIND_W, WIND_H,
+                    rtx, rtz, nx, nz, u0, u0 + 0.5f, v0, v0 + 0.5f);
+
+            if (flames != null) {
+                // 火苗略微贴在字牌前面，避免共面
+                standing(flames, m, full, ov, true, cx + nx * 0.004f, cz + nz * 0.004f, FELT_Y,
+                        FLAME_W, FLAME_H, rtx, rtz, nx, nz, 0f, 1f, 1f, 0f);
+            }
         }
     }
 
-    /** 一个贴在桌面上的方形字。 */
-    private static void glyph(VertexConsumer vc, Matrix4f m, int light, int ov,
-                              float cx, float cz, float y, float h,
-                              float upx, float upz, float rtx, float rtz,
-                              float u0, float v0, float u1, float v1) {
-        // 左上
-        vertex(vc, m, cx - rtx * h + upx * h, y, cz - rtz * h + upz * h, u0, v0, 0, 1, 0, light, ov);
-        // 右上
-        vertex(vc, m, cx + rtx * h + upx * h, y, cz + rtz * h + upz * h, u1, v0, 0, 1, 0, light, ov);
-        // 右下
-        vertex(vc, m, cx + rtx * h - upx * h, y, cz + rtz * h - upz * h, u1, v1, 0, 1, 0, light, ov);
-        // 左下
-        vertex(vc, m, cx - rtx * h - upx * h, y, cz - rtz * h - upz * h, u0, v1, 0, 1, 0, light, ov);
+    /**
+     * 一块立在桌面上的四边形。
+     *
+     * @param flameFormat true = 火焰的自定义格式（只有位置/色/UV）；false = 实体格式（带光照/法线）
+     * @param vTop/vBottom 顶边和底边的 V（字牌上小下大，火焰相反）
+     */
+    private static void standing(VertexConsumer vc, Matrix4f m, int light, int ov,
+                                 boolean flameFormat,
+                                 float cx, float cz, float baseY, float halfW, float halfH,
+                                 float rtx, float rtz, float nx, float nz,
+                                 float u0, float u1, float vTop, float vBottom) {
+        float y0 = baseY;
+        float y1 = baseY + halfH * 2f;
+        // 左下 / 右下 / 右上 / 左上
+        emit(vc, m, flameFormat, cx - rtx * halfW, y0, cz - rtz * halfW,
+                u0, vBottom, nx, nz, light, ov);
+        emit(vc, m, flameFormat, cx + rtx * halfW, y0, cz + rtz * halfW,
+                u1, vBottom, nx, nz, light, ov);
+        emit(vc, m, flameFormat, cx + rtx * halfW, y1, cz + rtz * halfW,
+                u1, vTop, nx, nz, light, ov);
+        emit(vc, m, flameFormat, cx - rtx * halfW, y1, cz - rtz * halfW,
+                u0, vTop, nx, nz, light, ov);
+    }
+
+    /** 顶点写入。两种顶点格式的属性集合不同，必须分开写，否则会写坏缓冲区。 */
+    private static void emit(VertexConsumer vc, Matrix4f m, boolean flameFormat,
+                             float x, float y, float z, float u, float v,
+                             float nx, float nz, int light, int ov) {
+        if (flameFormat) {
+            vc.vertex(m, x, y, z).color(255, 255, 255, 255).uv(u, v).endVertex();
+        } else {
+            vertex(vc, m, x, y, z, u, v, nx, 0f, nz, light, ov);
+        }
     }
 
     // ================================================================
