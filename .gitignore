@@ -35,3 +35,6 @@ crash-reports/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# ---- 用户截图（留在磁盘，不进仓库）----
+屏幕截图*.png
