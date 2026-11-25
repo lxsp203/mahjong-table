@@ -1,7 +1,9 @@
 {
   "vertex": "mahjong:mahjong_wind",
   "fragment": "mahjong:mahjong_wind",
-  "samplers": [],
+  "samplers": [
+    { "name": "Sampler0" }
+  ],
   "attributes": [
     "Position",
     "Color",

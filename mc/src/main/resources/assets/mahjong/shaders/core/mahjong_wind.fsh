@@ -1,9 +1,14 @@
 #version 150
 
-// 牌桌方位火焰 —— 片元着色器
-// 纯程序化：不用贴图，火焰形状由 UV + 时间 + 分形噪声算出来。
-// 配色是"绿火"：底焰暗绿、外焰纯绿、芯部偏黄绿，接近幽灵火/铜锈火的感觉。
+// 方位字 + 绿火 —— 片元着色器
+//
+// 关键：火【烧在字本身这个面上】，不是另画一块火焰平面。
+// 做法是把字形贴图的 alpha 当作"燃料"：
+//   ink  = 笔画（1 = 字上，0 = 空）
+//   burn = 笔画 × 向上流动的湍流噪声
+// 结果是火只出现在笔画上、并且顺着笔画往上窜，字和火共用同一个四边形。
 
+uniform sampler2D Sampler0;
 uniform float Time;
 uniform vec4 ColorModulator;
 
@@ -27,7 +32,7 @@ float noise(vec2 p) {
 float fbm(vec2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         v += a * noise(p);
         p *= 2.0;
         a *= 0.5;
@@ -36,32 +41,31 @@ float fbm(vec2 p) {
 }
 
 void main() {
-    vec2 uv = vUV;
-    float x = (uv.x - 0.5) * 2.0;   // -1 .. 1，左右
-    float h = uv.y;                 //  0 .. 1，下到上
+    vec4 tex = texture(Sampler0, vUV);
+    float ink = tex.a;                 // 字形：笔画处 1，背景 0
 
-    // 火焰轮廓：下宽上尖
-    float taper = 1.0 - h * 0.72;
-    float core = 1.0 - smoothstep(0.0, taper, abs(x));
+    // 图集是 2×2，还原成"单个字内部"的坐标
+    float lx = fract(vUV.x * 2.0) - 0.5;   // -0.5 .. 0.5
+    float ly = fract(vUV.y * 2.0);         //  0 顶 .. 1 底
+    float h  = 1.0 - ly;                   //  0 底 .. 1 顶
 
-    // 向上流动的湍流（再套一层噪声，让火舌不规整）
-    float t = Time;
-    vec2 p = vec2(x * 2.3, h * 3.4 - t * 2.6);
-    float n = fbm(p + vec2(0.0, fbm(p * 0.6) * 0.8));
+    // 向上流动的湍流，再套一层让火舌不规整
+    vec2 p = vec2(lx * 7.0, h * 4.5 - Time * 2.2);
+    float n = fbm(p + vec2(0.0, fbm(p * 0.6) * 0.7));
 
-    float flame = core * (0.30 + 1.30 * n);
-    flame *= smoothstep(0.0, 0.10, h);          // 贴桌面的地方收一点
-    flame *= 1.0 - smoothstep(0.45, 1.0, h);    // 顶部淡出
-    flame = max(flame, 0.0);
+    // 火只烧在笔画上
+    float burn = ink * (0.30 + 1.5 * n);
+    burn *= smoothstep(0.0, 0.22, h);      // 底部收一点，往上旺
+    burn = max(burn, 0.0);
 
-    // 绿火配色：余烬 → 外焰 → 芯部
-    vec3 ember = vec3(0.02, 0.35, 0.12);
-    vec3 hot = vec3(0.35, 1.00, 0.45);
-    vec3 white = vec3(0.80, 1.00, 0.75);
+    // 配色：字是旧金色，火是余烬绿 → 亮绿
+    vec3 gold  = vec3(0.86, 0.73, 0.43);
+    vec3 ember = vec3(0.05, 0.42, 0.14);
+    vec3 hot   = vec3(0.55, 1.00, 0.55);
+    vec3 fire  = mix(ember, hot, clamp(burn, 0.0, 1.0));
 
-    vec3 col = mix(ember, hot, smoothstep(0.05, 0.55, flame));
-    col = mix(col, white, smoothstep(0.85, 1.35, flame));
+    vec3 col = gold * ink * 0.80 + fire * burn * 0.95;
 
-    // 加法混合，alpha 给满，颜色直接叠加
-    fragColor = vec4(col * flame * vColor.rgb * ColorModulator.rgb, 1.0);
+    float alpha = clamp(max(ink, burn), 0.0, 1.0);
+    fragColor = vec4(col * ColorModulator.rgb * vColor.rgb, alpha * vColor.a);
 }
