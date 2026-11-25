@@ -41,7 +41,7 @@ public final class TableGeom {
     /** 桌面半宽。 */
     public static final double TABLE_HALF = TABLE_SIZE / 2;
     /** 桌面上表面高度（离地）。 */
-    public static final double TABLE_TOP_Y = 0.66;
+    public static final double TABLE_TOP_Y = 0.85;
     /** 最外圈桌沿宽度（装饰，不放牌）。比 BAND_OUT 到桌边的余量再收 4mm，避免刚好相等。 */
     public static final double RIM = TABLE_HALF - 2.266 - 0.004;
 
@@ -121,7 +121,7 @@ public final class TableGeom {
      * <p>站高 1.62、桌面 0.66 → 0.96。配合 {@link #SEAT_R} 得到约 44° 俯角，
      * 刚好是"低头看自己牌"的角度。</p>
      */
-    public static final double EYE_ABOVE_TOP = 0.96;
+    public static final double EYE_ABOVE_TOP = 0.77;
     /** 视点离地高度。 */
     public static final double EYE_Y = TABLE_TOP_Y + EYE_ABOVE_TOP;
 

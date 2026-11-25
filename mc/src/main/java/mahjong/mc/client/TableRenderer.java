@@ -47,21 +47,38 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_top.png");
     private static final ResourceLocation WOOD_TEX =
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_wood.png");
+    private static final ResourceLocation GOLD_TEX =
+            new ResourceLocation(MahjongMod.MODID, "textures/block/table_gold.png");
 
     private static final RenderType TOP_TYPE = RenderType.entityCutoutNoCull(TOP_TEX);
     private static final RenderType WOOD_TYPE = RenderType.entityCutoutNoCull(WOOD_TEX);
+    private static final RenderType GOLD_TYPE = RenderType.entityCutoutNoCull(GOLD_TEX);
 
     private static final float HALF = (float) TableGeom.TABLE_HALF;
+    /** 绒布上表面 = 布局里 y=0 的那一层。 */
     private static final float FELT_Y = (float) TableGeom.TABLE_TOP_Y;
-    private static final float SLAB_T = 0.08f;
-    private static final float LIP_Y = FELT_Y + 0.03f;
-    /** 凸边内沿：就在手牌带外面一点点。 */
-    private static final float LIP_IN = (float) TableGeom.BAND_OUT + 0.012f;
-    private static final float APRON_HALF = HALF - 0.13f;
-    private static final float APRON_Y1 = FELT_Y - SLAB_T;
 
-    private static final float LEG_HALF = 0.13f;
-    private static final float LEG_AT = HALF - 0.31f;
+    /** 底座：比台面小一圈，落地。 */
+    private static final float PLINTH_HALF = HALF - 0.06f;
+    private static final float PLINTH_Y1 = 0.14f;
+
+    /** 桌腿 + 腿箍。 */
+    private static final float LEG_HALF = 0.115f;
+    private static final float LEG_AT = HALF - 0.40f;
+    private static final float LEG_Y1 = 0.62f;
+    private static final float LEG_BAND_Y0 = 0.34f;
+    private static final float LEG_BAND_Y1 = 0.40f;
+
+    /** 束腰：比台面收进，压出阴影线。 */
+    private static final float WAIST_HALF = HALF - 0.14f;
+    private static final float WAIST_Y0 = LEG_Y1;
+    private static final float WAIST_Y1 = FELT_Y - 0.06f;
+
+    /** 凸边：内高外低两级台阶。 */
+    private static final float LIP_IN = (float) TableGeom.BAND_OUT + 0.012f;
+    private static final float LIP_MID = HALF - 0.32f;
+    private static final float LIP_Y_IN = FELT_Y + 0.04f;
+    private static final float LIP_Y_OUT = FELT_Y + 0.02f;
 
     /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
     private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
@@ -105,40 +122,80 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
         VertexConsumer wood = buffers.getBuffer(WOOD_TYPE);
         VertexConsumer top = buffers.getBuffer(TOP_TYPE);
+        VertexConsumer gold = buffers.getBuffer(GOLD_TYPE);
 
-        if (be.getLevel() != null) {
-            // 目前没有随时间变化的元素；保留这个位置给以后的动画
-        }
+        // ---- 底座 ----
+        box(wood, null, m, packedLight, packedOverlay,
+                -PLINTH_HALF, 0f, -PLINTH_HALF,
+                PLINTH_HALF, PLINTH_Y1, PLINTH_HALF, false, cx0, cx1, cz0, cz1);
+        // 底座上沿一道金线
+        box(gold, null, m, packedLight, packedOverlay,
+                -PLINTH_HALF - 0.015f, PLINTH_Y1, -PLINTH_HALF - 0.015f,
+                PLINTH_HALF + 0.015f, PLINTH_Y1 + 0.018f, PLINTH_HALF + 0.015f,
+                false, cx0, cx1, cz0, cz1);
 
-        // ---- 桌腿 ----
+        // ---- 桌腿 + 腿箍 ----
         for (int sx = -1; sx <= 1; sx += 2) {
             for (int sz = -1; sz <= 1; sz += 2) {
                 float x = sx * LEG_AT;
                 float z = sz * LEG_AT;
                 box(wood, null, m, packedLight, packedOverlay,
-                        x - LEG_HALF, 0f, z - LEG_HALF,
-                        x + LEG_HALF, APRON_Y1, z + LEG_HALF, false, cx0, cx1, cz0, cz1);
+                        x - LEG_HALF, PLINTH_Y1, z - LEG_HALF,
+                        x + LEG_HALF, LEG_Y1, z + LEG_HALF, false, cx0, cx1, cz0, cz1);
+                box(gold, null, m, packedLight, packedOverlay,
+                        x - LEG_HALF - 0.012f, LEG_BAND_Y0, z - LEG_HALF - 0.012f,
+                        x + LEG_HALF + 0.012f, LEG_BAND_Y1, z + LEG_HALF + 0.012f,
+                        false, cx0, cx1, cz0, cz1);
             }
         }
 
-        // ---- 裙板 ----
+        // ---- 束腰（比台面收进）----
         box(wood, null, m, packedLight, packedOverlay,
-                -APRON_HALF, APRON_Y1 - 0.08f, -APRON_HALF,
-                APRON_HALF, APRON_Y1, APRON_HALF, false, cx0, cx1, cz0, cz1);
+                -WAIST_HALF, WAIST_Y0, -WAIST_HALF,
+                WAIST_HALF, WAIST_Y1, WAIST_HALF, false, cx0, cx1, cz0, cz1);
+        // 束腰上沿的金箍，压出台面的阴影线
+        box(gold, null, m, packedLight, packedOverlay,
+                -WAIST_HALF - 0.04f, WAIST_Y1 - 0.025f, -WAIST_HALF - 0.04f,
+                WAIST_HALF + 0.04f, WAIST_Y1, WAIST_HALF + 0.04f,
+                false, cx0, cx1, cz0, cz1);
 
         // ---- 台面 ----
         box(wood, top, m, packedLight, packedOverlay,
-                -HALF, APRON_Y1, -HALF, HALF, FELT_Y, HALF, true, cx0, cx1, cz0, cz1);
+                -HALF, WAIST_Y1, -HALF, HALF, FELT_Y, HALF, true, cx0, cx1, cz0, cz1);
 
-        // ---- 凸边 ----
+        // ---- 凸边：内高外低两级台阶 ----
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, -HALF, HALF, LIP_Y, -LIP_IN, false, cx0, cx1, cz0, cz1);
+                -HALF, FELT_Y, -HALF, HALF, LIP_Y_IN, -LIP_IN, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, LIP_IN, HALF, LIP_Y, HALF, false, cx0, cx1, cz0, cz1);
+                -HALF, FELT_Y, LIP_IN, HALF, LIP_Y_IN, HALF, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                -HALF, FELT_Y, -LIP_IN, -LIP_IN, LIP_Y, LIP_IN, false, cx0, cx1, cz0, cz1);
+                -HALF, FELT_Y, -LIP_IN, -LIP_IN, LIP_Y_IN, LIP_IN, false, cx0, cx1, cz0, cz1);
         box(wood, null, m, packedLight, packedOverlay,
-                LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y, LIP_IN, false, cx0, cx1, cz0, cz1);
+                LIP_IN, FELT_Y, -LIP_IN, HALF, LIP_Y_IN, LIP_IN, false, cx0, cx1, cz0, cz1);
+
+        // 外圈低一级
+        box(wood, null, m, packedLight, packedOverlay,
+                -HALF, FELT_Y, -HALF, HALF, LIP_Y_OUT, -LIP_MID, false, cx0, cx1, cz0, cz1);
+        box(wood, null, m, packedLight, packedOverlay,
+                -HALF, FELT_Y, LIP_MID, HALF, LIP_Y_OUT, HALF, false, cx0, cx1, cz0, cz1);
+        box(wood, null, m, packedLight, packedOverlay,
+                -HALF, FELT_Y, -LIP_MID, -LIP_MID, LIP_Y_OUT, LIP_MID, false, cx0, cx1, cz0, cz1);
+        box(wood, null, m, packedLight, packedOverlay,
+                LIP_MID, FELT_Y, -LIP_MID, HALF, LIP_Y_OUT, LIP_MID, false, cx0, cx1, cz0, cz1);
+
+        // 两级之间的金线（立在那条台阶面上）
+        box(gold, null, m, packedLight, packedOverlay,
+                -HALF, FELT_Y, -LIP_MID - 0.012f, HALF, LIP_Y_OUT + 0.004f, -LIP_MID + 0.012f,
+                false, cx0, cx1, cz0, cz1);
+        box(gold, null, m, packedLight, packedOverlay,
+                -HALF, FELT_Y, LIP_MID - 0.012f, HALF, LIP_Y_OUT + 0.004f, LIP_MID + 0.012f,
+                false, cx0, cx1, cz0, cz1);
+        box(gold, null, m, packedLight, packedOverlay,
+                -LIP_MID - 0.012f, FELT_Y, -LIP_MID, -LIP_MID + 0.012f, LIP_Y_OUT + 0.004f, LIP_MID,
+                false, cx0, cx1, cz0, cz1);
+        box(gold, null, m, packedLight, packedOverlay,
+                LIP_MID - 0.012f, FELT_Y, -LIP_MID, LIP_MID + 0.012f, LIP_Y_OUT + 0.004f, LIP_MID,
+                false, cx0, cx1, cz0, cz1);
 
         // ---- 东南西北：只由盖住它的那一块画 ----
         drawWinds(buffers, pose, m, cx0, cx1, cz0, cz1);

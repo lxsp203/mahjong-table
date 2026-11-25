@@ -1,9 +1,11 @@
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 
@@ -47,6 +49,7 @@ public final class GenTableTextures {
     // ---- 金线 ----
     private static final int GOLD = 0xC9A963;
     private static final int GOLD_HI = 0xE8CE94;
+    private static final int GOLD_MID = 0xA8884A;
 
     // ---- 绒布 ----
     private static final int F_MID = 0x1E5E4F;
@@ -75,6 +78,7 @@ public final class GenTableTextures {
         }
         ImageIO.write(top(), "PNG", new File(dir, "table_top.png"));
         ImageIO.write(wood(), "PNG", new File(dir, "table_wood.png"));
+        ImageIO.write(gold(), "PNG", new File(dir, "table_gold.png"));
 
         // 调试图：同一份 classify，只是换成高饱和配色，用来核对分区边界
         File docs = new File("docs");
@@ -153,7 +157,43 @@ public final class GenTableTextures {
         // 5. 中央的暗纹
         medallion(img);
 
+        // 6. 四角的金云纹（仙舟风格）
+        cornerClouds(img);
+
         return img;
+    }
+
+    /**
+     * 四角金云纹。
+     *
+     * <p>位置选在"空绒布"上：半径约 1.36 格、45° 方向 —— 那里既不在牌河矩形里，
+     * 也不在手牌带里，铺满牌之后依然露得出来。</p>
+     */
+    private static void cornerClouds(BufferedImage img) {
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setStroke(new BasicStroke((float) (2.2 * SCALE), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(new Color(0xC9, 0xA9, 0x63, 130));
+
+        int half = TOP / 2;
+        int off = (int) Math.round(1.36 * PX_PER_BLOCK);
+        double size = 0.30 * PX_PER_BLOCK;
+
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sy = -1; sy <= 1; sy += 2) {
+                cloud(g, half + sx * off, half + sy * off, size);
+            }
+        }
+        g.dispose();
+    }
+
+    /** 一朵简化的祥云：三个云头 + 两圈云尾。 */
+    private static void cloud(Graphics2D g, double cx, double cy, double r) {
+        g.draw(new Ellipse2D.Double(cx - r * 0.75, cy - r * 0.35, r * 0.95, r * 0.85));
+        g.draw(new Ellipse2D.Double(cx - r * 0.10, cy - r * 0.60, r * 0.85, r * 0.80));
+        g.draw(new Ellipse2D.Double(cx - r * 0.95, cy - r * 0.05, r * 0.75, r * 0.70));
+        g.drawArc((int) (cx - r * 0.55), (int) (cy + r * 0.15), (int) (r * 1.15), (int) (r * 0.95), 190, 160);
+        g.drawArc((int) (cx + r * 0.10), (int) (cy + r * 0.05), (int) (r * 0.80), (int) (r * 0.70), 200, 140);
     }
 
     /** 判断一个世界坐标点属于哪个区。 */
@@ -397,6 +437,22 @@ public final class GenTableTextures {
     // 木料
     // ================================================================
 
+    /** 金料：给桌腿箍、层间饰线用。 */
+    private static BufferedImage gold() {
+        BufferedImage img = new BufferedImage(WOOD, WOOD, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < WOOD; y++) {
+            for (int x = 0; x < WOOD; x++) {
+                int streak = ((x * 7 + y * 3) % 11) - 5;
+                img.setRGB(x, y, shade(GOLD_MID, 10 + streak));
+            }
+        }
+        for (int x = 0; x < WOOD; x++) {
+            img.setRGB(x, 0, GOLD_HI);
+            img.setRGB(x, 1, shade(GOLD_HI, -10));
+            img.setRGB(x, WOOD - 1, shade(GOLD_MID, -20));
+        }
+        return img;
+    }
     private static BufferedImage wood() {
         BufferedImage img = new BufferedImage(WOOD, WOOD, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < WOOD; y++) {

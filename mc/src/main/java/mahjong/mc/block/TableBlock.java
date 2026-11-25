@@ -39,8 +39,8 @@ public class TableBlock extends BaseEntityBlock {
     /** 单块边长为 4 时的偏移掩码。 */
     private static final int SIDE = 5;
 
-    /** 单块碰撞箱：1 × 1 见方、0.69 格高（台面 0.66 + 凸边 0.03）。 */
-    private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 11.04, 16.0);
+    /** 单块碰撞箱：1 × 1 见方、0.89 格高（台面 0.85 + 凸边 0.04）。 */
+    private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 14.24, 16.0);
 
     public TableBlock(Properties properties) {
         super(properties);
