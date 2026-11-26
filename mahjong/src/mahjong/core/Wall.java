@@ -52,7 +52,12 @@ public final class Wall {
         return tiles[head++];
     }
 
-    /** 从牌尾摸一张（杠的补牌）。 */
+    /**
+     * 从牌尾摸一张（杠的补牌）。
+     *
+     * <p>规则只说"摸摸头、杠摸尾"（规则 16）；"尾"在物理上是牌墙的哪一端，
+     * 规则还没规定（规则总表 §13 · 51c）。</p>
+     */
     public int drawTail() {
         if (isEmpty()) {
             throw new IllegalStateException("牌墙已空，不能补牌");
