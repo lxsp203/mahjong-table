@@ -83,4 +83,57 @@ public final class TileAtlas {
             case NORTH -> PlacedTile.Face.SOUTH;
         };
     }
+
+    /**
+     * 平放牌（{@code face = UP}）的顶面四角，按 <b>左下、右下、右上、左上</b> 排 ——
+     * 正好对应 UV 的 {@code (u0,v1), (u1,v1), (u1,v0), (u0,v0)}。
+     *
+     * <p>方向由 {@link PlacedTile#faceDir()} 决定：牌面顶部指向哪，字就从哪边读正。
+     * 盒子本身仍是轴对齐的，<b>只转贴图</b>。</p>
+     *
+     * @return {@code {{左下x,左下z}, {右下x,右下z}, {右上x,右上z}, {左上x,左上z}}}
+     */
+    public static double[][] topCorners(PlacedTile t, double x0, double z0, double x1, double z1) {
+        double tx;
+        double tz;
+        double rx;
+        double rz;
+        switch (t.faceDir() & 3) {
+            case 0 -> {
+                tx = 1;
+                tz = 0;
+                rx = 0;
+                rz = 1;
+            }
+            case 1 -> {
+                tx = 0;
+                tz = 1;
+                rx = -1;
+                rz = 0;
+            }
+            case 2 -> {
+                tx = -1;
+                tz = 0;
+                rx = 0;
+                rz = -1;
+            }
+            default -> {
+                tx = 0;
+                tz = -1;
+                rx = 1;
+                rz = 0;
+            }
+        }
+        double hx = (x1 - x0) / 2;
+        double hz = (z1 - z0) / 2;
+        double cx = x0 + hx;
+        double cz = z0 + hz;
+        double ht = tx != 0 ? hx : hz;
+        double hr = rx != 0 ? hx : hz;
+        return new double[][] {
+                {cx - tx * ht - rx * hr, cz - tz * ht - rz * hr},
+                {cx - tx * ht + rx * hr, cz - tz * ht + rz * hr},
+                {cx + tx * ht + rx * hr, cz + tz * ht + rz * hr},
+                {cx + tx * ht - rx * hr, cz + tz * ht - rz * hr}};
+    }
 }

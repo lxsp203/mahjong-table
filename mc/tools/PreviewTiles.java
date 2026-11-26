@@ -186,12 +186,13 @@ public final class PreviewTiles {
     /** 一张牌：顶面、南面、东面，每面从图集取 UV。 */
     private static void drawTile(Graphics2D g, Box b) {
         PlacedTile t = b.tile();
-        // 顶面 +Y
+        // 顶面 +Y：平放的牌按 faceDir 转贴图，让主人读正
+        double[][] top = TileAtlas.topCorners(t, b.x0(), b.z0(), b.x1(), b.z1());
         texFace(g, t, PlacedTile.Face.UP, 1.00,
-                b.x0(), b.y1(), b.z1(),
-                b.x1(), b.y1(), b.z1(),
-                b.x1(), b.y1(), b.z0(),
-                b.x0(), b.y1(), b.z0());
+                top[0][0], b.y1(), top[0][1],
+                top[1][0], b.y1(), top[1][1],
+                top[2][0], b.y1(), top[2][1],
+                top[3][0], b.y1(), top[3][1]);
         // 南面 +Z
         texFace(g, t, PlacedTile.Face.SOUTH, 0.82,
                 b.x0(), b.y0(), b.z1(),

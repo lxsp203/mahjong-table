@@ -279,8 +279,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         float z0 = (float) t.minZ();
         float z1 = (float) t.maxZ();
 
+        double[][] top = TileAtlas.topCorners(t, x0, z0, x1, z1);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.UP), 0, 1, 0,
-                x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0);
+                (float) top[0][0], y1, (float) top[0][1],
+                (float) top[1][0], y1, (float) top[1][1],
+                (float) top[2][0], y1, (float) top[2][1],
+                (float) top[3][0], y1, (float) top[3][1]);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.DOWN), 0, -1, 0,
                 x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.EAST), 1, 0, 0,

@@ -109,7 +109,7 @@ public final class Layout {
      */
     static PlacedTile place(int seat, int kind, double along, double r, double y,
                             double tang, double vert, double rad,
-                            PlacedTile.Face face, PlacedTile.Zone zone) {
+                            PlacedTile.Face face, PlacedTile.Zone zone, int faceDir) {
         double sx;
         double sz;
         if (seat % 2 == 0) {
@@ -119,7 +119,7 @@ public final class Layout {
             sx = tang;
             sz = rad;
         }
-        return new PlacedTile(kind, wx(seat, along, r), y, wz(seat, along, r), sx, vert, sz, face, zone, 0);
+        return new PlacedTile(kind, wx(seat, along, r), y, wz(seat, along, r), sx, vert, sz, face, zone, faceDir);
     }
 
     // ================================================================
@@ -174,12 +174,14 @@ public final class Layout {
             double along = a + s.width / 2;
             if (s.zone == PlacedTile.Zone.MELD) {
                 // 平放：(切向, 垂直, 径向) = (TILE_W, TILE_T, TILE_H)
+                // 牌面顶部朝桌心，主人从外侧看才是正的
                 out.add(place(seat, s.kind, along, meldR, TILE_T / 2,
-                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.MELD));
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.MELD,
+                        (seat + 2) & 3));
             } else {
                 // 立着：(切向, 垂直, 径向) = (TILE_W, TILE_H, TILE_T)
                 out.add(place(seat, s.kind, along, handR, TILE_H / 2,
-                        TILE_W, TILE_H, TILE_T, outward(seat), PlacedTile.Zone.HAND));
+                        TILE_W, TILE_H, TILE_T, outward(seat), PlacedTile.Zone.HAND, 0));
             }
             a += s.width;
         }
@@ -199,9 +201,10 @@ public final class Layout {
             int row = i / RIVER_COLS;
             double along = (col - (RIVER_COLS - 1) / 2.0) * TILE_W;
             double r = RIVER_IN + row * RIVER_ROW_STEP + TILE_H / 2;
-            // 平放，正面朝上
+            // 平放，正面朝上；牌面顶部朝桌心，打牌的人从外侧看是正的
             out.add(place(seat, tiles[i], along, r, TILE_T / 2,
-                    TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.RIVER));
+                    TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.RIVER,
+                    (seat + 2) & 3));
         }
     }
 
@@ -229,7 +232,7 @@ public final class Layout {
             for (int t = 0; t < tilesInStack; t++) {
                 double y = TILE_T / 2 + t * TILE_T;
                 out.add(place(seat, -1, along, WALL_R, y,
-                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL));
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL, 0));
             }
         }
     }

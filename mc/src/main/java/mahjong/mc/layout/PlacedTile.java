@@ -15,8 +15,10 @@ package mahjong.mc.layout;
  * @param sy   高（y 方向尺寸）
  * @param sz   厚（z 方向尺寸）
  * @param face 牌<b>正面</b>朝哪个世界方向
- * @param zone 属于哪个区
- * @param yaw  绕 Y 轴的小角度（度），默认 0；目前恒为 0
+ * @param zone    属于哪个区
+ * @param faceDir 牌面顶部朝向（0=+X 东 / 1=+Z 南 / 2=−X 西 / 3=−Z 北）。
+ *                只对平放的牌（{@code face = UP}）有意义：它决定贴图怎么转才能让主人读正。
+ *                **几何仍然轴对齐**，这个值只转贴图，不转盒子。
  */
 public record PlacedTile(
         int kind,
@@ -24,7 +26,7 @@ public record PlacedTile(
         double sx, double sy, double sz,
         Face face,
         Zone zone,
-        double yaw) {
+        int faceDir) {
 
     /** 牌正面朝向的世界方向。 */
     public enum Face {
