@@ -24,7 +24,7 @@ mc/
 │       ├── TableSnapshot.java   布局函数的输入
 │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│       └── LayoutTest.java      37 项自检
+│       └── LayoutTest.java      86 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -36,7 +36,7 @@ mc/
 ## 跑
 
 ```bat
-test-layout.bat         :: 布局自检 37 项，秒级，不需要 MC
+test-layout.bat         :: 布局自检 86 项，秒级，不需要 MC
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
@@ -108,7 +108,9 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 
 - [x] 把 `Layout` 的 136 个盒子画出来（牌）
 - [x] 牌面贴图 34 种 + 牌背（3 号参考图）+ 牌侧，走同一张图集
-- [x] 掷骰定开牌墩 + 2 墩 × 3 圈 + 跳牌的发牌动画（视觉层，演示数据）
-- [ ] **B2**：让骰子真的决定摸牌（要动 `GameState.start()` + `SelfTest.wallFor` + 快照字段）
+- [x] 掷骰定开牌墩 + 2 墩 × 3 圈 + 跳牌的发牌动画（视觉层）
+- [x] 牌墙缺口方位修正：剩的墩排在开牌墩**之后**，缺口紧贴开牌墩（原来反了）
+- [x] 逻辑层发牌顺序改成同一套真实打法（`GameState.start()`），两套顺序已合并
+- [ ] **B2**：让骰子真的决定摸牌（要进 `GameState` / `Wall` 的开牌偏移 + Action 记录的一种方式）
 - [ ] 接入逻辑层（需先补 `Action` 记录 + 事件流）
 - [ ] 坐姿 / 相机 / 平面图 UI
