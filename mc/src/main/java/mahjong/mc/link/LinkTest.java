@@ -65,13 +65,13 @@ public final class LinkTest {
             totalSteps += playHand(seed);
         }
 
+        structureReport(60);
+
         System.out.println();
         System.out.println("    副露样本：" + meldSeen + " 组（杠 " + konngSeen
                 + " 组，其中藏起来给别人看的 " + hiddenSeen + " 组）");
         System.out.println("自检项：" + checks + "，失败：" + failed
-                + "（" + HANDS + " 局 / " + totalSteps + " 步）");
-
-        structureReport(60);
+                + "（" + HANDS + " 局 / " + totalSteps + " 步 + 60 局结构统计）");
 
         if (failed > 0) {
             System.out.println("结果：失败");

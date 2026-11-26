@@ -8,8 +8,9 @@ mc/src/main/java/mahjong/
 ├── ai/       人机决策（只吃 AiView，结构上偷看不到别人的牌）
 ├── game/     单局状态机 + 多局层
 ├── test/     三套自检（285 项）
-├── link/     逻辑层 → 快照的翻译器 + 接缝自检（506 项）
 └── mc/       Minecraft 接入层
+    ├── block/ client/ registry/
+    ├── link/    逻辑层 → 快照的翻译器 + 接缝自检（508 项）
     └── layout/  纯数学：牌桌几何 + 摆牌（101 项自检）
 ```
 
@@ -32,7 +33,7 @@ mc/src/main/java/mahjong/
 ```bat
 cd mc
 test-logic.bat      :: 逻辑层 285 项，秒级，不需要 MC（故意不带 Forge classpath）
-test-link.bat       :: 接缝 101 + 506 项：一整局每步验 8 条不变量
+test-link.bat       :: 接缝 101 + 508 项：一整局每步验 8 条不变量 + 60 局结构统计
 test-layout.bat     :: 只有布局 101 项
 gradlew.bat build   :: 出 jar（build/libs/mahjong-0.3.0.jar，约 420 KB）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
@@ -62,7 +63,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 
 ## 经验（这个项目踩出来的，按值钱程度排）
 
-1. **可离线自检是最值钱的资产。** 285 + 607 项，`javac && java` 秒级。它让"改规则层"这件事在
+1. **可离线自检是最值钱的资产。** 285 + 609 项，`javac && java` 秒级。它让"改规则层"这件事在
    没有 Minecraft 的情况下也能放心做 —— 我改发牌顺序、改账本、改牌墙，全靠它兜底。
    **判据：动手前先问"有没有一个不用启动游戏就能变红的东西"。**
 
@@ -201,3 +202,6 @@ B1.1 → B1.3 → B1.4 → B1.5 → B1.6   （这五步做完 = 可以发给朋�
   ↑ 同一时期插 A1/A2（回放 + 事件流）、A10（别崩服务器）
 B1.7 → C3（结算表现）→ D1/D2（能不能玩）→ C1（好看）→ E（持久化/多桌）→ M/P/S
 ```
+
+> 编号说明：S 组的 S3 空着 —— 那一条（`tiles()` 的缓存键不含牌局版本）已在 B0 修掉，
+> 其余编号保持不动，免得前后引用对不上。

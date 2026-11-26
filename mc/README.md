@@ -48,7 +48,7 @@ mc/
 
 ```bat
 test-logic.bat          :: 逻辑层自检 285 项，零 MC 依赖（故意不带 Forge classpath）
-test-link.bat           :: 接缝自检：布局 101 项 + 一整局 498 步 × 8 条不变量（506 项）
+test-link.bat           :: 接缝自检：布局 101 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
 test-layout.bat         :: 只有布局 86 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
