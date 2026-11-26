@@ -34,7 +34,10 @@ public final class Table {
     public enum Mode {
         /** 4 个真人，真实钻石。 */
         MONEY,
-        /** 桌上有人机，只记分（不下注、不扣钱）。 */
+        /**
+         * 只记分（不下注、不扣钱）。两种来源都会进这里：
+         * 桌上有人机，或者本桌已经 {@code scoreLocked}（出现过人机之后永久锁死，规则 41 / Q18=B）。
+         */
         SCORE
     }
 

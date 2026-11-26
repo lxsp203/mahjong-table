@@ -160,18 +160,34 @@ public final class GameState {
         return ledger;
     }
 
-    /** 发牌并进入庄家的第一个回合。 */
+    /**
+     * 发牌并进入庄家的第一个回合。
+     *
+     * <p>按 §13 · 51 的真实打法：<b>庄家起、每人 2 墩（4 张）× 3 圈</b>，然后庄家跳牌再拿
+     * 2 张、其余三家各 1 张 —— 庄 14、闲 13。牌墙序列是从开牌墩起的环序，所以这里只管
+     * 顺序消费；"开牌墩在墙上哪一墩"是骰子定的，属于渲染层（Layout / DealPlan）的事。</p>
+     *
+     * <p>注意：这套顺序必须和 {@code DealPlan} 的 {@code i → 座位/格位} 映射逐张一致，
+     * 否则动画里飞出去的牌和手里实际的牌是两回事。</p>
+     */
     public void start() {
-        // 临时实现：东→南→西→北 轮发、庄家第 14 张从墙头拿。
-        // 规则（规则总表-v2.md §13 · 51）已定为"2 墩 × 3 圈 + 庄家跳牌"，等做牌那一轮改。
-        for (int round = 0; round < 13; round++) {
-            for (Seat s : Seat.values()) {
-                hands[s.index()].add(wall.drawHead());
+        // 3 圈 × 4 家 × 2 墩（4 张）
+        for (int round = 0; round < 3; round++) {
+            for (int d = 0; d < 4; d++) {
+                Hand h = hands[(dealer.index() + d) & 3];
+                for (int j = 0; j < 4; j++) {
+                    h.add(wall.drawHead());
+                }
             }
         }
+        // 跳牌：庄家 2 张（上层），其余各 1 张。
         // 庄家第 14 张必须记进 lastDrawnKind：天胡时它就是和牌张（否则是 -1）
+        hands[dealer.index()].add(wall.drawHead());
         lastDrawnKind = wall.drawHead();
         hands[dealer.index()].add(lastDrawnKind);
+        for (int d = 1; d <= 3; d++) {
+            hands[(dealer.index() + d) & 3].add(wall.drawHead());
+        }
 
         turn = dealer;
         atDeal = true;

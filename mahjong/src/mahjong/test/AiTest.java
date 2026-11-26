@@ -628,15 +628,14 @@ public final class AiTest {
         int[] pos = new int[53];
         int[] tiles = new int[53];
         int i = 0;
-        for (int r = 0; r < 13; r++) {
-            for (int s = 0; s < 4; s++) {
-                pos[i] = r * 4 + s;
-                tiles[i] = hands[s][r];
+        // 发牌顺序只有一份：SelfTest.dealPos（真实打法，庄家起 2 墩 × 3 圈 + 跳牌）
+        for (int s = 0; s < 4; s++) {
+            for (int slot = 0; slot < hands[s].length; slot++) {
+                pos[i] = SelfTest.dealPos(Seat.EAST, Seat.of(s), slot);
+                tiles[i] = hands[s][slot];
                 i++;
             }
         }
-        pos[i] = 52;
-        tiles[i] = east[13];
 
         int[] seq = new int[136];
         Arrays.fill(seq, -1);

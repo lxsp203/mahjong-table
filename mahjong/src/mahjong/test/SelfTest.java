@@ -50,6 +50,7 @@ public final class SelfTest {
         testLedgerTruncation();
         testLedgerProportional();
         testLedgerVoid();
+        testDealOrder();
         testResponseOrder();
         testDrawAndRefund();
         testHeavenlyWin();
@@ -528,8 +529,80 @@ public final class SelfTest {
     }
 
     // ==================================================================
-    // 14. 响应窗口顺序
+    // 21. 发牌顺序（§13 · 51）
     // ==================================================================
+
+    /**
+     * 发牌顺序已经写进 {@link #dealPos}，这里是它的规格断言 + 和状态机实际发牌的对照。
+     *
+     * <p>这条是"逻辑层 vs 视觉层"那次分叉的护栏：{@code GameState.start()}、
+     * {@code DealPlan}、测试夹具三处任一改动而不对齐，这里立刻红灯。</p>
+     */
+    private static void testDealOrder() {
+        System.out.println("[21] 发牌顺序：庄家起 2 墩 × 3 圈 + 跳牌");
+
+        // ---- 顺序本身 ----
+        eq(0, dealPos(Seat.EAST, Seat.EAST, 0), "庄家第 1 张 = 墙里第 0 张");
+        eq(3, dealPos(Seat.EAST, Seat.EAST, 3), "庄家第 4 张（一墩 2 张 ×2）连着拿");
+        eq(4, dealPos(Seat.EAST, Seat.SOUTH, 0), "南家第 1 张 = 墙里第 4 张（下一家接着拿 4 张）");
+        eq(16, dealPos(Seat.EAST, Seat.EAST, 4), "庄家第 5 张 = 第 2 圈开头");
+        eq(32, dealPos(Seat.EAST, Seat.EAST, 8), "庄家第 9 张 = 第 3 圈开头");
+        eq(48, dealPos(Seat.EAST, Seat.EAST, 12), "庄家跳牌第 1 张");
+        eq(49, dealPos(Seat.EAST, Seat.EAST, 13), "庄家跳牌第 2 张 = 第 14 张");
+        eq(50, dealPos(Seat.EAST, Seat.SOUTH, 12), "南家第 13 张在跳牌之后");
+        eq(52, dealPos(Seat.EAST, Seat.NORTH, 12), "北家第 13 张 = 最后一张");
+
+        // ---- 换庄家：起点跟着庄家走 ----
+        eq(0, dealPos(Seat.SOUTH, Seat.SOUTH, 0), "南家做庄时庄家先拿");
+        eq(12, dealPos(Seat.SOUTH, Seat.EAST, 0), "南家做庄时东家第 1 张排在第 4 家");
+
+        // ---- 四个庄家位下 0..52 都恰好用一次 ----
+        boolean allOnce = true;
+        for (Seat d : Seat.values()) {
+            BitSet used = new BitSet(53);
+            for (Seat s : Seat.values()) {
+                int n = s == d ? 14 : 13;
+                for (int slot = 0; slot < n; slot++) {
+                    int p = dealPos(d, s, slot);
+                    if (used.get(p)) {
+                        allOnce = false;
+                    }
+                    used.set(p);
+                }
+            }
+            allOnce &= used.cardinality() == 53;
+        }
+        check(allOnce, "四个庄家位下：0..52 每个下标恰好用一次");
+
+        // ---- 和状态机实际发出来的牌对照 ----
+        // 每家一段互不重叠的牌，乱了立刻看得出来
+        int[][] hands = new int[4][];
+        for (int s = 0; s < 4; s++) {
+            int n = s == 0 ? 14 : 13;
+            hands[s] = new int[n];
+            for (int i = 0; i < n; i++) {
+                hands[s][i] = s * 8 + (i % 8);
+            }
+        }
+        GameState g = new GameState(Seat.EAST,
+                wallFor(hands[0], hands[1], hands[2], hands[3]), false);
+        g.start();
+
+        eq(83, g.wall().remaining(), "发完 53 张，牌墙剩 83 张");
+        for (Seat seat : Seat.values()) {
+            int[] expect = new int[Tile.KIND_COUNT];
+            for (int k : hands[seat.index()]) {
+                expect[k]++;
+            }
+            boolean same = true;
+            for (int k = 0; k < Tile.KIND_COUNT; k++) {
+                same &= g.hand(seat).count(k) == expect[k];
+            }
+            eq(seat == Seat.EAST ? 14 : 13, g.hand(seat).concealedTiles(), seat + " 张数");
+            check(same, seat + " 拿到的就是夹具给它的那 13/14 张");
+        }
+    }
+
 
     /** 构造可控牌墙：指定位置换成指定 kind，其余用剩下的牌补满。 */
     private static Wall buildWall(int[] positions, int[] tiles) {
@@ -563,26 +636,63 @@ public final class SelfTest {
         return Wall.fromSequence(seq);
     }
 
-    /** 发牌顺序：第 r 轮第 s 座位 = seq[r*4 + s]；庄家额外拿 seq[52]。 */
+    /**
+     * 真实发牌顺序（§13 · 51）：牌墙下标 ← 哪个座位的第几格位。
+     *
+     * <p>庄家起、每人 2 墩（4 张）× 3 圈；然后庄家跳牌 2 张（上层），其余三家各 1 张。
+     * 和 {@code GameState.start()} / {@code DealPlan.build()} 是同一套映射，
+     * 改动时三处必须一起改，否则"第几张给谁"会对不上（{@link #testDealOrder()} 会当场报）。</p>
+     *
+     * <p>包内共享：{@code AiTest} 建夹具时也用这一份。</p>
+     *
+     * @param dealer 庄家
+     * @param seat   哪个座位
+     * @param slot   这个座位的第几张（庄家 0..13，闲家 0..12）
+     */
+    static int dealPos(Seat dealer, Seat seat, int slot) {
+        int d = Seat.stepFrom(dealer, seat);
+        if (slot < 12) {
+            return (slot / 4) * 16 + d * 4 + slot % 4;
+        }
+        return d == 0 ? 48 + (slot - 12) : 49 + d;   // 跳牌
+    }
+
+    /**
+     * 把四家起手牌按真实发牌顺序摊进牌墙，再按顺序排上 {@code draws}（发完 53 张之后要摸的牌）。
+     */
+    private static Wall wallWithDraws(int[][] hands, int[] draws) {
+        int dealt = 0;
+        for (int[] h : hands) {
+            dealt += h.length;
+        }
+        int[] pos = new int[dealt + draws.length];
+        int[] tiles = new int[pos.length];
+        int i = 0;
+        for (int s = 0; s < 4; s++) {
+            for (int slot = 0; slot < hands[s].length; slot++) {
+                pos[i] = dealPos(Seat.EAST, Seat.of(s), slot);
+                tiles[i] = hands[s][slot];
+                i++;
+            }
+        }
+        for (int j = 0; j < draws.length; j++) {
+            pos[i] = dealt + j;
+            tiles[i] = draws[j];
+            i++;
+        }
+        return buildWall(pos, tiles);
+    }
+
     private static Wall wallFor(int[] east, int[] south, int[] west, int[] north) {
         if (east.length != 14 || south.length != 13 || west.length != 13 || north.length != 13) {
             throw new IllegalArgumentException("张数不对");
         }
-        int[][] hands = {east, south, west, north};
-        int[] pos = new int[53];
-        int[] tiles = new int[53];
-        int i = 0;
-        for (int r = 0; r < 13; r++) {
-            for (int s = 0; s < 4; s++) {
-                pos[i] = r * 4 + s;
-                tiles[i] = hands[s][r];
-                i++;
-            }
-        }
-        pos[i] = 52;
-        tiles[i] = east[13];
-        return buildWall(pos, tiles);
+        return wallWithDraws(new int[][]{east, south, west, north}, new int[0]);
     }
+
+    // ==================================================================
+    // 14. 响应窗口顺序
+    // ==================================================================
 
     private static void testResponseOrder() {
         System.out.println("[14] 响应窗口：多家能胡，最近者优先");
@@ -771,24 +881,8 @@ public final class SelfTest {
         };
 
         // 第 54 张（= 南家第一次摸牌）放 5条
-        int[][] hands = {east, south, west, north};
-        int[] pos = new int[54];
-        int[] tiles = new int[54];
-        int i = 0;
-        for (int r = 0; r < 13; r++) {
-            for (int s = 0; s < 4; s++) {
-                pos[i] = r * 4 + s;
-                tiles[i] = hands[s][r];
-                i++;
-            }
-        }
-        pos[i] = 52;
-        tiles[i] = east[13];
-        i++;
-        pos[i] = 53;
-        tiles[i] = Tile.of(2, 4);   // 南家第一次摸到 5条
-
-        Wall wall = buildWall(pos, tiles);
+        Wall wall = wallWithDraws(
+                new int[][]{east, south, west, north}, new int[]{Tile.of(2, 4)});
         GameState g = new GameState(Seat.EAST, wall, false);
         g.start();
 
@@ -1007,33 +1101,13 @@ public final class SelfTest {
                 Tile.of(2, 4), Tile.of(2, 6), Tile.of(2, 8),
                 Tile.of(0, 2), Tile.of(0, 6), Tile.of(0, 8)};
 
-        // 摸牌顺序（seq 53 起）：南首摸、南/西/北各一张，然后东摸到第 4 张 5万
-        int[] drawPos = {53, 54, 55, 56, 57, 58, 59, 60, 61};
+        // 摸牌顺序（发完 53 张之后按序摸）：南首摸、南/西/北各一张，然后东摸到第 4 张 5万
         int[] drawKind = {
                 Tile.of(2, 8), Tile.of(1, 8), Tile.of(2, 0), Tile.of(2, 2), five,
                 Tile.of(0, 1), Tile.of(0, 3), Tile.of(0, 5), Tile.of(0, 7)};
 
-        int[][] hands = {east, south, west, north};
-        int[] pos = new int[53 + drawPos.length];
-        int[] tiles = new int[pos.length];
-        int i = 0;
-        for (int r = 0; r < 13; r++) {
-            for (int s = 0; s < 4; s++) {
-                pos[i] = r * 4 + s;
-                tiles[i] = hands[s][r];
-                i++;
-            }
-        }
-        pos[i] = 52;
-        tiles[i] = east[13];
-        i++;
-        for (int j = 0; j < drawPos.length; j++) {
-            pos[i] = drawPos[j];
-            tiles[i] = drawKind[j];
-            i++;
-        }
-
-        GameState g = new GameState(Seat.EAST, buildWall(pos, tiles), false);
+        GameState g = new GameState(Seat.EAST,
+                wallWithDraws(new int[][]{east, south, west, north}, drawKind), false);
         g.start();
 
         // 庄家先打 1条，没人要
