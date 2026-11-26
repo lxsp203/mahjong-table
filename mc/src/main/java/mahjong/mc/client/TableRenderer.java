@@ -229,36 +229,47 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             return;
         }
 
+        // 面在世界里的两个边长，用来铺 UV（1 个贴图块 = 1 格）
+        float ex = ax1 - ax0;
+        float ez = az1 - az0;
+        float ey = y1 - y0;
+
         // 上 +Y
         if (texturedTop && topTex != null) {
             topFace(topTex, m, light, ov, ax0, y0, az0, ax1, y1, az1);
         } else {
             quad(wood, m, light, ov,
-                    ax0, y1, az1, ax1, y1, az1, ax1, y1, az0, ax0, y1, az0, 0, 1, 0);
+                    ax0, y1, az1, ax1, y1, az1, ax1, y1, az0, ax0, y1, az0,
+                    ex, ez, 0, 1, 0);
         }
         // 下 -Y
         quad(wood, m, light, ov,
-                ax0, y0, az0, ax1, y0, az0, ax1, y0, az1, ax0, y0, az1, 0, -1, 0);
+                ax0, y0, az0, ax1, y0, az0, ax1, y0, az1, ax0, y0, az1,
+                ex, ez, 0, -1, 0);
 
         // 北 -Z：只有原始表面就在这一侧时才画
         if (z0 >= cz0 - EPS) {
             quad(wood, m, light, ov,
-                    ax1, y0, az0, ax0, y0, az0, ax0, y1, az0, ax1, y1, az0, 0, 0, -1);
+                    ax1, y0, az0, ax0, y0, az0, ax0, y1, az0, ax1, y1, az0,
+                    ex, ey, 0, 0, -1);
         }
         // 南 +Z
         if (z1 <= cz1 + EPS) {
             quad(wood, m, light, ov,
-                    ax0, y0, az1, ax1, y0, az1, ax1, y1, az1, ax0, y1, az1, 0, 0, 1);
+                    ax0, y0, az1, ax1, y0, az1, ax1, y1, az1, ax0, y1, az1,
+                    ex, ey, 0, 0, 1);
         }
         // 西 -X
         if (x0 >= cx0 - EPS) {
             quad(wood, m, light, ov,
-                    ax0, y0, az0, ax0, y0, az1, ax0, y1, az1, ax0, y1, az0, -1, 0, 0);
+                    ax0, y0, az0, ax0, y0, az1, ax0, y1, az1, ax0, y1, az0,
+                    ez, ey, -1, 0, 0);
         }
         // 东 +X
         if (x1 <= cx1 + EPS) {
             quad(wood, m, light, ov,
-                    ax1, y0, az1, ax1, y0, az0, ax1, y1, az0, ax1, y1, az1, 1, 0, 0);
+                    ax1, y0, az1, ax1, y0, az0, ax1, y1, az0, ax1, y1, az1,
+                    ez, ey, 1, 0, 0);
         }
     }
 
@@ -277,15 +288,23 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         vertex(vc, m, x0, y1, z0, u0, v0, 0, 1, 0, light, ov);
     }
 
+    /**
+     * 一个四边形面。
+     *
+     * <p>UV 按<b>世界尺寸</b>铺（{@code uMax}/{@code vMax} 是这个面在世界里的宽高），
+     * 一个贴图块 = 1 格。不能固定 0..1 —— 那样 0.14 格高的桌腿侧面会把整张贴图压成一条，
+     * 5 格长的裙板会把贴图拉宽 5 倍，而且贴图顶部那行高光会每格重复一道。</p>
+     */
     private static void quad(VertexConsumer vc, Matrix4f m, int light, int ov,
                              float ax, float ay, float az,
                              float bx, float by, float bz,
                              float cx, float cy, float cz,
                              float dx, float dy, float dz,
+                             float uMax, float vMax,
                              float nx, float ny, float nz) {
-        vertex(vc, m, ax, ay, az, 0f, 1f, nx, ny, nz, light, ov);
-        vertex(vc, m, bx, by, bz, 1f, 1f, nx, ny, nz, light, ov);
-        vertex(vc, m, cx, cy, cz, 1f, 0f, nx, ny, nz, light, ov);
+        vertex(vc, m, ax, ay, az, 0f, vMax, nx, ny, nz, light, ov);
+        vertex(vc, m, bx, by, bz, uMax, vMax, nx, ny, nz, light, ov);
+        vertex(vc, m, cx, cy, cz, uMax, 0f, nx, ny, nz, light, ov);
         vertex(vc, m, dx, dy, dz, 0f, 0f, nx, ny, nz, light, ov);
     }
 
