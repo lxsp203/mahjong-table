@@ -14,7 +14,7 @@ mc/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
 │   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 三套自检（285 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 三套自检（319 项，test-logic.bat 跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -35,7 +35,7 @@ mc/
 │   │       ├── TableSnapshot.java   布局函数的输入
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      86 项自检
+│   │       └── LayoutTest.java      101 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -47,9 +47,9 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 285 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 319 项，零 MC 依赖（故意不带 Forge classpath）
 test-link.bat           :: 接缝自检：布局 101 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
-test-layout.bat         :: 只有布局 86 项（test-link 已包含，单独跑更快）
+test-layout.bat         :: 只有布局 101 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
@@ -127,6 +127,8 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **A0**：`GameState → TableSnapshot` 翻译器 + 接缝自检（8 条不变量，一整局每步都验）
 - [x] **B0**：客户端跑真局（4 个人机，0.4 秒一步，按站位决定看到谁的手牌）
 - [ ] **B1**：服务端权威（`Table` 搬到服务端 + 快照下发 + 入座 + 命令动作 + 超时）
+- [ ] **W**（B1.4 前置）：`mahjong:wallet` 物品 + 右键 UI，**只收游戏内真实钻石**；余额接线到 `Table.Player.wallet`（§14 · 52）
+- [ ] 区块强制加载（B1.2 已定：局中加载、局间释放；5×5 从角上放最多跨 2×2 = 4 个区块）
 - [ ] `Action` 记录 + 事件流（动画、回放、断线重连都要）
 - [ ] 骰子点数进逻辑层（现在是客户端掷的）
 - [ ] 坐姿 / 相机 / 平面图 UI
