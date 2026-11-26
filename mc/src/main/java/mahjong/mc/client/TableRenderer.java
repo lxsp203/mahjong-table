@@ -69,8 +69,11 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     // 东南西北
     // ================================================================
 
-    /** 方位字离桌心的半径，和桌面贴图的分区用同一条常量。 */
-    private static final float WIND_R = (float) (TableGeom.WALL_IN * 0.70);
+    /**
+     * 方位字离桌心的半径。放在牌墙里侧（1.09），把正中间让给骰子 ——
+     * 原来 0.765 会把骰子挡在字后面。
+     */
+    private static final float WIND_R = 0.90f;
     private static final String[] WINDS = {"東", "南", "西", "北"};
     /** 每个座位对应的 Y 轴旋转，让字正对自己那一侧。 */
     private static final float[] WIND_ANGLE = {90f, 0f, -90f, 180f};
@@ -342,12 +345,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                                  TableBlockEntity be, float partialTick,
                                  float cx0, float cx1, float cz0, float cz1) {
         float t = be.rollProgress(partialTick);
-        // 两颗骰子故意放在同一列里，只让盖住它们的那一块画，否则 25 块会各画一遍
-        if (inside(0.86f, 0.34f, cx0, cx1, cz0, cz1)) {
-            drawDie(buffers, pose, light, ov, be.dieA(), 0.86f, 0.34f, t);
+        // 放在桌面正中间、左右对称；两颗跨列也没问题，各自只由盖住自己的那一块画
+        if (inside(-0.11f, 0.0f, cx0, cx1, cz0, cz1)) {
+            drawDie(buffers, pose, light, ov, be.dieA(), -0.11f, 0.0f, t);
         }
-        if (inside(0.70f, 0.52f, cx0, cx1, cz0, cz1)) {
-            drawDie(buffers, pose, light, ov, be.dieB(), 0.70f, 0.52f, t);
+        if (inside(0.11f, 0.0f, cx0, cx1, cz0, cz1)) {
+            drawDie(buffers, pose, light, ov, be.dieB(), 0.11f, 0.0f, t);
         }
     }
 
