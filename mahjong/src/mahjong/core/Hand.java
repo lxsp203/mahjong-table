@@ -2,7 +2,9 @@ package mahjong.core;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 一家的牌：暗牌（按 kind 计数）+ 副露列表。
@@ -14,6 +16,11 @@ public final class Hand {
 
     private final int[] counts = new int[Tile.KIND_COUNT];
     private final List<Meld> melds = new ArrayList<>();
+    /**
+     * 规则 14：已经放弃过的补杠，按牌种记。
+     * <p>一种牌只有 4 张，碰走 3 张就只可能有一个碰，所以按 kind 记不会串。</p>
+     */
+    private final Set<Integer> declinedAddedKongs = new HashSet<>();
 
     public int count(int kind) {
         return counts[kind];
@@ -124,21 +131,29 @@ public final class Hand {
         return counts[kind] == 4;
     }
 
-    /** 补杠候选：已碰过、且手里还有第 4 张。 */
+    /** 补杠候选：已碰过、手里还有第 4 张，且没有放弃过（规则 14）。 */
     public List<Integer> addedKongCandidates() {
         List<Integer> out = new ArrayList<>();
         for (Meld m : melds) {
-            if (m.type() == Meld.Type.PONG && counts[m.tileKind()] >= 1) {
-                out.add(m.tileKind());
+            int kind = m.tileKind();
+            if (m.type() == Meld.Type.PONG && counts[kind] >= 1
+                    && !declinedAddedKongs.contains(kind)) {
+                out.add(kind);
             }
         }
         return out;
+    }
+
+    /** 规则 14：本回合放弃了这张碰的补杠，之后永久不再提供。 */
+    public void declineAddedKong(int kind) {
+        declinedAddedKongs.add(kind);
     }
 
     public Hand copy() {
         Hand h = new Hand();
         System.arraycopy(counts, 0, h.counts, 0, counts.length);
         h.melds.addAll(melds);
+        h.declinedAddedKongs.addAll(declinedAddedKongs);
         return h;
     }
 

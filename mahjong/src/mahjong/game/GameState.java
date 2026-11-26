@@ -366,6 +366,13 @@ public final class GameState {
 
     private void doDiscard(Seat seat, int kind) {
         Hand h = hands[seat.index()];
+        // 规则 14：本回合能补杠却不补（打了别的牌）＝ 永久放弃。
+        // 碰完"只能打牌"的那一次不算 —— 那一步本来就没给过补杠选项。
+        if (!mustDiscardOnly) {
+            for (int k : h.addedKongCandidates()) {
+                h.declineAddedKong(k);
+            }
+        }
         h.remove(kind);
         rivers.get(seat.index()).add(kind);
 

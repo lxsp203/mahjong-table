@@ -53,6 +53,7 @@ public final class SelfTest {
         testResponseOrder();
         testDrawAndRefund();
         testHeavenlyWin();
+        testAddedKongDecline();
         testRandomGames();
         testEarthlyWin();
 
@@ -965,5 +966,136 @@ public final class SelfTest {
         check(draws > 0, "应该出现流局（验证流局分支被覆盖）");
         check(totalKongs > 0, "应该出现杠（验证杠流程）");
         check(totalPongs > 0, "应该出现碰（验证碰流程）");
+    }
+
+    // ==================================================================
+    // 20. 规则 14：补杠放弃即永久放弃
+    // ==================================================================
+
+    private static void testAddedKongDecline() {
+        System.out.println("[20] 补杠：放弃即永久放弃（规则 14）");
+
+        // ---- 单元层：标记本身，以及 copy 会不会丢 ----
+        Hand unit = H("1m");
+        unit.addMeld(Meld.pong(4, Seat.SOUTH));
+        unit.add(4);
+        check(unit.addedKongCandidates().contains(4), "有碰 + 第 4 张 -> 是补杠候选");
+        unit.declineAddedKong(4);
+        check(!unit.addedKongCandidates().contains(4), "放弃后不再出现在候选里");
+        check(!unit.copy().addedKongCandidates().contains(4), "copy 要保留放弃标记");
+
+        // ---- 对局层：碰 -> 下一圈摸到第 4 张 -> 打别的牌 -> 再下一圈不能再补 ----
+        final int five = Tile.of(0, 4);   // 5万
+        int[] east = concat(
+                new int[]{five, five},
+                new int[]{Tile.of(0, 0), Tile.of(0, 1), Tile.of(0, 3), Tile.of(0, 5),
+                        Tile.of(0, 7), Tile.of(1, 0), Tile.of(1, 2), Tile.of(1, 4),
+                        Tile.of(1, 6), Tile.of(1, 8), Tile.of(2, 0), Tile.of(2, 2)});
+        int[] south = concat(
+                new int[]{five},
+                new int[]{Tile.of(2, 1), Tile.of(2, 3), Tile.of(2, 5), Tile.of(2, 7),
+                        Tile.of(1, 1), Tile.of(1, 3), Tile.of(1, 5), Tile.of(1, 7),
+                        Tile.of(0, 1), Tile.of(0, 3), Tile.of(0, 5), Tile.of(0, 7)});
+        int[] west = {
+                Tile.of(3, 0), Tile.of(3, 1), Tile.of(3, 2), Tile.of(3, 3),
+                Tile.of(4, 0), Tile.of(4, 1), Tile.of(4, 2),
+                Tile.of(2, 4), Tile.of(2, 6), Tile.of(2, 8),
+                Tile.of(0, 2), Tile.of(0, 6), Tile.of(0, 8)};
+        int[] north = {
+                Tile.of(3, 0), Tile.of(3, 1), Tile.of(3, 2), Tile.of(3, 3),
+                Tile.of(4, 0), Tile.of(4, 1), Tile.of(4, 2),
+                Tile.of(2, 4), Tile.of(2, 6), Tile.of(2, 8),
+                Tile.of(0, 2), Tile.of(0, 6), Tile.of(0, 8)};
+
+        // 摸牌顺序（seq 53 起）：南首摸、南/西/北各一张，然后东摸到第 4 张 5万
+        int[] drawPos = {53, 54, 55, 56, 57, 58, 59, 60, 61};
+        int[] drawKind = {
+                Tile.of(2, 8), Tile.of(1, 8), Tile.of(2, 0), Tile.of(2, 2), five,
+                Tile.of(0, 1), Tile.of(0, 3), Tile.of(0, 5), Tile.of(0, 7)};
+
+        int[][] hands = {east, south, west, north};
+        int[] pos = new int[53 + drawPos.length];
+        int[] tiles = new int[pos.length];
+        int i = 0;
+        for (int r = 0; r < 13; r++) {
+            for (int s = 0; s < 4; s++) {
+                pos[i] = r * 4 + s;
+                tiles[i] = hands[s][r];
+                i++;
+            }
+        }
+        pos[i] = 52;
+        tiles[i] = east[13];
+        i++;
+        for (int j = 0; j < drawPos.length; j++) {
+            pos[i] = drawPos[j];
+            tiles[i] = drawKind[j];
+            i++;
+        }
+
+        GameState g = new GameState(Seat.EAST, buildWall(pos, tiles), false);
+        g.start();
+
+        // 庄家先打 1条，没人要
+        g.act(Seat.EAST, ActionType.DISCARD, Tile.of(2, 0));
+        passAll(g);
+        check(g.phase() == Phase.SELF_ACTION && g.actor() == Seat.SOUTH, "轮到南家摸牌");
+
+        // 南家摸一张后打出 5万
+        g.act(Seat.SOUTH, ActionType.DISCARD, five);
+        while (g.phase() == Phase.RESPONSE && g.actor() != Seat.EAST) {
+            g.pass(g.actor());
+        }
+        check(g.phase() == Phase.RESPONSE && g.actor() == Seat.EAST, "轮到东家响应 5万");
+        check(hasOption(g, ActionType.PONG), "东家能碰 5万");
+        g.act(Seat.EAST, ActionType.PONG, five);
+        check(g.hand(Seat.EAST).hasPong(five), "碰成功");
+
+        // 碰完必须打牌；这一步本来就没给补杠选项，不该被记成"放弃"
+        g.act(Seat.EAST, ActionType.DISCARD, Tile.of(0, 0));
+        passAll(g);
+
+        discardTurn(g, Seat.SOUTH);
+        discardTurn(g, Seat.WEST);
+        discardTurn(g, Seat.NORTH);
+        check(g.phase() == Phase.SELF_ACTION && g.actor() == Seat.EAST, "又一次轮到东家");
+        check(hasOption(g, ActionType.KONG_ADDED), "摸到第 4 张 -> 提供补杠");
+
+        // 不打补杠、改打 2万 = 永久放弃
+        g.act(Seat.EAST, ActionType.DISCARD, Tile.of(0, 1));
+        passAll(g);
+
+        discardTurn(g, Seat.SOUTH);
+        discardTurn(g, Seat.WEST);
+        discardTurn(g, Seat.NORTH);
+        check(g.phase() == Phase.SELF_ACTION && g.actor() == Seat.EAST, "再轮到东家");
+        check(!hasOption(g, ActionType.KONG_ADDED), "放弃后不再提供补杠");
+        check(!g.hand(Seat.EAST).addedKongCandidates().contains(five), "补杠候选里不再有 5万");
+        eq(1, g.hand(Seat.EAST).count(five), "第 4 张 5万还握在手里（只是不能再补）");
+    }
+
+    /** 所有人都「过」，直到退出响应窗口。 */
+    private static void passAll(GameState g) {
+        while (g.phase() == Phase.RESPONSE) {
+            g.pass(g.actor());
+        }
+    }
+
+    /** 轮到 seat 时打一张最靠前的牌，然后把响应窗口全过掉。 */
+    private static void discardTurn(GameState g, Seat seat) {
+        if (g.phase() != Phase.SELF_ACTION || g.actor() != seat) {
+            throw new IllegalStateException("不是 " + seat + " 的自回合：" + g);
+        }
+        g.act(seat, ActionType.DISCARD, firstKind(g.hand(seat)));
+        passAll(g);
+    }
+
+    private static boolean hasOption(GameState g, ActionType type) {
+        for (Option o : g.options()) {
+            if (o.type == type) {
+                return true;
+            }
+        }
+        return false;
     }
 }
