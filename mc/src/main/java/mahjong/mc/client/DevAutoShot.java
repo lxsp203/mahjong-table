@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
@@ -74,10 +75,22 @@ public final class DevAutoShot {
             moveCamera(server, 4.5, 102, 4.5, 135f, 26f);
         } else if (tick == 165) {
             shot(mc, "overview");
-        } else if (tick == 210) {
+        } else if (tick == 175) {
+            spectator(server, 1.6, 101.6, 1.6, 135f, 23f);
+        } else if (tick == 200) {
+            shot(mc, "dice");
+        } else if (tick == 240) {
             MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
             mc.stop();
         }
+    }
+
+    /** 旁观模式飞到一个点：拍骰子特写用（不会掉下去）。 */
+    private static void spectator(MinecraftServer server, double x, double y, double z,
+                                  float yaw, float pitch) {
+        ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+        p.setGameMode(GameType.SPECTATOR);
+        p.teleportTo(server.overworld(), x, y, z, yaw, pitch);
     }
 
     private static void shot(Minecraft mc, String name) {
