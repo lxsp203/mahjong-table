@@ -162,8 +162,8 @@ public final class GameState {
 
     /** 发牌并进入庄家的第一个回合。 */
     public void start() {
-        // 发牌顺序（东→南→西→北 轮发、庄家第 14 张从墙头拿）是**实现选择**：
-        // 规则总表-v2.md §13 · 51 还没规定，确认前不要改。
+        // 临时实现：东→南→西→北 轮发、庄家第 14 张从墙头拿。
+        // 规则（规则总表-v2.md §13 · 51）已定为"2 墩 × 3 圈 + 庄家跳牌"，等做牌那一轮改。
         for (int round = 0; round < 13; round++) {
             for (Seat s : Seat.values()) {
                 hands[s.index()].add(wall.drawHead());

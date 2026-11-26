@@ -213,8 +213,8 @@ public final class Layout {
      * 牌墙。牌从 index 0 那一头开始消耗，所以墙朝一侧缩短；
      * 杠后补牌从另一端（{@code stacks-1}）取。
      *
-     * <p><b>注意</b>：从哪一墩开始、"跟不跟庄家走"规则还没规定（规则总表 §13 · 51b），
-     * 现在"固定从东家那端起"只是实现选择 —— 确认前别改。</p>
+     * <p><b>注意</b>：规则 §13 · 51b 已定"开牌墩由骰子定"，那之后要从开牌墩起排、缺口跟着走；
+     * 现在"固定从东家那端起"是**待替换的临时实现**。</p>
      */
     static void wall(List<PlacedTile> out, int remaining) {
         if (remaining <= 0) {
