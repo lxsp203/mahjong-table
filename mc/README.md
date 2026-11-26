@@ -2,6 +2,7 @@
 
 麻将 Mod 的 Minecraft 接入层。**规则一行都不在这里**，规则在 `../mahjong/`。
 
+> **v0.2.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
 > 进度、踩过的坑、下一步 → **[`docs/开发日志.md`](docs/开发日志.md)**
 
 ```
@@ -10,22 +11,25 @@ mc/
 │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   ├── block/                  方块 + 方块实体（5×5 多块）
 │   ├── client/
-│   │   ├── TableRenderer.java  牌桌渲染器（按块分摊几何）
+│   │   ├── TableRenderer.java  牌桌 + 牌 + 骰子渲染器（按块分摊、按列画）
 │   │   ├── GradientFont.java   给游戏字体刷纵向渐变
+│   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   └── ClientSetup.java    客户端注册
 │   ├── registry/               方块 / 物品 / 创造栏
 │   └── layout/                 ⭐ 纯数学，零 MC 依赖
 │       ├── TableGeom.java       所有尺寸常量
 │       ├── TableParts.java      牌桌本体几何（渲染器和离线预览共用这一份）
 │       ├── PlacedTile.java      一张牌 = 一个轴对齐盒子
+│       ├── TileAtlas.java       牌面/牌背/牌侧/骰子在图集里哪一格
 │       ├── TableSnapshot.java   布局函数的输入
-│       ├── Layout.java          布局函数本体
+│       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
+│       ├── DealPlan.java        发牌动画：53 张牌的起终点
 │       └── LayoutTest.java      37 项自检
 ├── src/main/resources/assets/mahjong/
-│   ├── textures/block/          table_atlas.png（一张图集）+ table_icon.png
+│   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
 ├── tools/                      贴图生成器 / 离线预览 / 调试贴图
-├── docs/                       开发日志 · 几何预览 · 分区图
+├── docs/                       开发日志 · 几何预览 · 游戏内实拍
 └── *.bat                       各条流水线
 ```
 
@@ -34,9 +38,9 @@ mc/
 ```bat
 test-layout.bat         :: 布局自检 37 项，秒级，不需要 MC
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
-preview-tiles.bat       :: 等距预览桌体 + 牌（开局 / 中局）-> docs/table-tiles-*.png
-gen-textures.bat        :: 重新生成贴图图集
-gradlew.bat build       :: 编译成 jar
+preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
+gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
+gradlew.bat build       :: 编译成 jar（mahjong-0.2.0.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -97,9 +101,14 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 
 **按 F2 截图**会存到 `run/screenshots/`，开发侧可以直接读图定位问题。
 
+想在无人值守的情况下看效果：`echo . > run/.shot` 再 `gradlew runClient --args="--quickPlaySingleplayer shotworld"`，
+会自动搭台、摆桌、三个机位截图（座位 / 俯视 / 骰子特写）然后退出。
+
 ## 下一步
 
-- [ ] 把 `Layout` 的 136 个盒子画出来（牌）
-- [ ] 牌面贴图 34 种（走同一张图集）
+- [x] 把 `Layout` 的 136 个盒子画出来（牌）
+- [x] 牌面贴图 34 种 + 牌背（3 号参考图）+ 牌侧，走同一张图集
+- [x] 掷骰定开牌墩 + 2 墩 × 3 圈 + 跳牌的发牌动画（视觉层，演示数据）
+- [ ] **B2**：让骰子真的决定摸牌（要动 `GameState.start()` + `SelfTest.wallFor` + 快照字段）
 - [ ] 接入逻辑层（需先补 `Action` 记录 + 事件流）
-- [ ] 坐姿 / 相机
+- [ ] 坐姿 / 相机 / 平面图 UI
