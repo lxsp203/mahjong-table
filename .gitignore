@@ -1,6 +1,7 @@
 # ---- 构建产物 ----
 out/
 out-layout/
+out-tiles/
 build/
 bin/
 target/
@@ -8,6 +9,8 @@ target/
 *.jar
 !**/gradle/wrapper/gradle-wrapper.jar
 *.log
+# build.bat / build.sh 每次生成的编译清单（内容是绝对路径，不该进仓库）
+sources.txt
 
 # ---- Gradle ----
 .gradle/
