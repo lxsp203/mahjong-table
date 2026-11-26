@@ -264,8 +264,8 @@ public final class MahjongAI {
             return false;
         }
         if (hand.meldCount() == 0) {
-            int sp = Shanten.sevenPairs(hand.counts());
-            int std = Shanten.of(hand.counts(), 0);
+            int sp = Shanten.sevenPairs(hand.countsCopy());
+            int std = Shanten.of(hand.countsCopy(), 0);
             if (sp < std) {
                 return false;
             }

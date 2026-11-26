@@ -14,6 +14,8 @@ import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.core.Wall;
 import mahjong.core.WinChecker;
+import mahjong.game.Action;
+import mahjong.game.GameEvent;
 import mahjong.game.GameState;
 import mahjong.game.GameState.ActionType;
 import mahjong.game.GameState.EndReason;
@@ -58,6 +60,8 @@ public final class SelfTest {
         testAddedKongDecline();
         testRandomGames();
         testEarthlyWin();
+        testActionReplay();
+        testEventStream();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -1202,5 +1206,275 @@ public final class SelfTest {
             }
         }
         return false;
+    }
+
+    // ==================================================================
+    // 22. 动作记录与重放（A1）
+    // ==================================================================
+
+    /**
+     * 同一 seed + 同一串动作 = 同一局。
+     *
+     * <p>这条是"回放 / 断线重连"的地基：它一旦绿，就说明状态机里没有藏在随机数或
+     * 系统时间里的状态 —— 重放出错只可能是动作记录本身错了。</p>
+     */
+    private static void testActionReplay() {
+        System.out.println("[22] 动作记录与重放");
+        int hands = 60;
+        int mismatches = 0;
+        long totalActions = 0;
+        int maxActions = 0;
+
+        for (int i = 0; i < hands; i++) {
+            Seat dealer = Seat.of(i % 4);
+            long seed = 730001L + i * 7919L;
+
+            GameState live = new GameState(dealer, seed, (i % 3) == 0);
+            if (live.ledger() != null) {
+                for (Seat s : Seat.values()) {
+                    live.setBalance(s, 20 + i);
+                    live.seatIn(s, 4);
+                }
+            }
+            live.start();
+            playOutRandomly(live, new Random(seed));
+            List<Action> recorded = new ArrayList<>(live.actions());
+
+            GameState replay = new GameState(dealer, seed, live.ledger() != null);
+            if (replay.ledger() != null) {
+                for (Seat s : Seat.values()) {
+                    replay.setBalance(s, 20 + i);
+                    replay.seatIn(s, 4);
+                }
+            }
+            replay.start();
+            for (Action a : recorded) {
+                replay.act(a.seat, a.type, a.kind);
+            }
+
+            String diff = diffState(live, replay);
+            if (diff == null && !replay.actions().equals(recorded)) {
+                diff = "重放出来的动作序列不一致";
+            }
+            if (diff != null) {
+                mismatches++;
+                System.out.println("  [X] 种子 " + seed + " 重放不一致：" + diff);
+            }
+            totalActions += recorded.size();
+            maxActions = Math.max(maxActions, recorded.size());
+        }
+
+        check(mismatches == 0, "重放后终局逐项一致（" + hands + " 局，" + mismatches + " 处不一致）");
+        check(totalActions > hands * 30L, "动作记录非空转（平均每局 " + (totalActions / hands) + " 步）");
+        System.out.println("    " + hands + " 局重放全过，平均 " + (totalActions / hands)
+                + " 步/局，最长 " + maxActions + " 步");
+
+        // 没有 seed 的牌局不能假装能重放
+        GameState noSeed = new GameState(Seat.EAST, Wall.seeded(1L), false);
+        check(!noSeed.hasSeed(), "定制牌墙的牌局没有 seed（不能重放）");
+        check(noSeed.actions().isEmpty(), "开局前动作序列为空");
+    }
+
+    /** 两局逐项比对；相等返回 null，否则返回第一处差异。 */
+    private static String diffState(GameState a, GameState b) {
+        if (a.endReason() != b.endReason()) {
+            return "结束原因 " + a.endReason() + " vs " + b.endReason();
+        }
+        if (a.winner() != b.winner()) {
+            return "赢家 " + a.winner() + " vs " + b.winner();
+        }
+        if (a.winTile() != b.winTile()) {
+            return "和牌张 " + a.winTile() + " vs " + b.winTile();
+        }
+        if (a.winFrom() != b.winFrom()) {
+            return "点炮者 " + a.winFrom() + " vs " + b.winFrom();
+        }
+        if (a.winResult() != null && b.winResult() != null
+                && a.winResult().multiplier != b.winResult().multiplier) {
+            return "倍数 " + a.winResult().multiplier + " vs " + b.winResult().multiplier;
+        }
+        if ((a.winResult() == null) != (b.winResult() == null)) {
+            return "和牌结果有无不一致";
+        }
+        if (a.wall().remaining() != b.wall().remaining()) {
+            return "牌墙 " + a.wall().remaining() + " vs " + b.wall().remaining();
+        }
+        if (a.ledger() != null && b.ledger() != null) {
+            for (Seat s : Seat.values()) {
+                if (a.ledger().balance(s) != b.ledger().balance(s)) {
+                    return s + " 余额 " + a.ledger().balance(s) + " vs " + b.ledger().balance(s);
+                }
+            }
+        }
+        for (Seat s : Seat.values()) {
+            if (a.hand(s).concealedTiles() != b.hand(s).concealedTiles()) {
+                return s + " 暗牌张数 " + a.hand(s).concealedTiles() + " vs " + b.hand(s).concealedTiles();
+            }
+            for (int k = 0; k < Tile.KIND_COUNT; k++) {
+                if (a.hand(s).count(k) != b.hand(s).count(k)) {
+                    return s + " " + Tile.name(k) + " 张数 " + a.hand(s).count(k) + " vs " + b.hand(s).count(k);
+                }
+            }
+            if (!a.hand(s).melds().toString().equals(b.hand(s).melds().toString())) {
+                return s + " 副露 " + a.hand(s).melds() + " vs " + b.hand(s).melds();
+            }
+            if (!a.river(s).equals(b.river(s))) {
+                return s + " 牌河";
+            }
+            if (a.score(s) != b.score(s)) {
+                return s + " 得分 " + a.score(s) + " vs " + b.score(s);
+            }
+            if (!a.hand(s).addedKongCandidates().equals(b.hand(s).addedKongCandidates())) {
+                return s + " 补杠候选";
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 随机把一局打完 —— 只负责产生动作，不做断言。
+     * 策略和 [17] 的随机对局一致：能胡就胡、有杠随机杠、否则挑"最孤"的牌打。
+     */
+    private static void playOutRandomly(GameState g, Random rnd) {
+        int guard = 0;
+        while (g.phase() != Phase.ENDED) {
+            Seat actor = g.actor();
+            List<Option> opts = g.options();
+            Option chosen = null;
+            for (Option o : opts) {
+                if (o.type == ActionType.WIN) {
+                    chosen = o;
+                    break;
+                }
+            }
+            if (chosen == null && g.phase() == Phase.SELF_ACTION) {
+                List<Option> kongs = new ArrayList<>();
+                for (Option o : opts) {
+                    if (o.type == ActionType.KONG_CONCEALED || o.type == ActionType.KONG_ADDED) {
+                        kongs.add(o);
+                    }
+                }
+                if (!kongs.isEmpty() && rnd.nextBoolean()) {
+                    chosen = kongs.get(rnd.nextInt(kongs.size()));
+                } else {
+                    chosen = new Option(ActionType.DISCARD, heuristicDiscard(g.hand(actor), rnd));
+                }
+            }
+            if (chosen == null) {
+                List<Option> acts = new ArrayList<>();
+                for (Option o : opts) {
+                    if (o.type != ActionType.PASS) {
+                        acts.add(o);
+                    }
+                }
+                if (!acts.isEmpty() && rnd.nextInt(100) < 70) {
+                    chosen = acts.get(rnd.nextInt(acts.size()));
+                } else {
+                    chosen = new Option(ActionType.PASS, -1);
+                }
+            }
+            if (chosen == null) {
+                throw new IllegalStateException("没有可选动作：" + g);
+            }
+            g.act(actor, chosen.type, chosen.kind);
+            if (++guard > 4000) {
+                throw new IllegalStateException("对局未在 4000 步内结束：" + g);
+            }
+        }
+    }
+
+    // ==================================================================
+    // 23. 事件流（A2）
+    // ==================================================================
+
+    /**
+     * 事件流必须"说得出刚才发生了什么"：摸牌 / 杠补牌 / 打牌 / 副露 / 过 / 结束，
+     * 而且数量能对上牌墙和牌河。这条绿了，动画和回放就不用再靠 diff 猜。
+     */
+    private static void testEventStream() {
+        System.out.println("[23] 事件流：摸 / 杠摸 / 打 / 副露 / 过 / 结束");
+
+        List<GameEvent> events = new ArrayList<>();
+        Seat dealer = Seat.EAST;
+        long seed = 880001L;
+        GameState g = new GameState(dealer, seed, false);
+        g.setListener(events::add);
+        g.start();
+        playOutRandomly(g, new Random(seed));
+
+        check(!events.isEmpty() && events.get(0).type == GameEvent.Type.HAND_START, "第一条是 HAND_START");
+        if (!events.isEmpty()) {
+            check(events.get(0).seat == dealer, "HAND_START 带庄家");
+            check(events.get(0).wall == 83, "HAND_START 时牌墙剩 83（136 − 53）");
+        }
+
+        int draws = 0;
+        int kongDraws = 0;
+        int discards = 0;
+        int kongs = 0;
+        int fromRiver = 0;
+        int lastWall = Integer.MAX_VALUE;
+        boolean monotonic = true;
+        for (GameEvent e : events) {
+            if (e.type == GameEvent.Type.DRAW) {
+                draws++;
+            } else if (e.type == GameEvent.Type.DRAW_KONG) {
+                kongDraws++;
+            } else if (e.type == GameEvent.Type.DISCARD) {
+                discards++;
+            } else if (e.isMeld() && e.type != GameEvent.Type.PONG) {
+                kongs++;
+            }
+            // 碰 / 明杠会把打出来的那张从牌河里拿走，所以牌河长度 = 出牌数 − 这两种副露数
+            if (e.type == GameEvent.Type.PONG || e.type == GameEvent.Type.KONG_EXPOSED) {
+                fromRiver++;
+            }
+            if (e.wall > lastWall) {
+                monotonic = false;
+            }
+            lastWall = e.wall;
+        }
+
+        int drawn = Tile.TOTAL - 53 - g.wall().remaining();
+        eq(drawn, draws + kongDraws, "摸牌事件数 = 实际从牌墙拿走的张数");
+        eq(discards, totalRiver(g) + fromRiver, "DISCARD 事件数 = 牌河总长 + 被碰/明杠拿走的张数");
+        eq(kongs, countKongMelds(g), "杠事件数 = 实际杠数");
+        check(monotonic, "事件里的牌墙张数单调不增");
+        check(draws > 0, "至少有一次正常摸牌");
+
+        GameEvent last = events.get(events.size() - 1);
+        boolean endedRight = (g.endReason() == EndReason.WIN && last.type == GameEvent.Type.WIN)
+                || (g.endReason() == EndReason.DRAW && last.type == GameEvent.Type.DRAW_GAME);
+        check(endedRight, "最后一条事件与结束原因一致（" + g.endReason() + " / " + last.type + "）");
+        if (g.endReason() == EndReason.WIN) {
+            eq(g.winTile(), last.kind, "WIN 事件带和牌张");
+            check((g.winFrom() == null) == (last.from == null), "WIN 事件的来源座位与 winFrom 一致");
+        }
+
+        // 监听器抛异常不能带走一局牌 —— 以后网络 / 动画就挂在这条线上
+        GameState boom = new GameState(Seat.EAST, 12345L, false);
+        boom.setListener(e -> {
+            throw new RuntimeException("boom");
+        });
+        boom.start();
+        playOutRandomly(boom, new Random(7));
+        check(boom.checkFailure() != null, "监听器异常被记进 checkFailure");
+        check(boom.phase() == Phase.ENDED, "监听器抛异常时牌局照常打完");
+    }
+
+    private static int totalRiver(GameState g) {
+        int n = 0;
+        for (Seat s : Seat.values()) {
+            n += g.river(s).size();
+        }
+        return n;
+    }
+
+    private static int countKongMelds(GameState g) {
+        int n = 0;
+        for (Seat s : Seat.values()) {
+            n += g.hand(s).kongCount();
+        }
+        return n;
     }
 }

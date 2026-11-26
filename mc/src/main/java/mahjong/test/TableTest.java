@@ -372,6 +372,7 @@ public final class TableTest {
         System.out.println("    打了 " + played + " 局，最终模式 " + t.mode()
                 + "，余额合计 " + totalWallet(t));
         check(played >= 5, "至少打满 5 局");
+        check(t.checkFailure() == null, "这些局里不变量从未被破坏（" + t.checkFailure() + "）");
         for (Seat s : Seat.values()) {
             Table.Player p = t.player(s);
             if (p != null) {

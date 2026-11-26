@@ -90,6 +90,8 @@ public final class Table {
     private Mode mode = Mode.SCORE;
     /** 一旦转成只记分，就再也不回真钱（Q18=B）。 */
     private boolean scoreLocked;
+    /** 累计的不变量 / 监听器问题，散桌（{@link #reset()}）时清空（A10 的观测口）。 */
+    private String checkFailure;
     private Phase phase = Phase.WAITING;
     private Seat dealer = Seat.EAST;      // 规则 27：首局东侧座位做庄
     private GameState game;
@@ -118,7 +120,11 @@ public final class Table {
             throw new IllegalStateException(seat + " 已有人");
         }
         seats[seat.index()] = player;
-        phase = Phase.WAITING;
+        // 只把「已关闭」的桌子重新打开。不要无条件打回 WAITING ——
+        // 那会让 SETTLING（等全员确认）被一个入座动作跳过（A4，违反规则 31）。
+        if (phase == Phase.CLOSED) {
+            phase = Phase.WAITING;
+        }
         note(player + " 入座 " + seat);
     }
 
@@ -183,6 +189,11 @@ public final class Table {
         if (phase == Phase.RUNNING) {
             throw new IllegalStateException("上一局还没结束");
         }
+        // A4 / 规则 31：非首局必须全员确认过才能开。
+        // 以前这里能绕过 —— 写死一张"下一局"的调用就开了，sit() 还会把 SETTLING 打回 WAITING。
+        if (handNumber > 0 && !allConfirmed()) {
+            throw new IllegalStateException("还有真人没确认下一局（规则 31）");
+        }
         prepareSeats();
         if (humanCount() < 1) {
             // 走到这里说明"座位上空无一人"或"唯一的真人都被 36b 踢掉了"。
@@ -195,6 +206,9 @@ public final class Table {
         handNumber++;
 
         game = new GameState(dealer, seedBase + handNumber * 7919L, mode == Mode.MONEY);
+        // 生产驱动：不变量被破坏时把本局作废，而不是把异常抛到服务器主线程上（A10）。
+        // 测试仍可直接调 game.debugCheck() 当场红。
+        game.setFailFast(false);
         if (mode == Mode.MONEY) {
             for (Seat s : Seat.values()) {
                 game.setBalance(s, seats[s.index()].wallet);
@@ -289,6 +303,7 @@ public final class Table {
             throw new IllegalStateException("牌局进行中不能散桌（要退请走 leave，本局作废）");
         }
         scoreLocked = false;
+        checkFailure = null;
         mode = computeMode();
         dealer = Seat.EAST;
         if (phase == Phase.CLOSED) {
@@ -308,6 +323,9 @@ public final class Table {
     /** 一直跑 AI，直到需要真人动作或本局结束。 */
     public void pump() {
         while (phase == Phase.RUNNING) {
+            if (game == null) {
+                break;
+            }
             Seat actor = game.actor();
             if (actor == null) {
                 break;
@@ -316,7 +334,16 @@ public final class Table {
             if (p != null && p.human) {
                 break;
             }
-            Option o = bots[actor.index()].decide(AiView.of(game, actor));
+            MahjongAI bot = bots[actor.index()];
+            if (bot == null) {
+                // 不该发生：prepareSeats 给每个非真人座位都建了 AI。
+                // 但托管 / 中途换人可能留下空洞，补建一个总比 NPE 好（A9）。
+                bot = new MahjongAI(actor, tier.current(), new MahjongAI.Config(),
+                        new Random(random.nextLong()));
+                bots[actor.index()] = bot;
+                note("座位 " + actor + " 缺 AI，已补建");
+            }
+            Option o = bot.decide(AiView.of(game, actor));
             game.act(actor, o.type, o.kind);
             if (game.phase() == GameState.Phase.ENDED) {
                 afterHand();
@@ -329,6 +356,9 @@ public final class Table {
         if (phase != Phase.RUNNING) {
             throw new IllegalStateException("现在不是牌局进行中");
         }
+        if (game == null) {
+            throw new IllegalStateException("还没有牌局（先 startHand）");
+        }
         game.act(seat, type, kind);
         if (game.phase() == GameState.Phase.ENDED) {
             afterHand();
@@ -339,6 +369,10 @@ public final class Table {
 
     private void afterHand() {
         phase = Phase.SETTLING;
+        // 记下这一局里不变量/监听器出过的问题（A10）：不能因为换了一局就忘了。
+        if (game != null && game.checkFailure() != null) {
+            checkFailure = game.checkFailure();
+        }
 
         // 结算落账
         if (mode == Mode.MONEY && game.ledger() != null) {
@@ -443,6 +477,11 @@ public final class Table {
 
     public GameState game() {
         return game;
+    }
+
+    /** 不变量 / 监听器出过的第一个问题；没出过为 null（A10 的观测口）。 */
+    public String checkFailure() {
+        return checkFailure;
     }
 
     public int handNumber() {

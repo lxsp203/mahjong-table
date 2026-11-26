@@ -27,8 +27,14 @@ import mahjong.core.WinChecker;
  * </pre>
  *
  * <p>本类只管"一局"；多局轮庄、模式切换在更外层。</p>
+ *
+ * <p><b>可观测性</b>：每个动作都会记一条 {@link Action}（回放用），并派发一个 {@link GameEvent}
+ * （动画 / 网络用）。两者都在状态改完之后产生，顺序与 {@link #act} 的调用顺序一致。</p>
  */
 public final class GameState {
+
+    /** 用现成 {@link Wall} 构造时的 seed 占位：这一局没有种子，不能重放。 */
+    public static final long NO_SEED = Long.MIN_VALUE;
 
     /** 阶段。 */
     public enum Phase {
@@ -93,6 +99,21 @@ public final class GameState {
     private final Wall wall;
     private final boolean moneyMode;
     private final Ledger ledger;
+    /** 牌墙种子；{@link #NO_SEED} = 用现成牌墙构造，不能重放。 */
+    private final long seed;
+
+    // ---- 动作记录 / 事件（A1 / A2）----
+    private final List<Action> actions = new ArrayList<>();
+    private GameListener listener = GameListener.NONE;
+    /**
+     * 不变量被破坏时是否直接抛异常。
+     *
+     * <p>测试保持 {@code true}（有问题当场红）；服务端 / 客户端驱动设成 {@code false} ——
+     * 一条断言不该崩服务器主线程（A10），而是把这一局作废。</p>
+     */
+    private boolean failFast = true;
+    /** 出过的第一个问题（不变量或监听器），没出过为 null。 */
+    private String checkFailure;
 
     // ---- 动态状态 ----
     private final Hand[] hands = new Hand[4];
@@ -123,15 +144,20 @@ public final class GameState {
     private Ledger.Settlement settlement;
 
     public GameState(Seat dealer, long seed, boolean moneyMode) {
-        this(dealer, new Wall(seed), moneyMode);
+        this(dealer, new Wall(seed), moneyMode, seed);
     }
 
-    /** 测试专用：使用指定牌墙。 */
+    /** 测试专用：使用指定牌墙（没有 seed，因此不能重放）。 */
     public GameState(Seat dealer, Wall wall, boolean moneyMode) {
+        this(dealer, wall, moneyMode, NO_SEED);
+    }
+
+    private GameState(Seat dealer, Wall wall, boolean moneyMode, long seed) {
         this.dealer = dealer;
         this.wall = wall;
         this.moneyMode = moneyMode;
         this.ledger = moneyMode ? new Ledger() : null;
+        this.seed = seed;
         for (int i = 0; i < 4; i++) {
             hands[i] = new Hand();
             rivers.add(new ArrayList<>());
@@ -158,6 +184,45 @@ public final class GameState {
 
     public Ledger ledger() {
         return ledger;
+    }
+
+    /** 牌墙种子；{@link #NO_SEED} 表示这一局用现成牌墙构造，不能重放。 */
+    public long seed() {
+        return seed;
+    }
+
+    public boolean hasSeed() {
+        return seed != NO_SEED;
+    }
+
+    /**
+     * 本局到目前为止的动作序列（按发生顺序）。
+     *
+     * <p>拿去重放即可复现整局：新开一个 {@code GameState(dealer, seed, moneyMode)}、
+     * {@code start()}，然后逐条 {@code act(a.seat, a.type, a.kind)}。</p>
+     */
+    public List<Action> actions() {
+        return Collections.unmodifiableList(actions);
+    }
+
+    /** 订阅事件流；传 null 等于取消订阅。 */
+    public void setListener(GameListener l) {
+        this.listener = l == null ? GameListener.NONE : l;
+    }
+
+    /**
+     * 不变量被破坏时是否抛异常（默认 {@code true}）。
+     *
+     * <p>服务端 / 客户端驱动请设 {@code false}：不抛，而是把这一局标成中止并记进
+     * {@link #checkFailure()}。测试保持默认值，才能"有问题当场红"。</p>
+     */
+    public void setFailFast(boolean value) {
+        this.failFast = value;
+    }
+
+    /** 出过的第一个问题（不变量或监听器）；没出过为 null。 */
+    public String checkFailure() {
+        return checkFailure;
     }
 
     /**
@@ -192,7 +257,8 @@ public final class GameState {
         turn = dealer;
         atDeal = true;
         phase = Phase.SELF_ACTION;
-        debugCheck();
+        fire(GameEvent.handStart(dealer, wall.remaining()));
+        checkAfterAction();
     }
 
     // ------------------------------------------------------------------
@@ -313,7 +379,7 @@ public final class GameState {
             throw new IllegalStateException("本局已结束");
         }
         if (phase == Phase.RESPONSE) {
-            respond(seat, type);
+            respond(seat, type, kind);
             return;
         }
         if (seat != turn) {
@@ -335,7 +401,7 @@ public final class GameState {
             default:
                 throw new IllegalArgumentException("自己回合不能执行 " + type);
         }
-        debugCheck();
+        checkAfterAction();
     }
 
     /** 响应窗口：过。 */
@@ -343,22 +409,32 @@ public final class GameState {
         act(seat, ActionType.PASS, -1);
     }
 
-    private void respond(Seat seat, ActionType type) {
+    private void respond(Seat seat, ActionType type, int kind) {
         Candidate c = pending.get(pendingIndex);
         if (seat != c.seat) {
             throw new IllegalStateException("现在该 " + c.seat + " 响应，不是 " + seat);
         }
         if (type == ActionType.PASS) {
+            record(seat, ActionType.PASS, -1);
+            fire(GameEvent.pass(seat, c.type, wall.remaining()));
             pendingIndex++;
             if (pendingIndex >= pending.size()) {
                 pending.clear();
                 pendingIndex = 0;
                 nextTurn();
             }
+            checkAfterAction();
             return;
         }
         if (type != c.type) {
             throw new IllegalStateException("当前只能响应 " + c.type);
+        }
+        // A6：响应窗口里只有打出来那一张可选，传进来的 kind 必须就是它。
+        // 以前这里直接忽略 kind —— 传错也静默成功，动作记录会带错牌，回放就对不上。
+        if (kind != lastDiscardKind) {
+            throw new IllegalArgumentException("响应窗口的牌是 "
+                    + (lastDiscardKind < 0 ? "无" : Tile.name(lastDiscardKind))
+                    + "，传进来的是 " + (kind < 0 ? "无" : Tile.name(kind)));
         }
         pending.clear();
         pendingIndex = 0;
@@ -375,7 +451,7 @@ public final class GameState {
             default:
                 throw new IllegalArgumentException("响应窗口不能执行 " + type);
         }
-        debugCheck();
+        checkAfterAction();
     }
 
     // ------------------------------------------------------------------
@@ -398,6 +474,9 @@ public final class GameState {
         lastDiscardSeat = seat;
         atDeal = false;
         mustDiscardOnly = false;
+
+        record(seat, ActionType.DISCARD, kind);
+        fire(GameEvent.discard(seat, kind, wall.remaining()));
         buildResponseWindow();
     }
 
@@ -435,9 +514,10 @@ public final class GameState {
 
     private void doPong(Seat seat, int kind) {
         Hand h = hands[seat.index()];
+        Seat from = lastDiscardSeat;
         h.remove(kind);
         h.remove(kind);
-        h.addMeld(Meld.pong(kind, lastDiscardSeat));
+        h.addMeld(Meld.pong(kind, from));
         takeDiscardTileFromRiver();
 
         turn = seat;
@@ -446,19 +526,25 @@ public final class GameState {
         drawWasFirstNormal = false;
         atDeal = false;
         phase = Phase.SELF_ACTION;
+
+        record(seat, ActionType.PONG, kind);
+        fire(GameEvent.meld(GameEvent.Type.PONG, seat, kind, from, wall.remaining()));
     }
 
     private void doKongExposed(Seat seat, int kind) {
         Hand h = hands[seat.index()];
+        Seat from = lastDiscardSeat;
         h.remove(kind);
         h.remove(kind);
         h.remove(kind);
-        h.addMeld(Meld.kongExposed(kind, lastDiscardSeat));
+        h.addMeld(Meld.kongExposed(kind, from));
         takeDiscardTileFromRiver();
 
         if (moneyMode) {
-            ledger.charge(lastDiscardSeat, seat, 4, "明杠");
+            ledger.charge(from, seat, 4, "明杠");
         }
+        record(seat, ActionType.KONG_EXPOSED, kind);
+        fire(GameEvent.meld(GameEvent.Type.KONG_EXPOSED, seat, kind, from, wall.remaining()));
         drawTailFor(seat);
     }
 
@@ -477,6 +563,8 @@ public final class GameState {
                 }
             }
         }
+        record(seat, ActionType.KONG_CONCEALED, kind);
+        fire(GameEvent.meld(GameEvent.Type.KONG_CONCEALED, seat, kind, null, wall.remaining()));
         drawTailFor(seat);
     }
 
@@ -495,6 +583,8 @@ public final class GameState {
         if (moneyMode && payer != null) {
             ledger.charge(payer, seat, 4, "补杠");
         }
+        record(seat, ActionType.KONG_ADDED, kind);
+        fire(GameEvent.meld(GameEvent.Type.KONG_ADDED, seat, kind, payer, wall.remaining()));
         drawTailFor(seat);
     }
 
@@ -514,6 +604,8 @@ public final class GameState {
         drawWasFirstNormal = false;
         atDeal = false;
         mustDiscardOnly = false;
+
+        fire(GameEvent.drawKong(seat, k, wall.remaining()));
     }
 
     private void nextTurn() {
@@ -538,6 +630,8 @@ public final class GameState {
         drawWasFirstNormal = firstNormal;
         atDeal = false;
         mustDiscardOnly = false;
+
+        fire(GameEvent.draw(turn, k, wall.remaining()));
     }
 
     // ------------------------------------------------------------------
@@ -583,6 +677,8 @@ public final class GameState {
 
         phase = Phase.ENDED;
         endReason = EndReason.WIN;
+        record(seat, ActionType.WIN, this.winTile);
+        fire(GameEvent.win(seat, this.winTile, from, wall.remaining()));
     }
 
     private void endDraw() {
@@ -591,6 +687,7 @@ public final class GameState {
         if (moneyMode) {
             ledger.voidHand();
         }
+        fire(GameEvent.drawGame(wall.remaining()));
     }
 
     /**
@@ -606,6 +703,7 @@ public final class GameState {
         if (moneyMode) {
             ledger.voidHand();
         }
+        fire(GameEvent.abort(wall.remaining()));
     }
 
     private void takeDiscardTileFromRiver() {
@@ -614,6 +712,50 @@ public final class GameState {
             throw new IllegalStateException("牌河里没有可拿的牌");
         }
         river.remove(river.size() - 1);
+    }
+
+    // ------------------------------------------------------------------
+    // 动作记录 / 事件派发（A1 / A2）
+    // ------------------------------------------------------------------
+
+    private void record(Seat seat, ActionType type, int kind) {
+        actions.add(new Action(seat, type, kind));
+    }
+
+    private void fire(GameEvent event) {
+        try {
+            listener.onEvent(event);
+        } catch (RuntimeException ex) {
+            // 监听器（以后是网络/动画）出 bug 不该带走一局牌，记下来继续。
+            // 注意：动作已经发生，事件丢了也只能丢，不能回滚。
+            noteFailure("事件监听器抛异常：" + ex);
+        }
+    }
+
+    private void noteFailure(String what) {
+        if (checkFailure == null) {
+            checkFailure = what;
+        }
+    }
+
+    /**
+     * 动作之后的全局自检。
+     *
+     * <p>{@link #failFast} 为真时照旧抛（测试要"当场红"）；为假时不抛，而是把这一局作废
+     * —— 生产环境不能让一条断言崩掉服务器主线程（A10）。</p>
+     */
+    private void checkAfterAction() {
+        try {
+            debugCheck();
+        } catch (RuntimeException ex) {
+            noteFailure(ex.getMessage() == null ? ex.toString() : ex.getMessage());
+            if (failFast) {
+                throw ex;
+            }
+            if (phase != Phase.ENDED) {
+                abort();
+            }
+        }
     }
 
     // ------------------------------------------------------------------

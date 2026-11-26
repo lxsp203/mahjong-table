@@ -163,6 +163,10 @@ public class TableBlockEntity extends BlockEntity {
         Option o = bots[actor.index()].decide(AiView.of(game, actor));
         game.act(actor, o.type, o.kind);
         version++;
+        if (game.checkFailure() != null) {
+            // A10：不变量被破坏时作废本局，不崩渲染线程；但必须喊出来，否则等于静默丢局
+            MahjongMod.LOG.warn("[mahjong] 牌局自检发现问题：{}", game.checkFailure());
+        }
 
         if (game.phase() == GameState.Phase.ENDED) {
             nextHandAt = now + NEXT_HAND_DELAY;
@@ -178,6 +182,8 @@ public class TableBlockEntity extends BlockEntity {
         handNumber++;
         version++;
         game = new GameState(Seat.EAST, 20260101L + handNumber * 7919L, false);
+        // A10：演示驱动也不该被一条断言带走（与 Table.startHand 一致）
+        game.setFailFast(false);
         game.start();
         bots = new MahjongAI[4];
         for (Seat s : Seat.values()) {

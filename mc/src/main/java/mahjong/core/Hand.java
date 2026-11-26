@@ -26,10 +26,18 @@ public final class Hand {
         return counts[kind];
     }
 
-    public int[] counts() {
+    /**
+     * 内部计数数组 —— <b>只读</b>，调用方不得修改（A7）。
+     *
+     * <p>包内可见：规则内核（{@link WinChecker} / {@link Scorer} / {@link Shanten}）自己用，
+     * 省掉每次判牌的拷贝。要改就先用 {@link #countsCopy()} 拿一份副本 ——
+     * 以前 {@code WinChecker} 临时改这个数组，中途抛异常就把别人的手牌改坏了。</p>
+     */
+    int[] counts() {
         return counts;
     }
 
+    /** 计数数组的副本，可以随便改。 */
     public int[] countsCopy() {
         return counts.clone();
     }

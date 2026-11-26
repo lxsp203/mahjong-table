@@ -109,7 +109,9 @@ public final class WinChecker {
         if (need < 0 || need > 4) {
             return out;
         }
-        int[] c = hand.counts();
+        // 拆法枚举要就地增删计数，所以必须拿副本（A7）：
+        // 以前直接用 hand.counts()，中途抛异常就把这手牌改坏了。
+        int[] c = hand.countsCopy();
         int total = 0;
         for (int n : c) {
             total += n;
