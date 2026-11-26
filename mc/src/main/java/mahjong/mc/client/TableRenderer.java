@@ -17,6 +17,7 @@ import net.minecraft.resources.ResourceLocation;
 
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableParts;
@@ -122,7 +123,7 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         drawWinds(buffers, pose, m, cx0, cx1, cz0, cz1);
 
         // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
-        drawTiles(buffers, m, packedLight, packedOverlay, be, cx0, cx1, cz0, cz1);
+        drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
 
         // ---- 骰子：B1 的演示，位置固定在桌面中央偏东 ----
         drawDice(buffers, pose, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
@@ -262,17 +263,55 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
      * 裁切会让牌面 UV 跟着被拉，而牌只有 12.5 cm 宽，跨列最多溢出 6 cm，看不出来。</p>
      */
     private static void drawTiles(MultiBufferSource buffers, Matrix4f m, int light, int ov,
-                                  TableBlockEntity be, float cx0, float cx1, float cz0, float cz1) {
+                                  TableBlockEntity be, float partialTick,
+                                  float cx0, float cx1, float cz0, float cz1) {
         List<PlacedTile> tiles = be.tiles();
         if (tiles.isEmpty()) {
             return;
         }
+        float ticks = be.dealTicks(partialTick);
+        boolean dealing = ticks < DealPlan.TOTAL_TICKS;
         VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
         for (PlacedTile t : tiles) {
+            // 发牌动画期间，手牌先不画 —— 由下面的"飞行中的牌"顶替
+            if (dealing && t.zone() == PlacedTile.Zone.HAND) {
+                continue;
+            }
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
                 continue;
             }
             tileBox(vc, m, light, ov, t);
+        }
+        if (dealing) {
+            drawFlights(vc, m, light, ov, be, ticks, cx0, cx1, cz0, cz1);
+        }
+    }
+
+    /** 发牌动画：每张牌从墙上的位置飞到手位，带一点抛物线。 */
+    private static void drawFlights(VertexConsumer vc, Matrix4f m, int light, int ov,
+                                    TableBlockEntity be, float ticks,
+                                    float cx0, float cx1, float cz0, float cz1) {
+        List<DealPlan.Flight> list = be.dealFlights();
+        for (int i = 0; i < list.size(); i++) {
+            float local = (ticks - i) / (float) DealPlan.FLIGHT_TICKS;
+            if (local <= 0f) {
+                continue;
+            }
+            local = Math.min(1f, local);
+            float e = local * local * (3f - 2f * local);
+
+            DealPlan.Flight f = list.get(i);
+            double px = f.sx() + (f.tx() - f.sx()) * e;
+            double pz = f.sz() + (f.tz() - f.sz()) * e;
+            double py = f.sy() + (f.ty() - f.sy()) * e + 0.18 * Math.sin(Math.PI * e);
+
+            if (px < cx0 || px >= cx1 || pz < cz0 || pz >= cz1) {
+                continue;
+            }
+            PlacedTile flying = new PlacedTile(f.kind(), px, py, pz,
+                    TableGeom.TILE_W, TableGeom.TILE_H, TableGeom.TILE_T,
+                    f.face(), PlacedTile.Zone.HAND, 0);
+            tileBox(vc, m, light, ov, flying);
         }
     }
 

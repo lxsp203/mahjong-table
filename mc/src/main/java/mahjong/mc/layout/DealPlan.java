@@ -1,0 +1,93 @@
+package mahjong.mc.layout;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 发牌动画的几何：53 张牌从牌墙的哪一墩、飞到哪一只手。
+ *
+ * <p>纯数学，零 MC 依赖，渲染器只负责按进度插值。规则见 {@code 规则总表-v2.md} §13：
+ * 每人 2 墩（4 张）× 3 圈，庄家再跳牌 2 张、其余各 1 张 —— 庄 14、闲 13。</p>
+ */
+public final class DealPlan {
+
+    /** 发出去多少张：13 × 4 + 庄家第 14 张。 */
+    public static final int DEALT = 53;
+    /** 每张牌飞多久（tick）。 */
+    public static final int FLIGHT_TICKS = 8;
+    /** 整个发牌动画多长：最后一张起飞 + 飞行时间。 */
+    public static final int TOTAL_TICKS = DEALT + FLIGHT_TICKS;
+
+    /** 一张被发的牌：从 (sx, sy, sz) 飞到 (tx, ty, tz)，尺寸/朝向用手牌的。 */
+    public record Flight(int kind, PlacedTile.Face face,
+                         double sx, double sy, double sz,
+                         double tx, double ty, double tz) {
+    }
+
+    private DealPlan() {
+    }
+
+    /**
+     * 生成发牌动画。
+     *
+     * @param dealer 庄家座位
+     */
+    public static List<Flight> build(TableSnapshot snap, int startSeat, int startStack, int dealer) {
+        List<List<PlacedTile>> hands = new ArrayList<>();
+        for (int seat = 0; seat < 4; seat++) {
+            List<PlacedTile> band = new ArrayList<>();
+            Layout.band(band, seat, snap.seats()[seat],
+                    seat == snap.viewerSeat() ? snap.viewerHand() : null);
+            List<PlacedTile> hand = new ArrayList<>();
+            for (PlacedTile t : band) {
+                if (t.zone() == PlacedTile.Zone.HAND) {
+                    hand.add(t);
+                }
+            }
+            hands.add(hand);
+        }
+
+        int base = Math.floorMod(startSeat * TableGeom.WALL_STACKS_PER_SIDE + startStack,
+                TableGeom.WALL_STACKS);
+        List<Flight> out = new ArrayList<>(DEALT);
+        for (int i = 0; i < DEALT; i++) {
+            int seat;
+            int slot;
+            if (i < 48) {
+                // 3 圈 × 4 家 × 4 张
+                int round = i / 16;
+                int within = i % 16;
+                seat = (dealer + within / 4) % 4;
+                slot = round * 4 + within % 4;
+            } else {
+                // 庄家跳牌 2 张，其余三家各 1 张
+                int k = i - 48;
+                if (k < 2) {
+                    seat = dealer;
+                    slot = 12 + k;
+                } else {
+                    seat = (dealer + k - 1) % 4;
+                    slot = 12;
+                }
+            }
+            List<PlacedTile> hand = hands.get(seat);
+            if (slot >= hand.size()) {
+                continue;
+            }
+            PlacedTile target = hand.get(slot);
+
+            // 源：牌墙序列的第 i 张（每墩 2 张，先下后上）
+            int idx = (base + i / 2) % TableGeom.WALL_STACKS;
+            int wSeat = idx / TableGeom.WALL_STACKS_PER_SIDE;
+            int wK = idx % TableGeom.WALL_STACKS_PER_SIDE;
+            double along = (wK - (TableGeom.WALL_STACKS_PER_SIDE - 1) / 2.0) * TableGeom.TILE_W;
+            double y = TableGeom.TILE_T / 2 + (i % 2) * TableGeom.TILE_T;
+
+            out.add(new Flight(target.kind(), target.face(),
+                    Layout.wx(wSeat, along, TableGeom.WALL_R), y,
+                    Layout.wz(wSeat, along, TableGeom.WALL_R),
+                    target.cx(), target.cy(), target.cz()));
+        }
+        return out;
+    }
+}

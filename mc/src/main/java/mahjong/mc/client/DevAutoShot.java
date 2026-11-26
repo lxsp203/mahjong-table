@@ -18,6 +18,7 @@ import net.minecraftforge.fml.common.Mod;
 
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlock;
+import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.registry.ModBlocks;
 
 /**
@@ -67,19 +68,22 @@ public final class DevAutoShot {
 
         if (tick == 40) {
             buildScene(server);
-        } else if (tick == 120) {
+        } else if (tick == 100) {
             mc.options.hideGui = true;
-        } else if (tick == 130) {
+        } else if (tick == 112) {
+            shot(mc, "deal");
+            MahjongMod.LOG.info("[mahjong] shot(deal) at dealTicks={}", TableBlockEntity.lastDealTicks);
+        } else if (tick == 190) {
             shot(mc, "seat");
-        } else if (tick == 140) {
-            moveCamera(server, 4.5, 102, 4.5, 135f, 26f);
-        } else if (tick == 165) {
-            shot(mc, "overview");
-        } else if (tick == 175) {
-            spectator(server, 1.6, 101.6, 1.6, 135f, 23f);
         } else if (tick == 200) {
+            moveCamera(server, 4.5, 102, 4.5, 135f, 26f);
+        } else if (tick == 225) {
+            shot(mc, "overview");
+        } else if (tick == 235) {
+            spectator(server, 1.6, 101.6, 1.6, 135f, 23f);
+        } else if (tick == 260) {
             shot(mc, "dice");
-        } else if (tick == 240) {
+        } else if (tick == 300) {
             MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
             mc.stop();
         }
@@ -138,6 +142,7 @@ public final class DevAutoShot {
 
         ServerPlayer p = server.getPlayerList().getPlayers().get(0);
         p.teleportTo(level, 0.5 + 3.473, oy, 0.5, 90f, 17f);
+        TableBlockEntity.resetDice();
         MahjongMod.LOG.info("[mahjong] dev scene built, player at {}", p.position());
     }
 }

@@ -7,6 +7,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
 import mahjong.mc.MahjongMod;
+import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
@@ -29,12 +30,20 @@ public class TableBlockEntity extends BlockEntity {
 
     /** 演示用的两颗骰子（1–6），及掷出的时刻。 */
     private static final java.util.Random RNG = new java.util.Random();
+    /** 骰子滚多久（tick，按 20 tps 折算成秒）。 */
+    private static final float ROLL_TICKS = 45f;
     private static int dieA = -1;
     private static int dieB;
-    private static long rolledAt;
+    /** 掷出时刻（墙钟，纳秒）。用墙钟避免客户端补 tick 把动画瞬间跳过。 */
+    private static long rolledAtNanos;
     /** 缓存：当前墙起点对应的那套牌位置。 */
     private static int cacheSeat = -1;
     private static int cacheStack = -1;
+    /** 发牌动画的起终点。 */
+    private static List<DealPlan.Flight> flights;
+    /** 调试：发牌阶段（0 未开始 / 1 进行中 / 2 结束）与最近一次的 tick 值。 */
+    private static int dealPhase;
+    public static float lastDealTicks;
 
     /** 演示局面的庄家（规则 27：首局东家做庄）。 */
     private static final int DEALER = 0;
@@ -84,10 +93,38 @@ public class TableBlockEntity extends BlockEntity {
         int stack = wallStartStack();
         if (demoTiles == null || cacheSeat != seat || cacheStack != stack) {
             demoTiles = Layout.layout(snapshot(), seat, stack);
+            flights = DealPlan.build(snapshot(), seat, stack, DEALER);
             cacheSeat = seat;
             cacheStack = stack;
         }
         return demoTiles;
+    }
+
+    /** 发牌动画：53 张牌从墙到手的起终点。 */
+    public List<DealPlan.Flight> dealFlights() {
+        tiles();
+        return flights;
+    }
+
+    /**
+     * 发牌动画跑了多少 tick（负数 = 还没开始）。骰子停稳之后才发牌。
+     *
+     * <p>用<b>墙钟时间</b>而不是 {@code level.getGameTime()}：客户端刚进世界时会一次性
+     * 补几百 tick，用游戏时间会让动画瞬间跳到结尾。墙钟也不受暂停影响。</p>
+     */
+    public float dealTicks(float partialTick) {
+        if (level == null) {
+            return DealPlan.TOTAL_TICKS;
+        }
+        ensureRolled();
+        float sec = (System.nanoTime() - rolledAtNanos) / 1e9f;
+        lastDealTicks = sec * 20f - ROLL_TICKS;
+        int ph = lastDealTicks < 0 ? 0 : (lastDealTicks < DealPlan.TOTAL_TICKS ? 1 : 2);
+        if (ph != dealPhase) {
+            dealPhase = ph;
+            MahjongMod.LOG.info("[mahjong] deal phase {} at ticks={}", ph, lastDealTicks);
+        }
+        return lastDealTicks;
     }
 
     // ------------------------------------------------------------------
@@ -125,8 +162,9 @@ public class TableBlockEntity extends BlockEntity {
         if (level == null) {
             return 1f;
         }
-        float t = (level.getGameTime() + partialTick - rolledAt) / 45f;
-        return Math.max(0f, Math.min(1f, t));
+        ensureRolled();
+        float sec = (System.nanoTime() - rolledAtNanos) / 1e9f;
+        return Math.max(0f, Math.min(1f, sec * 20f / ROLL_TICKS));
     }
 
     private void ensureRolled() {
@@ -135,10 +173,21 @@ public class TableBlockEntity extends BlockEntity {
         }
         dieA = 1 + RNG.nextInt(6);
         dieB = 1 + RNG.nextInt(6);
-        rolledAt = level == null ? 0 : level.getGameTime();
+        rolledAtNanos = System.nanoTime();
         if (level != null) {
             MahjongMod.LOG.info("[mahjong] dice {} + {} = {}", dieA, dieB, dieA + dieB);
         }
+    }
+
+    /** 开发用：重掷骰子并清掉牌位置缓存（截图钩子重搭场景时调用）。 */
+    public static void resetDice() {
+        dieA = -1;
+        dieB = 0;
+        demoTiles = null;
+        flights = null;
+        cacheSeat = -1;
+        cacheStack = -1;
+        dealPhase = 0;
     }
 
     /** 开局演示局面：136 张全在桌上（庄 14 / 闲 13 / 牌墙 83）。 */
