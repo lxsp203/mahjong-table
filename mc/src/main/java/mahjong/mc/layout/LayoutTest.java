@@ -245,6 +245,27 @@ public final class LayoutTest {
         TableSnapshot one = new TableSnapshot(
                 new TableSnapshot.SeatState[]{normal, normal, normal, normal}, 1, 0, null);
         check("牌墙剩 1 张时只画 1 张", count(Layout.layout(one), PlacedTile.Zone.WALL) == 1);
+
+        // 牌河比格位多：只摆最近 24 张，而且最后一张必须还在（取尾部，不取头部）
+        int over = TableGeom.RIVER_CAP + 2;
+        int[] longRiver = new int[over];
+        for (int i = 0; i < over; i++) {
+            longRiver[i] = i % 34;
+        }
+        TableSnapshot.SeatState busy = new TableSnapshot.SeatState(13, List.of(), longRiver);
+        TableSnapshot s2 = new TableSnapshot(
+                new TableSnapshot.SeatState[]{busy, normal, normal, normal}, 20, 0, null);
+        List<PlacedTile> t3 = Layout.layout(s2);
+        check(String.format("牌河 %d 张时只摆 %d 张", over, TableGeom.RIVER_CAP),
+                count(t3, PlacedTile.Zone.RIVER) == TableGeom.RIVER_CAP);
+        boolean keepsLast = t3.stream()
+                .filter(t -> t.zone() == PlacedTile.Zone.RIVER)
+                .anyMatch(t -> t.kind() == longRiver[over - 1]);
+        check("超额时最新的那张还在牌河里", keepsLast);
+        boolean dropsOldest = t3.stream()
+                .filter(t -> t.zone() == PlacedTile.Zone.RIVER)
+                .noneMatch(t -> t.kind() == longRiver[0]);
+        check("超额时最早那张滚出去了", dropsOldest);
     }
 
     private static void symmetry() {

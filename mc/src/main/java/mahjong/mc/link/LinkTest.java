@@ -8,6 +8,7 @@ import mahjong.ai.AiView;
 import mahjong.ai.Difficulty;
 import mahjong.ai.MahjongAI;
 import mahjong.core.Meld;
+import mahjong.core.Scorer;
 import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.game.GameState;
@@ -69,6 +70,9 @@ public final class LinkTest {
                 + " 组，其中藏起来给别人看的 " + hiddenSeen + " 组）");
         System.out.println("自检项：" + checks + "，失败：" + failed
                 + "（" + HANDS + " 局 / " + totalSteps + " 步）");
+
+        structureReport(60);
+
         if (failed > 0) {
             System.out.println("结果：失败");
             System.exit(1);
@@ -77,15 +81,144 @@ public final class LinkTest {
     }
 
     // ==================================================================
+    // [L2] 一整局的结构统计：牌河会不会爆、副露分布、牌型覆盖
+    // ==================================================================
 
-    /** 打完一局，每步验一次；返回步数。 */
-    private static int playHand(long seed) {
+    /**
+     * 连续打 {@code hands} 局，统计"真实对局会长成什么样"。
+     *
+     * <p>为什么要在接网络之前跑这个：有几个上限是<b>渲染层</b>定的，逻辑层不知道 ——
+     * 最要紧的是 {@code Layout.river} 只画 {@code RIVER_CAP}（24）格位，超出的牌会被
+     * <b>静默丢掉</b>。人类玩家比 AI 慢得多，但每一家的出牌次数一样多，所以这条上限必须在这里确认。</p>
+     */
+    private static void structureReport(int hands) {
+        System.out.println();
+        System.out.println("[L2] 一整局的结构：" + hands + " 局统计");
+
+        int maxRiver = 0;
+        Seat maxRiverSeat = null;
+        int maxConcealed = 0;
+        int maxSteps = 0;
+        int[] meldByType = new int[Meld.Type.values().length];
+        int wins = 0;
+        int selfDraw = 0;
+        int draws = 0;
+        int sevenPairs = 0;
+        int allTriplets = 0;
+        int flush = 0;
+        int honors = 0;
+        int heavenly = 0;
+        int earthly = 0;
+        int kongFlower = 0;
+
+        for (int i = 0; i < hands; i++) {
+            long seed = 900001L + i * 104729L;
+            GameState g = runQuiet(seed);
+
+
+            for (Seat s : Seat.values()) {
+                int river = g.river(s).size();
+                if (river > maxRiver) {
+                    maxRiver = river;
+                    maxRiverSeat = s;
+                }
+                maxConcealed = Math.max(maxConcealed, g.hand(s).concealedTiles());
+                for (Meld m : g.hand(s).melds()) {
+                    meldByType[m.type().ordinal()]++;
+                }
+            }
+            if (g.wall().remaining() >= 0) {
+                maxSteps = Math.max(maxSteps, 136 - 53 - g.wall().remaining());
+            }
+
+            if (g.endReason() == GameState.EndReason.WIN) {
+                wins++;
+                if (g.winFrom() == null) {
+                    selfDraw++;
+                }
+                Scorer.Result r = g.winResult();
+                sevenPairs += r.sevenPairsForm ? 1 : 0;
+                allTriplets += r.allTriplets ? 1 : 0;
+                flush += r.flush ? 1 : 0;
+                honors += r.allHonors ? 1 : 0;
+                for (String p : r.parts) {
+                    heavenly += p.startsWith("天胡") ? 1 : 0;
+                    earthly += p.startsWith("地胡") ? 1 : 0;
+                    kongFlower += p.startsWith("杠上开花") ? 1 : 0;
+                }
+            } else {
+                draws++;
+            }
+        }
+
+        System.out.printf("    牌河最长 %d 格（%s），渲染格位上限 %d%s%n",
+                maxRiver, maxRiverSeat, TableGeom.RIVER_CAP,
+                maxRiver <= TableGeom.RIVER_CAP ? "" : "   ← 超了会被静默丢掉！");
+        System.out.printf("    暗牌最多 %d 张；摸牌次数最多 %d%n", maxConcealed, maxSteps);
+        System.out.printf("    副露：碰 %d / 明杠 %d / 暗杠 %d / 补杠 %d%n",
+                meldByType[Meld.Type.PONG.ordinal()], meldByType[Meld.Type.KONG_EXPOSED.ordinal()],
+                meldByType[Meld.Type.KONG_CONCEALED.ordinal()], meldByType[Meld.Type.KONG_ADDED.ordinal()]);
+        System.out.printf("    和牌 %d（自摸 %d / 点炮 %d），流局 %d%n",
+                wins, selfDraw, wins - selfDraw, draws);
+        System.out.printf("    牌型命中：七对 %d、碰碰胡 %d、清一色 %d、字一色 %d、天胡 %d、地胡 %d、杠上开花 %d%n",
+                sevenPairs, allTriplets, flush, honors, heavenly, earthly, kongFlower);
+
+        // 渲染格位只有 24，超了只摆最近 24 张（Layout.river 取尾部）。所以这里只保证
+        // "不会离谱到超出理论上限"：一手牌最多 83 次摸牌，均分到四家再算上每杠多打一张。
+        checks++;
+        int hardLimit = TableGeom.RIVER_CAP + 4;
+        if (maxRiver > hardLimit) {
+            failed++;
+            System.out.println("  [X] 牌河 " + maxRiver + " 张，超出理论上限 " + hardLimit
+                    + "（每杠多打一张，四杠最多多 4 张）");
+        }
+        if (maxRiver > TableGeom.RIVER_CAP) {
+            System.out.println("    注意：有牌河超过 " + TableGeom.RIVER_CAP
+                    + " 格位，画面上只摆最近 24 张（Layout.river 取尾部，不丢最新那张）");
+        }
+        checks++;
+        if (wins + draws != hands) {
+            failed++;
+            System.out.println("  [X] 有局没结束：" + (hands - wins - draws));
+        }
+    }
+
+    /** 打完一局，只关心结果（不做每步校验，跑得快）。 */
+    private static GameState runQuiet(long seed) {
         GameState g = new GameState(Seat.EAST, seed, false);
+        MahjongAI[] ai = bots(seed);
+        g.start();
+        int steps = 0;
+        while (g.phase() != GameState.Phase.ENDED) {
+            Seat actor = g.actor();
+            if (actor == null) {
+                throw new IllegalStateException("没结束却没人能动：" + g);
+            }
+            Option o = ai[actor.index()].decide(AiView.of(g, actor));
+            g.act(actor, o.type, o.kind);
+            if (++steps > MAX_STEPS) {
+                throw new IllegalStateException("一局超过 " + MAX_STEPS + " 步：" + g);
+            }
+        }
+        return g;
+    }
+
+    /** 四个座位四台人机。 */
+    private static MahjongAI[] bots(long seed) {
         MahjongAI[] ai = new MahjongAI[4];
         for (Seat s : Seat.values()) {
             ai[s.index()] = new MahjongAI(s, Difficulty.HIGH, new MahjongAI.Config(24, true),
                     new Random(seed + s.index() * 31L));
         }
+        return ai;
+    }
+
+    // ==================================================================
+
+    /** 打完一局，每步验一次；返回步数。 */
+    private static int playHand(long seed) {
+        GameState g = new GameState(Seat.EAST, seed, false);
+        MahjongAI[] ai = bots(seed);
 
         g.start();
         report(verifyAll(g), "种子 " + seed + " 开局");

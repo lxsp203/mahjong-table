@@ -201,18 +201,27 @@ public final class Layout {
     // 牌河：6 列 × 4 行，外向排
     // ================================================================
 
+    /**
+     * 牌河：6 列 × 4 行 = 24 格位。
+     *
+     * <p>一家的出牌次数可能超过 24（每杠一次多打一张，理论上限 26）。格位是桌面上的物理
+     * 约束，改不了，所以<b>超了就只摆最近 24 张</b> —— 老的自然滚出去（真实牌桌上牌河
+     * 也就二十来张，多了本来也要拢一拢）。注意这里是取<b>尾部</b>，不是取头部：
+     * 取头部会让最新的那张牌看不见，而那正是所有人最关心的一张。</p>
+     */
     static void river(List<PlacedTile> out, int seat, int[] tiles) {
         if (tiles == null) {
             return;
         }
         int n = Math.min(tiles.length, TableGeom.RIVER_CAP);
+        int from = tiles.length - n;
         for (int i = 0; i < n; i++) {
             int col = i % RIVER_COLS;
             int row = i / RIVER_COLS;
             double along = (col - (RIVER_COLS - 1) / 2.0) * TILE_W;
             double r = RIVER_IN + row * RIVER_ROW_STEP + TILE_H / 2;
             // 平放，正面朝上；牌面顶部朝桌心，打牌的人从外侧看是正的
-            out.add(place(seat, tiles[i], along, r, TILE_T / 2,
+            out.add(place(seat, tiles[from + i], along, r, TILE_T / 2,
                     TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.RIVER,
                     (seat + 2) & 3));
         }
