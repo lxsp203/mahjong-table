@@ -34,6 +34,7 @@ mc/
 ```bat
 test-layout.bat         :: 布局自检 37 项，秒级，不需要 MC
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
+preview-tiles.bat       :: 等距预览桌体 + 牌（开局 / 中局）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成贴图图集
 gradlew.bat build       :: 编译成 jar
 gradlew.bat runClient   :: 起开发客户端
