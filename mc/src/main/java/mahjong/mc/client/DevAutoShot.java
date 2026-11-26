@@ -70,20 +70,27 @@ public final class DevAutoShot {
             buildScene(server);
         } else if (tick == 100) {
             mc.options.hideGui = true;
-        } else if (tick == 112) {
+        } else if (tick == 115) {
+            // 发牌动画中间帧（骰子 45 tick + 发牌 61 tick，约 85~146）
             shot(mc, "deal");
             MahjongMod.LOG.info("[mahjong] shot(deal) at dealTicks={}", TableBlockEntity.lastDealTicks);
-        } else if (tick == 190) {
-            shot(mc, "seat");
         } else if (tick == 200) {
+            // 牌局刚走了几步
+            shot(mc, "seat");
+        } else if (tick == 330) {
+            // 同一机位，十几秒之后 —— 牌河应该明显长了
+            shot(mc, "seat-later");
+            MahjongMod.LOG.info("[mahjong] shot(seat-later), hand={}",
+                    TableBlockEntity.game() == null ? "null" : TableBlockEntity.game());
+        } else if (tick == 345) {
             moveCamera(server, 4.5, 102, 4.5, 135f, 26f);
-        } else if (tick == 225) {
+        } else if (tick == 365) {
             shot(mc, "overview");
-        } else if (tick == 235) {
+        } else if (tick == 375) {
             spectator(server, 1.6, 101.6, 1.6, 135f, 23f);
-        } else if (tick == 260) {
+        } else if (tick == 395) {
             shot(mc, "dice");
-        } else if (tick == 300) {
+        } else if (tick == 420) {
             MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
             mc.stop();
         }

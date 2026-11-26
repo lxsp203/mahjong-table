@@ -8,6 +8,7 @@ import com.mojang.math.Axis;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -15,6 +16,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 
+import mahjong.core.Seat;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.DealPlan;
@@ -124,7 +126,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         drawWinds(buffers, pose, m, cx0, cx1, cz0, cz1);
 
         // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
-        drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
+        // 观看者坐哪：按他站在桌子的哪个方位定（走到另一边就换一家看）
+        Seat viewer = viewerSeat(be);
+        drawTiles(buffers, m, packedLight, packedOverlay, be, viewer, partialTick, cx0, cx1, cz0, cz1);
 
         // ---- 骰子：B1 的演示，位置固定在桌面中央偏东 ----
         drawDice(buffers, pose, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
@@ -250,6 +254,30 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     }
 
     // ================================================================
+    // 观看者坐哪
+    // ================================================================
+
+    /**
+     * 按玩家人头所在的方位定座位（Q12=A：东 = +X、南 = +Z、西 = −X、北 = −Z）。
+     *
+     * <p>B0 只有"看"、没有入座登记，所以用几何位置代替：绕桌子走一圈，看得见的那副手牌
+     * 会跟着换 —— 正好顺带验证"按 viewer 生成快照"这条链是通的。</p>
+     */
+    private static Seat viewerSeat(TableBlockEntity be) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            return Seat.EAST;
+        }
+        BlockPos m = be.masterPos();
+        double dx = player.getX() - (m.getX() + 2.5);
+        double dz = player.getZ() - (m.getZ() + 2.5);
+        if (Math.abs(dx) >= Math.abs(dz)) {
+            return dx >= 0 ? Seat.EAST : Seat.WEST;
+        }
+        return dz >= 0 ? Seat.SOUTH : Seat.NORTH;
+    }
+
+    // ================================================================
     // 牌
     // ================================================================
 
@@ -264,9 +292,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
      * 裁切会让牌面 UV 跟着被拉，而牌只有 12.5 cm 宽，跨列最多溢出 6 cm，看不出来。</p>
      */
     private static void drawTiles(MultiBufferSource buffers, Matrix4f m, int light, int ov,
-                                  TableBlockEntity be, float partialTick,
+                                  TableBlockEntity be, Seat viewer, float partialTick,
                                   float cx0, float cx1, float cz0, float cz1) {
-        List<PlacedTile> tiles = be.tiles();
+        List<PlacedTile> tiles = be.tilesFor(viewer);
         if (tiles.isEmpty()) {
             return;
         }
@@ -284,15 +312,15 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             tileBox(vc, m, light, ov, t);
         }
         if (dealing) {
-            drawFlights(vc, m, light, ov, be, ticks, cx0, cx1, cz0, cz1);
+            drawFlights(vc, m, light, ov, be, viewer, ticks, cx0, cx1, cz0, cz1);
         }
     }
 
     /** 发牌动画：每张牌从墙上的位置飞到手位，带一点抛物线。 */
     private static void drawFlights(VertexConsumer vc, Matrix4f m, int light, int ov,
-                                    TableBlockEntity be, float ticks,
+                                    TableBlockEntity be, Seat viewer, float ticks,
                                     float cx0, float cx1, float cz0, float cz1) {
-        List<DealPlan.Flight> list = be.dealFlights();
+        List<DealPlan.Flight> list = be.dealFlights(viewer);
         for (int i = 0; i < list.size(); i++) {
             float local = (ticks - i) / (float) DealPlan.FLIGHT_TICKS;
             if (local <= 0f) {

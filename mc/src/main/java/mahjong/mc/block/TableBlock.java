@@ -14,6 +14,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.BlockEntityTicker;
+import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
@@ -57,6 +59,26 @@ public class TableBlock extends BaseEntityBlock {
     @Override
     public RenderShape getRenderShape(BlockState state) {
         return RenderShape.ENTITYBLOCK_ANIMATED;
+    }
+
+    /**
+     * 给方块实体挂 ticker。
+     *
+     * <p>B0 的驱动靠它推进：25 块都会收到 tick，真实工作只在主块里做
+     * （{@link TableBlockEntity#tick()} 自己判断）。</p>
+     */
+    @Nullable
+    @Override
+    public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state,
+                                                                 BlockEntityType<T> type) {
+        if (level.isClientSide) {
+            return (lvl, pos, st, be) -> {
+                if (be instanceof TableBlockEntity table) {
+                    table.tick();
+                }
+            };
+        }
+        return null;
     }
 
     @Override
