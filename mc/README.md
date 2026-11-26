@@ -1,30 +1,36 @@
-# mc — Forge 1.20.1 接入层
+# mc — Forge 1.20.1 接入层 + 逻辑层
 
-麻将 Mod 的 Minecraft 接入层。**规则一行都不在这里**，规则在 `../mahjong/`。
+一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
+接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
 > **v0.2.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
 > 进度、踩过的坑、下一步 → **[`docs/开发日志.md`](docs/开发日志.md)**
 
 ```
 mc/
-├── src/main/java/mahjong/mc/
-│   ├── MahjongMod.java         Mod 入口（只做注册）
-│   ├── block/                  方块 + 方块实体（5×5 多块）
-│   ├── client/
-│   │   ├── TableRenderer.java  牌桌 + 牌 + 骰子渲染器（按块分摊、按列画）
-│   │   ├── GradientFont.java   给游戏字体刷纵向渐变
-│   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
-│   │   └── ClientSetup.java    客户端注册
-│   ├── registry/               方块 / 物品 / 创造栏
-│   └── layout/                 ⭐ 纯数学，零 MC 依赖
-│       ├── TableGeom.java       所有尺寸常量
-│       ├── TableParts.java      牌桌本体几何（渲染器和离线预览共用这一份）
-│       ├── PlacedTile.java      一张牌 = 一个轴对齐盒子
-│       ├── TileAtlas.java       牌面/牌背/牌侧/骰子在图集里哪一格
-│       ├── TableSnapshot.java   布局函数的输入
-│       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
-│       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│       └── LayoutTest.java      86 项自检
+├── src/main/java/mahjong/
+│   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
+│   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
+│   ├── game/                   ⭐ 单局状态机 + 多局层
+│   ├── test/                   ⭐ 三套自检（285 项，test-logic.bat 跑）
+│   ├── mc/                     MC 接入层
+│   │   ├── MahjongMod.java         Mod 入口（只做注册）
+│   │   ├── block/                  方块 + 方块实体（5×5 多块）
+│   │   ├── client/
+│   │   │   ├── TableRenderer.java  牌桌 + 牌 + 骰子渲染器（按块分摊、按列画）
+│   │   │   ├── GradientFont.java   给游戏字体刷纵向渐变
+│   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
+│   │   │   └── ClientSetup.java    客户端注册
+│   │   ├── registry/               方块 / 物品 / 创造栏
+│   │   └── layout/                 ⭐ 纯数学，零 MC 依赖
+│   │       ├── TableGeom.java       所有尺寸常量
+│   │       ├── TableParts.java      牌桌本体几何（渲染器和离线预览共用这一份）
+│   │       ├── PlacedTile.java      一张牌 = 一个轴对齐盒子
+│   │       ├── TileAtlas.java       牌面/牌背/牌侧/骰子在图集里哪一格
+│   │       ├── TableSnapshot.java   布局函数的输入
+│   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
+│   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
+│   │       └── LayoutTest.java      86 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -36,6 +42,7 @@ mc/
 ## 跑
 
 ```bat
+test-logic.bat          :: 逻辑层自检 285 项，零 MC 依赖（故意不带 Forge classpath）
 test-layout.bat         :: 布局自检 86 项，秒级，不需要 MC
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
