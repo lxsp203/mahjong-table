@@ -167,7 +167,9 @@ public final class GameState {
                 hands[s.index()].add(wall.drawHead());
             }
         }
-        hands[dealer.index()].add(wall.drawHead());
+        // 庄家第 14 张必须记进 lastDrawnKind：天胡时它就是和牌张（否则是 -1）
+        lastDrawnKind = wall.drawHead();
+        hands[dealer.index()].add(lastDrawnKind);
 
         turn = dealer;
         atDeal = true;

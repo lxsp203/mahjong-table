@@ -728,6 +728,7 @@ public final class SelfTest {
 
         g.act(Seat.EAST, ActionType.WIN, -1);
         check(g.winner() == Seat.EAST, "庄家天胡");
+        eq(east[13], g.winTile(), "天胡的和牌张 = 庄家起手第 14 张");
         eq(32, g.winResult().multiplier, "天胡 + 碰碰胡 + 清一色 = 32");
     }
 
