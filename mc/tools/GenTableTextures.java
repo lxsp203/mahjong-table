@@ -542,6 +542,12 @@ public final class GenTableTextures {
         drawAt(g, tileBack(), TileAtlas.BACK_SLOT);
         drawAt(g, tileSide(), TileAtlas.SIDE_SLOT);
 
+        // 骰子 1–6
+        for (int v = 1; v <= 6; v++) {
+            int[] r = TileAtlas.diceRect(v);
+            g.drawImage(dieFace(v), r[0], r[1], null);
+        }
+
         g.dispose();
         System.out.println("图集 " + ATLAS + "²：桌面(0,0)512²  木料(512,0)64²  金料(512,64)64²");
         System.out.println("            牌图 (0,512) 起 8 列 × " + TileAtlas.FACE_W + "×"
@@ -823,5 +829,40 @@ public final class GenTableTextures {
         p.moveTo(cx + r * 0.10, cy + r * 0.20);
         p.curveTo(cx + r * 0.55, cy + r * 0.78, cx + r * 0.22, cy + r * 1.15, cx - r * 0.08, cy + r * 0.58);
         g.draw(p);
+    }
+
+    // ================================================================
+    // 骰子 1–6
+    // ================================================================
+
+    private static BufferedImage dieFace(int v) {
+        int s = TileAtlas.DICE_SIZE;
+        BufferedImage img = new BufferedImage(s, s, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        aag(g);
+
+        // 整格先填深色底：骰子也是方块，圆角不能透明
+        g.setColor(new Color(0xB6, 0xAF, 0x9C));
+        g.fillRect(0, 0, s, s);
+        g.setPaint(new GradientPaint(0, 0, new Color(0xFB, 0xF7, 0xEC), 0, s,
+                new Color(0xE3, 0xDC, 0xC9)));
+        g.fillRoundRect(2, 2, s - 4, s - 4, 12, 12);
+        g.setColor(new Color(0xB6, 0xAF, 0x9C));
+        g.setStroke(new BasicStroke(1.5f));
+        g.drawRoundRect(2, 2, s - 4, s - 4, 12, 12);
+
+        g.setColor(v == 1 || v == 4 ? new Color(0xB0, 0x2E, 0x22) : new Color(0x2B, 0x2B, 0x2B));
+        double r = 6.5;
+        double bx = 12;
+        double by = 12;
+        double bw = s - 24.0;
+        double bh = s - 24.0;
+        for (double[] p : PIPS[v - 1]) {
+            double cx = bx + p[0] * bw;
+            double cy = by + p[1] * bh;
+            g.fill(new Ellipse2D.Double(cx - r, cy - r, r * 2, r * 2));
+        }
+        g.dispose();
+        return img;
     }
 }

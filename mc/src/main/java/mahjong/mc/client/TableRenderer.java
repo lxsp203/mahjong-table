@@ -121,6 +121,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
         drawTiles(buffers, m, packedLight, packedOverlay, be, cx0, cx1, cz0, cz1);
 
+        // ---- 骰子：B1 的演示，位置固定在桌面中央偏东 ----
+        drawDice(buffers, pose, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
+
         pose.popPose();
     }
 
@@ -323,6 +326,90 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         };
         int[] r = TileAtlas.rect(slot);
         return new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
+    }
+
+    // ================================================================
+    // 骰子
+    // ================================================================
+
+    /**
+     * 两颗骰子：掷出后先滚 45 tick（约 2.2 秒），再停到最终点数。
+     *
+     * <p>停稳时通过旋转把点数那一面转到 +Y。旋转用"整圈 + 终点"的写法，
+     * t→1 时正好落在终点角度上，不会突兀。</p>
+     */
+    private static void drawDice(MultiBufferSource buffers, PoseStack pose, int light, int ov,
+                                 TableBlockEntity be, float partialTick,
+                                 float cx0, float cx1, float cz0, float cz1) {
+        float t = be.rollProgress(partialTick);
+        // 两颗骰子故意放在同一列里，只让盖住它们的那一块画，否则 25 块会各画一遍
+        if (inside(0.86f, 0.34f, cx0, cx1, cz0, cz1)) {
+            drawDie(buffers, pose, light, ov, be.dieA(), 0.86f, 0.34f, t);
+        }
+        if (inside(0.70f, 0.52f, cx0, cx1, cz0, cz1)) {
+            drawDie(buffers, pose, light, ov, be.dieB(), 0.70f, 0.52f, t);
+        }
+    }
+
+    private static boolean inside(float x, float z, float cx0, float cx1, float cz0, float cz1) {
+        return x >= cx0 && x < cx1 && z >= cz0 && z < cz1;
+    }
+
+    private static void drawDie(MultiBufferSource buffers, PoseStack pose, int light, int ov,
+                                int value, float x, float z, float t) {
+        float h = 0.085f;
+        float ease = (1f - t) * (1f - t);
+        float rx = settleX(value) + 720f * ease;
+        float rz = settleZ(value) + 360f * ease;
+        float hop = Math.abs((float) Math.sin(t * Math.PI * 3)) * (1f - t) * 0.10f;
+
+        pose.pushPose();
+        pose.translate(x, TableGeom.TABLE_TOP_Y + h + hop, z);
+        pose.mulPose(Axis.XP.rotationDegrees(rx));
+        pose.mulPose(Axis.ZP.rotationDegrees(rz));
+        VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
+        cube(vc, pose.last().pose(), light, ov, h);
+        pose.popPose();
+    }
+
+    /** 骰子面标签：+Y=1、−Y=6、−Z=2、+Z=5、+X=3、−X=4。 */
+    private static void cube(VertexConsumer vc, Matrix4f m, int light, int ov, float h) {
+        face(vc, m, light, ov, diceUv(1), 0, 1, 0,
+                -h, h, h, h, h, h, h, h, -h, -h, h, -h);
+        face(vc, m, light, ov, diceUv(6), 0, -1, 0,
+                -h, -h, -h, h, -h, -h, h, -h, h, -h, -h, h);
+        face(vc, m, light, ov, diceUv(3), 1, 0, 0,
+                h, -h, h, h, -h, -h, h, h, -h, h, h, h);
+        face(vc, m, light, ov, diceUv(4), -1, 0, 0,
+                -h, -h, -h, -h, -h, h, -h, h, h, -h, h, -h);
+        face(vc, m, light, ov, diceUv(5), 0, 0, 1,
+                -h, -h, h, h, -h, h, h, h, h, -h, h, h);
+        face(vc, m, light, ov, diceUv(2), 0, 0, -1,
+                h, -h, -h, -h, -h, -h, -h, h, -h, h, h, -h);
+    }
+
+    private static Uv diceUv(int value) {
+        int[] r = TileAtlas.diceRect(value);
+        return new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
+    }
+
+    /** 把某个点数转到朝上需要的 X 轴角度。 */
+    private static float settleX(int value) {
+        return switch (value) {
+            case 2 -> 90f;
+            case 5 -> -90f;
+            case 6 -> 180f;
+            default -> 0f;
+        };
+    }
+
+    /** 把某个点数转到朝上需要的 Z 轴角度。 */
+    private static float settleZ(int value) {
+        return switch (value) {
+            case 3 -> 90f;
+            case 4 -> -90f;
+            default -> 0f;
+        };
     }
 
     // ================================================================

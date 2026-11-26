@@ -41,8 +41,18 @@ public final class Layout {
     // 入口
     // ================================================================
 
-    /** 算出整张桌子上的所有牌。 */
+    /** 算出整张桌子上的所有牌（牌墙从东家那端开始，等价于 {@code layout(s, 0, 0)}）。 */
     public static List<PlacedTile> layout(TableSnapshot s) {
+        return layout(s, 0, 0);
+    }
+
+    /**
+     * 算出整张桌子上的所有牌。
+     *
+     * @param startSeat  开牌墩所在的座位（0=東）
+     * @param startStack 从该座位牌墙<b>右端</b>数第几墩（0 起）
+     */
+    public static List<PlacedTile> layout(TableSnapshot s, int startSeat, int startStack) {
         List<PlacedTile> out = new ArrayList<>(256);
         for (int seat = 0; seat < 4; seat++) {
             TableSnapshot.SeatState st = s.seats()[seat];
@@ -50,7 +60,7 @@ public final class Layout {
             band(out, seat, st, mine ? s.viewerHand() : null);
             river(out, seat, st.river());
         }
-        wall(out, s.wallRemaining());
+        wall(out, s.wallRemaining(), startSeat, startStack);
         return out;
     }
 
@@ -213,21 +223,24 @@ public final class Layout {
     // ================================================================
 
     /**
-     * 牌墙。牌从 index 0 那一头开始消耗，所以墙朝一侧缩短；
-     * 杠后补牌从另一端（{@code stacks-1}）取。
+     * 牌墙。牌从开牌墩开始沿出牌方向消耗，所以缺口从开牌墩那一头扩大；
+     * 杠后补牌从另一端取。
      *
-     * <p><b>注意</b>：规则 §13 · 51b 已定"开牌墩由骰子定"，那之后要从开牌墩起排、缺口跟着走；
-     * 现在"固定从东家那端起"是**待替换的临时实现**。</p>
+     * <p><b>注意</b>：规则 §13 · 51b 已定"开牌墩由骰子定"；这里按 {@code (startSeat, startStack)}
+     * 把 68 墩排成一个环，缺口从开牌墩开始。</p>
      */
-    static void wall(List<PlacedTile> out, int remaining) {
+    static void wall(List<PlacedTile> out, int remaining, int startSeat, int startStack) {
         if (remaining <= 0) {
             return;
         }
         int stacks = (remaining + 1) / 2;
+        int base = Math.floorMod(startSeat * WALL_STACKS_PER_SIDE + startStack,
+                TableGeom.WALL_STACKS);
         for (int k = 0; k < stacks; k++) {
-            int seat = k / WALL_STACKS_PER_SIDE;
-            int idx = k % WALL_STACKS_PER_SIDE;
-            double along = (idx - (WALL_STACKS_PER_SIDE - 1) / 2.0) * TILE_W;
+            int idx = (base + k) % TableGeom.WALL_STACKS;
+            int seat = idx / WALL_STACKS_PER_SIDE;
+            int i = idx % WALL_STACKS_PER_SIDE;
+            double along = (i - (WALL_STACKS_PER_SIDE - 1) / 2.0) * TILE_W;
             int tilesInStack = Math.min(2, remaining - 2 * k);
             for (int t = 0; t < tilesInStack; t++) {
                 double y = TILE_T / 2 + t * TILE_T;

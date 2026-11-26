@@ -33,7 +33,18 @@ public final class TileAtlas {
     /** 牌种数量。 */
     public static final int KINDS = 34;
 
+    /** 骰子面：6 张 64×64，放在图集 (1536,0) 起的横排。 */
+    public static final int DICE_X0 = 1536;
+    public static final int DICE_Y0 = 0;
+    public static final int DICE_SIZE = 64;
+
     private TileAtlas() {
+    }
+
+    /** 骰子点数（1–6）在图集里的像素矩形。 */
+    public static int[] diceRect(int value) {
+        int x0 = DICE_X0 + (value - 1) * DICE_SIZE;
+        return new int[] {x0, DICE_Y0, x0 + DICE_SIZE, DICE_Y0 + DICE_SIZE};
     }
 
     /** 牌种 → 槽位；看不见牌面的（kind &lt; 0）回落到牌背。 */

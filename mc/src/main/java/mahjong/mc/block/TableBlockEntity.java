@@ -6,8 +6,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 
+import mahjong.mc.MahjongMod;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
+import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableSnapshot;
 import mahjong.mc.registry.ModBlocks;
 
@@ -24,6 +26,18 @@ public class TableBlockEntity extends BlockEntity {
     /** 逻辑层还没接（阶段 5）：先用一个固定的中局演示局面。 */
     private static TableSnapshot demo;
     private static List<PlacedTile> demoTiles;
+
+    /** 演示用的两颗骰子（1–6），及掷出的时刻。 */
+    private static final java.util.Random RNG = new java.util.Random();
+    private static int dieA = -1;
+    private static int dieB;
+    private static long rolledAt;
+    /** 缓存：当前墙起点对应的那套牌位置。 */
+    private static int cacheSeat = -1;
+    private static int cacheStack = -1;
+
+    /** 演示局面的庄家（规则 27：首局东家做庄）。 */
+    private static final int DEALER = 0;
 
     public TableBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlocks.TABLE_BE.get(), pos, state);
@@ -63,12 +77,68 @@ public class TableBlockEntity extends BlockEntity {
         return demo;
     }
 
-    /** 渲染用：桌上所有牌的位置。按快照缓存，快照变了才重算。 */
+    /** 渲染用：桌上所有牌的位置。按"快照 + 开牌墩"缓存，变了才重算。 */
     public List<PlacedTile> tiles() {
-        if (demoTiles == null) {
-            demoTiles = Layout.layout(snapshot());
+        ensureRolled();
+        int seat = wallStartSeat();
+        int stack = wallStartStack();
+        if (demoTiles == null || cacheSeat != seat || cacheStack != stack) {
+            demoTiles = Layout.layout(snapshot(), seat, stack);
+            cacheSeat = seat;
+            cacheStack = stack;
         }
         return demoTiles;
+    }
+
+    // ------------------------------------------------------------------
+    // 骰子 / 开牌墩（B1：纯表现层，逻辑层接进来之前先用演示值）
+    // ------------------------------------------------------------------
+
+    public int dieA() {
+        ensureRolled();
+        return dieA;
+    }
+
+    public int dieB() {
+        ensureRolled();
+        return dieB;
+    }
+
+    /** 两颗骰子的点数和 p（2–12）。 */
+    public int diceSum() {
+        ensureRolled();
+        return dieA + dieB;
+    }
+
+    /** 开牌墩在谁面前：从庄家起沿上家方向数 p 家（庄家算第 1 家）。 */
+    public int wallStartSeat() {
+        return Math.floorMod(DEALER - (diceSum() - 1), 4);
+    }
+
+    /** 开牌墩：从那面墙的右端数 p 墩（0 起）。一面墙 17 墩，p ≤ 12 不会绕圈。 */
+    public int wallStartStack() {
+        return (diceSum() - 1) % TableGeom.WALL_STACKS_PER_SIDE;
+    }
+
+    /** 骰子滚动进度：0 = 刚掷出，1 = 停稳。 */
+    public float rollProgress(float partialTick) {
+        if (level == null) {
+            return 1f;
+        }
+        float t = (level.getGameTime() + partialTick - rolledAt) / 45f;
+        return Math.max(0f, Math.min(1f, t));
+    }
+
+    private void ensureRolled() {
+        if (dieA > 0) {
+            return;
+        }
+        dieA = 1 + RNG.nextInt(6);
+        dieB = 1 + RNG.nextInt(6);
+        rolledAt = level == null ? 0 : level.getGameTime();
+        if (level != null) {
+            MahjongMod.LOG.info("[mahjong] dice {} + {} = {}", dieA, dieB, dieA + dieB);
+        }
     }
 
     /** 开局演示局面：136 张全在桌上（庄 14 / 闲 13 / 牌墙 83）。 */
