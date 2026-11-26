@@ -37,6 +37,7 @@ public final class TableTest {
         testTenHands();
         testTierEnabled();
         testNoHuman();
+        testScoreTableKeepsBrokeHuman();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -416,6 +417,32 @@ public final class TableTest {
     // 11. 没有真人不能开局
     // ==================================================================
 
+    private static void testScoreTableKeepsBrokeHuman() {
+        System.out.println("[T12] 只记分桌不踢穷真人 / 全踢光要关桌");
+
+        // 1 个真人 + 3 人机 = 只记分桌，钱包 0 也该能坐（记分根本不用钱）
+        Table t = new Table(4321L);
+        t.sit(new Table.Player(1, "穷鬼", true, 0), Seat.EAST);
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "只有 1 个真人 -> 只记分");
+        Table.Player p = t.player(Seat.EAST);
+        check(p != null && p.human, "钱包 0 也留在座位上");
+        eq(1, t.humanCount(), "真人还在，没被换成人机");
+
+        // 4 个真人全部 <4：按 36b 全被踢 → 没有真人 → 必须明确关桌，而不是停在半死状态
+        Table t2 = new Table(4322L);
+        for (Seat s : Seat.values()) {
+            t2.sit(new Table.Player(10 + s.index(), "穷" + s.label(), true, 3), s);
+        }
+        boolean threw = false;
+        try {
+            t2.startHand();
+        } catch (IllegalStateException e) {
+            threw = true;
+        }
+        check(threw, "全都不到 4 钻 -> 开局报错");
+        check(t2.phase() == Table.Phase.CLOSED, "并且桌子已经关闭");
+    }
     private static void testNoHuman() {
         System.out.println("[T11] 没有真人不能开局");
 

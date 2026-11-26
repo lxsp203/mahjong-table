@@ -185,7 +185,12 @@ public final class Table {
         }
         prepareSeats();
         if (humanCount() < 1) {
-            throw new IllegalStateException("真人最少 1 个（规则 34）");
+            // 走到这里说明"座位上空无一人"或"唯一的真人都被 36b 踢掉了"。
+            // 必须把桌子关掉再报错 —— 否则它会停在 WAITING，等一个永远不来的下一局。
+            phase = Phase.CLOSED;
+            note("没有真人了，桌子关闭");
+            throw new IllegalStateException(
+                    "桌上没有真人（座位空着，或余额不足 " + STAKE + " 被自动离座），本桌关闭（规则 34）");
         }
         handNumber++;
 
@@ -214,22 +219,21 @@ public final class Table {
                 note("空座 " + s + " 补人机");
             }
         }
-        // 规则 36b：真人余额不足 4 -> 自动离座补人机
-        for (Seat s : Seat.values()) {
-            Player p = seats[s.index()];
-            if (p.human && p.wallet < STAKE) {
-                note(p + " 余额 " + p.wallet + " < " + STAKE + "，自动离座");
-                seats[s.index()] = makeBot(s);
+        // 规则 36b：余额 < 4 的真人自动离座、补人机。
+        // **只对"本来会是真钱桌"的牌桌做**（4 个真人 + 没锁死）：只记分桌根本不用钱，
+        // 钱包多少都该能坐。以前这里无条件踢，结果会把记分桌上唯一那个（可能只是
+        // 上一桌输光了的）真人踢掉，然后 startHand 抛"真人最少 1 个"。
+        if (!scoreLocked && allHuman()) {
+            for (Seat s : Seat.values()) {
+                Player p = seats[s.index()];
+                if (p.human && p.wallet < STAKE) {
+                    note(p + " 余额 " + p.wallet + " < " + STAKE + "，自动离座，整桌转只记分");
+                    seats[s.index()] = makeBot(s);
+                }
             }
         }
         // 模式：4 个真人且没锁死才是 MONEY
-        boolean allHuman = true;
-        for (Seat s : Seat.values()) {
-            if (!seats[s.index()].human) {
-                allHuman = false;
-            }
-        }
-        mode = (!scoreLocked && allHuman) ? Mode.MONEY : Mode.SCORE;
+        mode = (!scoreLocked && allHuman()) ? Mode.MONEY : Mode.SCORE;
         if (mode == Mode.SCORE) {
             scoreLocked = true;
         }
@@ -241,6 +245,16 @@ public final class Table {
                         new MahjongAI.Config(), new Random(random.nextLong()));
             }
         }
+    }
+
+    /** 四个座位都是真人吗（调用时空座已经补过人机）。 */
+    private boolean allHuman() {
+        for (Seat s : Seat.values()) {
+            if (!seats[s.index()].human) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private Player makeBot(Seat seat) {

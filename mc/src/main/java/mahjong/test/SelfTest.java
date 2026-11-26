@@ -49,6 +49,7 @@ public final class SelfTest {
         testLedgerBasic();
         testLedgerTruncation();
         testLedgerProportional();
+        testLedgerOrder();
         testLedgerVoid();
         testDealOrder();
         testResponseOrder();
@@ -512,6 +513,36 @@ public final class SelfTest {
                 + st.received[Seat.NORTH.index()], "分配总额 = 实付");
     }
 
+    /**
+     * 结算结果必须与座位分配无关。
+     *
+     * <p>以前 `commit()` 是边结算边取可付额，而收款方即时入账 —— 于是"过一手"的钱会看
+     * 座位顺序而定：付款方排在过手人前面就过不去，排在后面就过得去。这里把同一笔经济
+     * 关系摆到两组不同的座位上，要求结果完全一致。</p>
+     */
+    private static void testLedgerOrder() {
+        System.out.println("[13b] 账本：结算与座位顺序无关");
+
+        // 付款方 → 过一手（手里 0）→ 最终收款方，各付 10
+        int[] forward = passThrough(Seat.EAST, Seat.SOUTH, Seat.WEST);    // 付款方座位序在前
+        int[] backward = passThrough(Seat.NORTH, Seat.SOUTH, Seat.WEST);  // 付款方座位序在后
+
+        check(forward[0] == backward[0] && forward[1] == backward[1]
+                && forward[2] == backward[2], "换座位分配结果必须一样");
+        eq(10, forward[0] + forward[1] + forward[2], "钱没凭空消失");
+        eq(0, forward[0], "付款方扣光");
+        eq(0, forward[2], "过手人本局可付 0（不算本局收到的钱），最终收款方收不到");
+    }
+
+    /** 三个角色摆到指定座位上，结算后返回 {付款方, 过一手, 收款方} 的余额。 */
+    private static int[] passThrough(Seat payer, Seat middle, Seat payee) {
+        Ledger l = new Ledger();
+        l.setBalance(payer, 10);
+        l.charge(payer, middle, 10, "过一手");
+        l.charge(middle, payee, 10, "过一手");
+        l.commit();
+        return new int[]{l.balance(payer), l.balance(middle), l.balance(payee)};
+    }
     private static void testLedgerVoid() {
         System.out.println("[13] 账本：流局作废");
 

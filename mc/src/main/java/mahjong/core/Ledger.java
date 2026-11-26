@@ -135,7 +135,17 @@ public final class Ledger {
             byPayer.get(e.payer.index()).add(e);
         }
 
-        // 2. 逐家结算
+        // 2. 先把每家的可付额**快照**下来。
+        //    不能边结算边取：收款方是即时入账的（下面 balance[payee] += pay[i]），
+        //    先结算的人"付不出"、后结算的人却因为刚收到钱而"付得出" —— 同一笔经济关系
+        //    换个座位分配结果就变了（过一手的那 10 钻会停在中间）。
+        //    规则 40e 没写"可付"按哪个时点算，这里选"结算开始的那一刻"，与座位序无关。
+        int[] availBySeat = new int[4];
+        for (Seat s : Seat.values()) {
+            availBySeat[s.index()] = escrow[s.index()] + balance[s.index()];
+        }
+
+        // 3. 逐家结算
         for (Seat payer : Seat.values()) {
             List<Entry> list = byPayer.get(payer.index());
             if (list.isEmpty()) {
@@ -148,7 +158,7 @@ public final class Ledger {
             }
             st.owed[idx] = owed;
 
-            int avail = escrow[idx] + balance[idx];
+            int avail = availBySeat[idx];
             int[] pay;
             if (owed <= avail) {
                 pay = new int[list.size()];
