@@ -232,8 +232,8 @@ public final class Table {
                 }
             }
         }
-        // 模式：4 个真人且没锁死才是 MONEY
-        mode = (!scoreLocked && allHuman()) ? Mode.MONEY : Mode.SCORE;
+        // 模式：4 个真人、每人都够 4 钻、且没锁死，才是真钱桌
+        mode = computeMode();
         if (mode == Mode.SCORE) {
             scoreLocked = true;
         }
@@ -247,7 +247,7 @@ public final class Table {
         }
     }
 
-    /** 四个座位都是真人吗（调用时空座已经补过人机）。 */
+    /** 四个座位都是真人吗（调用前空座已经补过人机）。 */
     private boolean allHuman() {
         for (Seat s : Seat.values()) {
             if (!seats[s.index()].human) {
@@ -255,6 +255,46 @@ public final class Table {
             }
         }
         return true;
+    }
+
+    /** 按当前座位和钱包算模式，<b>不</b>改 {@link #scoreLocked}。空座、人机、余额不足都算只记分。 */
+    private Mode computeMode() {
+        if (scoreLocked) {
+            return Mode.SCORE;
+        }
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p == null || !p.human || p.wallet < STAKE) {
+                return Mode.SCORE;
+            }
+        }
+        return Mode.MONEY;
+    }
+
+    /**
+     * 散桌 / 重置：把这张桌子退回"刚放下来"的状态。
+     *
+     * <p><b>为什么需要</b>：桌上出现人机之后本桌永久只记分（Q18=B），而"一个人先开一桌
+     * 练手"必然会引入人机 —— 于是朋友来了也打不了真钱，只能把方块拆了重放。这个方法就是
+     * 那个"拆了重放"，但不用拆方块。</p>
+     *
+     * <p><b>做什么</b>：解锁 {@link #scoreLocked}、按当前座位重算模式、庄家回到东家
+     * （规则 27：首局东侧座位做庄）。<b>不赶人</b> —— 人机座位本来就能被真人顶掉
+     * （{@link #sit}），所以四个人坐下之后就能重新打成真钱桌。</p>
+     *
+     * <p><b>不允许在牌局进行中调用</b>：局中要退请走 {@link #leave}（本局作废）。</p>
+     */
+    public void reset() {
+        if (phase == Phase.RUNNING) {
+            throw new IllegalStateException("牌局进行中不能散桌（要退请走 leave，本局作废）");
+        }
+        scoreLocked = false;
+        mode = computeMode();
+        dealer = Seat.EAST;
+        if (phase == Phase.CLOSED) {
+            phase = Phase.WAITING;
+        }
+        note("散桌（重置）：模式 = " + mode + "，庄家回到 " + dealer);
     }
 
     private Player makeBot(Seat seat) {

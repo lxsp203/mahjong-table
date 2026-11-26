@@ -38,6 +38,7 @@ public final class TableTest {
         testTierEnabled();
         testNoHuman();
         testScoreTableKeepsBrokeHuman();
+        testResetTable();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -442,6 +443,42 @@ public final class TableTest {
         }
         check(threw, "全都不到 4 钻 -> 开局报错");
         check(t2.phase() == Table.Phase.CLOSED, "并且桌子已经关闭");
+    }
+    private static void testResetTable() {
+        System.out.println("[T13] 散桌 / 重置：练手之后还能打真钱");
+
+        // 一个人先开一桌练手 -> 必然补 3 个人机 -> 只记分 + 锁死
+        Table t = new Table(555L);
+        t.sit(new Table.Player(1, "我", true, 100), Seat.EAST);
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "一个人 + 3 人机 -> 只记分");
+        check(t.isScoreLocked(), "锁死");
+
+        // 局中不许散桌
+        boolean threw = false;
+        try {
+            t.reset();
+        } catch (IllegalStateException e) {
+            threw = true;
+        }
+        check(threw, "牌局进行中不能散桌");
+
+        // 打完这一局，三个朋友坐上来（顶掉人机）
+        playOut(t);
+        for (Seat s : new Seat[]{Seat.SOUTH, Seat.WEST, Seat.NORTH}) {
+            t.sit(new Table.Player(10 + s.index(), "朋友" + s.label(), true, 100), s);
+        }
+        eq(4, t.humanCount(), "四个真人到齐");
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "没散桌之前仍然只记分");
+
+        t.reset();
+        eq(Table.Mode.MONEY.ordinal(), t.mode().ordinal(), "散桌之后恢复真钱模式");
+        check(!t.isScoreLocked(), "解锁了");
+        eq(Seat.EAST.index(), t.dealer().index(), "庄家回到东家（首局规矩）");
+
+        confirmAll(t);
+        t.startHand();
+        check(t.isMoneyHand(), "下一局真的是真钱");
     }
     private static void testNoHuman() {
         System.out.println("[T11] 没有真人不能开局");
