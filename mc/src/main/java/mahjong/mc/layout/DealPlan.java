@@ -76,12 +76,14 @@ public final class DealPlan {
             }
             PlacedTile target = hand.get(slot);
 
-            // 源：牌墙序列的第 i 张（每墩 2 张，先下后上）
+            // 源：牌墙序列的第 i 张。一墩 2 张，**先拿上面那张、再拿下面那张** ——
+            // 反过来（先下后上）在物理上不可能，而且发出去 53 张是奇数，
+            // 最后会剩下一张"下层被抽走、上层悬在半空"的牌（真踩过）。
             int idx = (base + i / 2) % TableGeom.WALL_STACKS;
             int wSeat = idx / TableGeom.WALL_STACKS_PER_SIDE;
             int wK = idx % TableGeom.WALL_STACKS_PER_SIDE;
             double along = (wK - (TableGeom.WALL_STACKS_PER_SIDE - 1) / 2.0) * TableGeom.TILE_W;
-            double y = TableGeom.TILE_T / 2 + (i % 2) * TableGeom.TILE_T;
+            double y = TableGeom.TILE_T / 2 + (1 - i % 2) * TableGeom.TILE_T;
 
             out.add(new Flight(target.kind(), target.face(),
                     Layout.wx(wSeat, along, TableGeom.WALL_R), y,

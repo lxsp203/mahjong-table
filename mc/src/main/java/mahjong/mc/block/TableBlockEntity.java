@@ -36,9 +36,10 @@ public class TableBlockEntity extends BlockEntity {
     private static int dieB;
     /** 掷出时刻（墙钟，纳秒）。用墙钟避免客户端补 tick 把动画瞬间跳过。 */
     private static long rolledAtNanos;
-    /** 缓存：当前墙起点对应的那套牌位置。 */
+    /** 缓存：当前墙起点 / 墙上剩余张数对应的那套牌位置。 */
     private static int cacheSeat = -1;
     private static int cacheStack = -1;
+    private static int cacheWall = -1;
     /** 发牌动画的起终点。 */
     private static List<DealPlan.Flight> flights;
     /** 调试：发牌阶段（0 未开始 / 1 进行中 / 2 结束）与最近一次的 tick 值。 */
@@ -86,18 +87,40 @@ public class TableBlockEntity extends BlockEntity {
         return demo;
     }
 
-    /** 渲染用：桌上所有牌的位置。按"快照 + 开牌墩"缓存，变了才重算。 */
+    /** 渲染用：桌上所有牌的位置。按"快照 + 开牌墩 + 墙上还剩几张"缓存，变了才重算。 */
     public List<PlacedTile> tiles() {
         ensureRolled();
         int seat = wallStartSeat();
         int stack = wallStartStack();
-        if (demoTiles == null || cacheSeat != seat || cacheStack != stack) {
-            demoTiles = Layout.layout(snapshot(), seat, stack);
-            flights = DealPlan.build(snapshot(), seat, stack, DEALER);
+        int wallNow = wallCountNow();
+        // 一个缓存键管住三样东西：开牌墩、墙上张数（发牌动画期间每 tick 都在变）
+        if (demoTiles == null || cacheSeat != seat || cacheStack != stack || cacheWall != wallNow) {
+            TableSnapshot s = snapshot();
+            demoTiles = Layout.layout(
+                    new TableSnapshot(s.seats(), wallNow, s.viewerSeat(), s.viewerHand()), seat, stack);
+            flights = DealPlan.build(s, seat, stack, DEALER);
             cacheSeat = seat;
             cacheStack = stack;
+            cacheWall = wallNow;
         }
         return demoTiles;
+    }
+
+    /**
+     * 现在墙上还剩几张。
+     *
+     * <p>发牌动画每飞出一张，墙上就该少一张 —— 否则缺口不会跟着长出来，而飞出去的牌
+     * 又是从墙上起飞的，会变成"凭空出现"。飞完 53 张之后就等于快照里的张数。</p>
+     */
+    private int wallCountNow() {
+        int finalCount = snapshot().wallRemaining();
+        float ticks = dealTicks(0f);
+        if (ticks <= 0f || ticks >= DealPlan.TOTAL_TICKS) {
+            return finalCount;
+        }
+        // 第 i 张牌在 ticks >= i 时起飞（见 TableRenderer.drawFlights 的 local 计算）
+        int off = Math.min(DealPlan.DEALT, (int) ticks + 1);
+        return finalCount + (DealPlan.DEALT - off);
     }
 
     /** 发牌动画：53 张牌从墙到手的起终点。 */
@@ -187,6 +210,7 @@ public class TableBlockEntity extends BlockEntity {
         flights = null;
         cacheSeat = -1;
         cacheStack = -1;
+        cacheWall = -1;
         dealPhase = 0;
     }
 

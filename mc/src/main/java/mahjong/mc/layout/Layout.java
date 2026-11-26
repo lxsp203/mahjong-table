@@ -41,7 +41,7 @@ public final class Layout {
     // 入口
     // ================================================================
 
-    /** 算出整张桌子上的所有牌（牌墙从东家那端开始，等价于 {@code layout(s, 0, 0)}）。 */
+    /** 算出整张桌子上的所有牌（开牌墩默认在东家那面墙的右端，等价于 {@code layout(s, 0, 0)}）。 */
     public static List<PlacedTile> layout(TableSnapshot s) {
         return layout(s, 0, 0);
     }
@@ -223,11 +223,22 @@ public final class Layout {
     // ================================================================
 
     /**
-     * 牌墙。牌从开牌墩开始沿出牌方向消耗，所以缺口从开牌墩那一头扩大；
-     * 杠后补牌从另一端取。
+     * 牌墙。牌从开牌墩起沿出牌方向被吃掉（§13 · 51b），所以<b>剩下的墩在环上排成一整段
+     * "末尾"</b>：缺口紧贴开牌墩、朝出牌方向扩大，而不是反过来。
      *
-     * <p><b>注意</b>：规则 §13 · 51b 已定"开牌墩由骰子定"；这里按 {@code (startSeat, startStack)}
-     * 把 68 墩排成一个环，缺口从开牌墩开始。</p>
+     * <p>换句话说：开牌墩是缺口的第一墩，不是牌墙的第一墩。别写成"从开牌墩起排
+     * <code>remaining/2</code> 墩"——那样画出来的是被吃掉的那一段。</p>
+     *
+     * <p><b>半墩只在缺口那一侧，而且是下面的那张</b>：发出去 53 张是奇数，开牌墩那一墩
+     * 上层先被拿走、剩的是压在下层的那张（牌只能从上面拿）。所以张数为奇数时，
+     * 第一墩画 1 张、<b>落在桌面上</b>；后面的墩都是满的。</p>
+     *
+     * <p>⚠️ 这一条和 {@code DealPlan} 的取牌层序是一对：谁先拿、剩哪张，两处必须同时改。
+     * 早期两处都按"先下后上"写，结果剩下的是上层那张 —— 看起来就是一张牌悬在半空。</p>
+     *
+     * <p>杠后补牌从另一端取（{@code Wall.drawTail()} 取序列末尾），视觉上就是<b>开牌墩前面
+     * 那一墩</b>。本方法只按 {@code remaining} 画，不知道已经补过几个杠，所以
+     * "另一端也让出一张"这件事现在还没画出来——接逻辑层时把补牌张数一起传进来即可。</p>
      */
     static void wall(List<PlacedTile> out, int remaining, int startSeat, int startStack) {
         if (remaining <= 0) {
@@ -236,12 +247,17 @@ public final class Layout {
         int stacks = (remaining + 1) / 2;
         int base = Math.floorMod(startSeat * WALL_STACKS_PER_SIDE + startStack,
                 TableGeom.WALL_STACKS);
+        // 牌从 base 起被吃掉，所以剩下的 stacks 墩是环上"最后一段"：从 base 往回数 stacks 墩，
+        // 也就是说 base 本身已经空了，最后一张牌落在 base 的前一墩（杠就从那里补）
+        int start = Math.floorMod(base + TableGeom.WALL_STACKS - stacks, TableGeom.WALL_STACKS);
+        // 奇数张 -> 缺口那一墩只剩下面那张（上层先被拿走）
+        int headTiles = (remaining & 1) == 1 ? 1 : 2;
         for (int k = 0; k < stacks; k++) {
-            int idx = (base + k) % TableGeom.WALL_STACKS;
+            int idx = (start + k) % TableGeom.WALL_STACKS;
             int seat = idx / WALL_STACKS_PER_SIDE;
             int i = idx % WALL_STACKS_PER_SIDE;
             double along = (i - (WALL_STACKS_PER_SIDE - 1) / 2.0) * TILE_W;
-            int tilesInStack = Math.min(2, remaining - 2 * k);
+            int tilesInStack = k == 0 ? headTiles : 2;
             for (int t = 0; t < tilesInStack; t++) {
                 double y = TILE_T / 2 + t * TILE_T;
                 out.add(place(seat, -1, along, WALL_R, y,

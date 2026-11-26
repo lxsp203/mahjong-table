@@ -1,6 +1,7 @@
 package mahjong.mc.layout;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import static mahjong.mc.layout.TableGeom.BAND_IN;
@@ -50,6 +51,9 @@ public final class LayoutTest {
 
         section("无重叠");
         overlap();
+
+        section("牌墙缺口");
+        wallGap();
 
         section("极端局面");
         extremes();
@@ -263,22 +267,125 @@ public final class LayoutTest {
         }
         check("四个座位的手牌带完全对称", equal);
 
-        // 每个座位的墙牌数量相同
+        // 每个座位的墙牌数量（缺口方向单独在 wallGap() 里查）
         int[] wallPerSeat = new int[4];
         for (PlacedTile t : tiles) {
             if (t.zone() == PlacedTile.Zone.WALL) {
                 wallPerSeat[seatOf(t.cx(), t.cz())]++;
             }
         }
-        // 牌墙从東起按顺序消耗，所以张数应当是"前几边满、后面递减到 0"的形状
-        boolean prefix = true;
-        for (int i = 1; i < 4; i++) {
-            prefix &= wallPerSeat[i] <= wallPerSeat[i - 1];
-        }
-        check("牌墙按东起顺序消耗，张数逐边递减到 0", prefix);
         check(String.format("墙牌总数 = %d + %d + %d + %d = 83", wallPerSeat[0], wallPerSeat[1],
                         wallPerSeat[2], wallPerSeat[3]),
                 wallPerSeat[0] + wallPerSeat[1] + wallPerSeat[2] + wallPerSeat[3] == 83);
+    }
+
+    // ================================================================
+    // 牌墙缺口
+    // ================================================================
+
+    /**
+     * 缺口必须在<b>开牌墩那一侧</b>：牌从开牌墩起沿出牌方向被吃掉（§13 · 51b），
+     * 所以剩下的墩是环上一整段"末尾"，最后一墩就贴在开牌墩前面
+     * —— 不是从开牌墩起排 {@code remaining/2} 墩（那画的是被吃掉的那一段）。
+     */
+    private static void wallGap() {
+        TableSnapshot.SeatState same = TableSnapshot.SeatState.plain(13);
+        TableSnapshot s = new TableSnapshot(
+                new TableSnapshot.SeatState[]{same, same, same, same}, 83, 0, null);
+
+        // 开局 83 张 = 42 墩；发出去 53 张 = 26 墩 + 1 张 -> 缺口从开牌墩起吞掉前 26 墩
+        int consumedStacks = (136 - 83) / 2;
+
+        for (int seat = 0; seat < 4; seat++) {
+            for (int stack : new int[]{0, 7, 16}) {
+                int base = Math.floorMod(seat * TableGeom.WALL_STACKS_PER_SIDE + stack,
+                        TableGeom.WALL_STACKS);
+                int[] perStack = new int[TableGeom.WALL_STACKS];
+                double[] minY = new double[TableGeom.WALL_STACKS];
+                Arrays.fill(minY, 9);
+                int total = 0;
+                for (PlacedTile t : Layout.layout(s, seat, stack)) {
+                    if (t.zone() != PlacedTile.Zone.WALL) {
+                        continue;
+                    }
+                    int off = Math.floorMod(ringIndex(t) - base, TableGeom.WALL_STACKS);
+                    perStack[off]++;
+                    minY[off] = Math.min(minY[off], t.minY());
+                    total++;
+                }
+
+                int first = -1;
+                int last = -1;
+                int half = -1;
+                for (int k = 0; k < perStack.length; k++) {
+                    if (perStack[k] == 0) {
+                        continue;
+                    }
+                    if (first < 0) {
+                        first = k;
+                    }
+                    last = k;
+                    if (perStack[k] != 2) {
+                        half = k;
+                    }
+                }
+
+                check(String.format("开牌墩 %d/%d：缺口从开牌墩起吃掉 %d 墩（第一墩在 +%d）",
+                        seat, stack, consumedStacks, first), first == consumedStacks);
+                check(String.format("开牌墩 %d/%d：最后一墩贴在开牌墩前面（+%d）",
+                        seat, stack, last), last == TableGeom.WALL_STACKS - 1);
+                check(String.format("开牌墩 %d/%d：半墩只有一处、在缺口那一侧、且落桌面上（只剩下面那张）",
+                        seat, stack), half == first && Math.abs(minY[half]) < 1e-9);
+
+                // 每一墩最低的那张都必须贴在桌面上 —— 悬空的那张牌就是这么漏出去的
+                boolean noFloat = true;
+                for (int k = 0; k < perStack.length; k++) {
+                    if (perStack[k] > 0) {
+                        noFloat &= minY[k] < 1e-9;
+                    }
+                }
+                check(String.format("开牌墩 %d/%d：没有悬空的牌", seat, stack), noFloat);
+                check(String.format("开牌墩 %d/%d：墙牌 %d 张", seat, stack, total), total == 83);
+            }
+        }
+
+        // 张数为偶数时没有半墩；换个开牌墩（西家右端第 6 墩），缺口跟着走
+        TableSnapshot even = new TableSnapshot(
+                new TableSnapshot.SeatState[]{same, same, same, same}, 82, 0, null);
+        int base = 2 * TableGeom.WALL_STACKS_PER_SIDE + 5;
+        int[] perStack = new int[TableGeom.WALL_STACKS];
+        for (PlacedTile t : Layout.layout(even, 2, 5)) {
+            if (t.zone() == PlacedTile.Zone.WALL) {
+                perStack[Math.floorMod(ringIndex(t) - base, TableGeom.WALL_STACKS)]++;
+            }
+        }
+        int half = -1;
+        int first = -1;
+        for (int k = 0; k < perStack.length; k++) {
+            if (perStack[k] != 0 && perStack[k] != 2) {
+                half = k;
+            }
+            if (perStack[k] > 0 && first < 0) {
+                first = k;
+            }
+        }
+        check("剩 82 张（偶数）时没有半墩", half < 0);
+        check(String.format("剩 82 张时缺口吃掉 %d 墩（第一墩在 +%d）", (136 - 82) / 2, first),
+                first == (136 - 82) / 2);
+    }
+
+    /** 由墙牌的世界坐标反推它在 68 墩环上的下标（0..67）。 */
+    private static int ringIndex(PlacedTile t) {
+        int seat = seatOf(t.cx(), t.cz());
+        double along = switch (seat) {
+            case 0 -> t.cz();
+            case 1 -> -t.cx();
+            case 2 -> -t.cz();
+            default -> t.cx();
+        };
+        int perSide = TableGeom.WALL_STACKS_PER_SIDE;
+        int i = (int) Math.round(along / TILE_W + (perSide - 1) / 2.0);
+        return seat * perSide + i;
     }
 
     /** 由坐标反推座位（近似即可，只用于自检）。 */
