@@ -3,7 +3,7 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
-> **v0.2.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
+> **v0.3.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
 > **B0（同日）**：逻辑层第一次真正被驱动起来 —— 四个座位由人机顶上，客户端每 0.4 秒走一步，
 > 牌桌上跑的是**真牌局**（不再是写死的演示快照）。
 > 进度、踩过的坑、下一步 → **[`docs/开发日志.md`](docs/开发日志.md)**
@@ -53,7 +53,7 @@ test-layout.bat         :: 只有布局 86 项（test-link 已包含，单独跑
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
-gradlew.bat build       :: 编译成 jar（mahjong-0.2.0.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.3.0.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
