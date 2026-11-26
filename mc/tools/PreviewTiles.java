@@ -4,6 +4,8 @@ import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.geom.AffineTransform;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.util.ArrayList;
@@ -17,17 +19,18 @@ import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableParts;
 import mahjong.mc.layout.TableSnapshot;
+import mahjong.mc.layout.TileAtlas;
 
 /**
- * 牌桌 + 牌的离线预览（<b>纯色</b>，不带贴图）。
+ * 牌桌 + 牌的离线预览（<b>牌带贴图</b>，桌体仍是纯色）。
  *
  * <p>和 {@code preview-table.bat} 的区别：那个只画桌体，这个把 {@link Layout} 算出来的每一张牌
- * 也画上去 —— 用来核对<b>牌的密度、朝向、牌背/牌面该贴在哪一面</b>，不用开游戏。</p>
+ * 也画上去，而且直接从 {@code table_atlas.png} 取 UV —— 和游戏里 {@code TableRenderer} 用的是
+ * 同一份图集、同一套 {@link TileAtlas} 映射。所以这张图能代表游戏里的样子。</p>
  *
- * <p>配色只是占位：牌背用 3 号参考图的暗青，牌面先用象牙白，牌侧浅灰白。
- * 真正的牌面/牌背要进图集，这里只验证几何和分区。</p>
+ * <p>等距投影是平行投影，每个面都是平行四边形，仿射变换贴图是精确的（不需要透视校正）。</p>
  *
- * <p>跑法：{@code preview-tiles.bat}（在 mc/ 下）。输出 {@code docs/table-tiles-preview.png}。</p>
+ * <p>跑法：{@code preview-tiles.bat}（在 mc/ 下）。输出 {@code docs/table-tiles-*.png}。</p>
  */
 public final class PreviewTiles {
 
@@ -39,20 +42,16 @@ public final class PreviewTiles {
     private static final Color C_GOLD = new Color(0xC9, 0xA9, 0x63);
     private static final Color C_FELT = new Color(0x1E, 0x5E, 0x4F);
 
-    /** 牌面：象牙白。 */
-    private static final Color C_FRONT = new Color(0xEF, 0xE7, 0xD2);
-    /** 牌背：3 号参考图的暗青。 */
-    private static final Color C_BACK = new Color(0x1D, 0x4A, 0x4D);
-    /** 牌侧：浅灰白。 */
-    private static final Color C_SIDE = new Color(0xB9, 0xB4, 0xA4);
+    private static BufferedImage atlas;
 
     private PreviewTiles() {
     }
 
-    /** 一个轴对齐盒子 + 三个可见面各自的颜色。 */
+    /** 一个轴对齐盒子。{@code tile} 非空时按贴图画，否则按纯色画（桌体）。 */
     private record Box(double x0, double y0, double z0,
                        double x1, double y1, double z1,
-                       Color top, Color east, Color south) {
+                       Color top, Color east, Color south,
+                       PlacedTile tile) {
         /** 等距投影下越靠 +x/+z 越近，画家算法按它排。 */
         double depth() {
             return x0 + z0;
@@ -60,6 +59,11 @@ public final class PreviewTiles {
     }
 
     public static void main(String[] args) throws Exception {
+        File tex = new File("src/main/resources/assets/mahjong/textures/block/table_atlas.png");
+        atlas = ImageIO.read(tex);
+        if (atlas == null) {
+            throw new IllegalStateException("读不到图集：" + tex.getAbsolutePath());
+        }
         write(render(initial(), "开局 · 136 张"), "table-tiles-initial.png");
         write(render(demo(), "中局 · 有副露和牌河"), "table-tiles-preview.png");
     }
@@ -80,6 +84,8 @@ public final class PreviewTiles {
         Graphics2D g = img.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 
         g.setPaint(new java.awt.GradientPaint(0, 0, new Color(0x1A, 0x18, 0x16), 0, H,
                 new Color(0x0A, 0x09, 0x08)));
@@ -87,7 +93,7 @@ public final class PreviewTiles {
 
         g.setColor(new Color(0xE8, 0xD9, 0xB8));
         g.setFont(new Font("Microsoft YaHei", Font.BOLD, 22));
-        g.drawString("牌桌 + 牌的离线预览 · " + label + "（纯色 · 布局来自 Layout）", 40, 44);
+        g.drawString("牌桌 + 牌的离线预览 · " + label + "（牌贴图集，桌体纯色）", 40, 44);
 
         List<PlacedTile> tiles = Layout.layout(snap);
 
@@ -119,7 +125,7 @@ public final class PreviewTiles {
     }
 
     // ================================================================
-    // 桌体
+    // 盒子的来源
     // ================================================================
 
     private static List<Box> tableBoxes() {
@@ -130,17 +136,12 @@ public final class PreviewTiles {
                 case TOP -> C_FELT;
                 case WOOD -> C_WOOD;
             };
-            // 台面板的顶面是绒布，四个侧面是木料
             Color side = p.kind() == TableParts.Kind.TOP ? C_WOOD : base;
             out.add(new Box(p.x0(), p.y0(), p.z0(), p.x1(), p.y1(), p.z1(),
-                    base, side, side));
+                    base, side, side, null));
         }
         return out;
     }
-
-    // ================================================================
-    // 牌
-    // ================================================================
 
     private static List<Box> tileBoxes(List<PlacedTile> tiles) {
         List<Box> out = new ArrayList<>(tiles.size());
@@ -148,38 +149,9 @@ public final class PreviewTiles {
             double y0 = TableGeom.TABLE_TOP_Y + t.minY();
             double y1 = TableGeom.TABLE_TOP_Y + t.maxY();
             out.add(new Box(t.minX(), y0, t.minZ(), t.maxX(), y1, t.maxZ(),
-                    faceColor(t, PlacedTile.Face.UP),
-                    faceColor(t, PlacedTile.Face.EAST),
-                    faceColor(t, PlacedTile.Face.SOUTH)));
+                    null, null, null, t));
         }
         return out;
-    }
-
-    /**
-     * 这个朝向上该贴什么颜色：正面 / 牌背 / 侧面。
-     *
-     * <p>关键：{@code kind = -1} 的牌（别人的暗牌、牌墙）<b>连正面也画成牌背</b> ——
-     * 否则站到别人身后就能从侧面看见牌面。这条和逻辑层的脱敏边界是同一件事。</p>
-     */
-    private static Color faceColor(PlacedTile t, PlacedTile.Face dir) {
-        if (t.face() == dir) {
-            return t.revealed() ? C_FRONT : C_BACK;
-        }
-        if (opposite(t.face()) == dir) {
-            return C_BACK;
-        }
-        return C_SIDE;
-    }
-
-    private static PlacedTile.Face opposite(PlacedTile.Face f) {
-        return switch (f) {
-            case UP -> PlacedTile.Face.DOWN;
-            case DOWN -> PlacedTile.Face.UP;
-            case EAST -> PlacedTile.Face.WEST;
-            case WEST -> PlacedTile.Face.EAST;
-            case SOUTH -> PlacedTile.Face.NORTH;
-            case NORTH -> PlacedTile.Face.SOUTH;
-        };
     }
 
     // ================================================================
@@ -187,26 +159,118 @@ public final class PreviewTiles {
     // ================================================================
 
     private static void drawBox(Graphics2D g, Box b) {
+        if (b.tile() != null) {
+            drawTile(g, b);
+            return;
+        }
         // 顶面
-        fill(g, b.top, 1.00,
-                b.x0, b.y1, b.z0,
-                b.x1, b.y1, b.z0,
-                b.x1, b.y1, b.z1,
-                b.x0, b.y1, b.z1);
+        fill(g, b.top(), 1.00,
+                b.x0(), b.y1(), b.z0(),
+                b.x1(), b.y1(), b.z0(),
+                b.x1(), b.y1(), b.z1(),
+                b.x0(), b.y1(), b.z1());
         // 南面 +Z
-        fill(g, b.south, 0.82,
-                b.x0, b.y0, b.z1,
-                b.x1, b.y0, b.z1,
-                b.x1, b.y1, b.z1,
-                b.x0, b.y1, b.z1);
+        fill(g, b.south(), 0.82,
+                b.x0(), b.y0(), b.z1(),
+                b.x1(), b.y0(), b.z1(),
+                b.x1(), b.y1(), b.z1(),
+                b.x0(), b.y1(), b.z1());
         // 东面 +X
-        fill(g, b.east, 0.66,
-                b.x1, b.y0, b.z0,
-                b.x1, b.y0, b.z1,
-                b.x1, b.y1, b.z1,
-                b.x1, b.y1, b.z0);
+        fill(g, b.east(), 0.66,
+                b.x1(), b.y0(), b.z0(),
+                b.x1(), b.y0(), b.z1(),
+                b.x1(), b.y1(), b.z1(),
+                b.x1(), b.y1(), b.z0());
     }
 
+    /** 一张牌：顶面、南面、东面，每面从图集取 UV。 */
+    private static void drawTile(Graphics2D g, Box b) {
+        PlacedTile t = b.tile();
+        // 顶面 +Y
+        texFace(g, t, PlacedTile.Face.UP, 1.00,
+                b.x0(), b.y1(), b.z1(),
+                b.x1(), b.y1(), b.z1(),
+                b.x1(), b.y1(), b.z0(),
+                b.x0(), b.y1(), b.z0());
+        // 南面 +Z
+        texFace(g, t, PlacedTile.Face.SOUTH, 0.82,
+                b.x0(), b.y0(), b.z1(),
+                b.x1(), b.y0(), b.z1(),
+                b.x1(), b.y1(), b.z1(),
+                b.x0(), b.y1(), b.z1());
+        // 东面 +X
+        texFace(g, t, PlacedTile.Face.EAST, 0.66,
+                b.x1(), b.y0(), b.z1(),
+                b.x1(), b.y0(), b.z0(),
+                b.x1(), b.y1(), b.z0(),
+                b.x1(), b.y1(), b.z1());
+    }
+
+    /**
+     * 一个贴图面。四个角按 {@code (u0,v1) → (u1,v1) → (u1,v0) → (u0,v0)} 对应，
+     * 和渲染器 {@code TableRenderer.face()} 的顺序完全一致。
+     */
+    private static void texFace(Graphics2D g, PlacedTile t, PlacedTile.Face dir, double light,
+                                double ax, double ay, double az,
+                                double bx, double by, double bz,
+                                double cx, double cy, double cz,
+                                double dx, double dy, double dz) {
+        TileAtlas.Role role = TileAtlas.role(t, dir);
+        int slot = switch (role) {
+            case FRONT -> TileAtlas.slot(t.kind());
+            case BACK -> TileAtlas.BACK_SLOT;
+            case SIDE -> TileAtlas.SIDE_SLOT;
+        };
+        int[] r = TileAtlas.rect(slot);
+
+        double[] p0 = proj(ax, ay, az);
+        double[] p1 = proj(bx, by, bz);
+        double[] p3 = proj(dx, dy, dz);
+
+        // 源点：P0 ↔ (r0,r3)、P1 ↔ (r2,r3)、P3 ↔ (r0,r1)
+        double du = r[2] - r[0];
+        double dv = r[1] - r[3];
+        double a = (p1[0] - p0[0]) / du;
+        double bb = (p1[1] - p0[1]) / du;
+        double c = (p3[0] - p0[0]) / dv;
+        double d = (p3[1] - p0[1]) / dv;
+        double e = p0[0] - a * r[0] - c * r[3];
+        double f = p0[1] - bb * r[0] - d * r[3];
+
+        Polygon poly = new Polygon();
+        add(poly, ax, ay, az);
+        add(poly, bx, by, bz);
+        add(poly, cx, cy, cz);
+        add(poly, dx, dy, dz);
+
+        AffineTransform old = g.getTransform();
+        Shape oldClip = g.getClip();
+        g.setClip(poly);
+        g.transform(new AffineTransform(a, bb, c, d, e, f));
+        g.drawImage(atlas, r[0], r[1], r[2], r[3], r[0], r[1], r[2], r[3], null);
+        g.setTransform(old);
+        g.setClip(oldClip);
+
+        // 明暗
+        int shade = (int) Math.round((1.0 - light) * 150);
+        if (shade > 0) {
+            g.setColor(new Color(0, 0, 0, shade));
+            g.fill(poly);
+        }
+        g.setColor(new Color(0, 0, 0, 60));
+        g.setStroke(new BasicStroke(0.7f));
+        g.draw(poly);
+    }
+
+    private static double[] proj(double x, double y, double z) {
+        double cos = Math.cos(Math.toRadians(30));
+        double sin = Math.sin(Math.toRadians(30));
+        return new double[] {
+                (x - z) * cos * SCALE + W / 2.0,
+                ((x + z) * sin - y) * SCALE + H / 2.0 + 60};
+    }
+
+    /** 四个角点（世界坐标）→ 投影 → 填充纯色。 */
     private static void fill(Graphics2D g, Color base, double light,
                              double ax, double ay, double az,
                              double bx, double by, double bz,
@@ -226,11 +290,8 @@ public final class PreviewTiles {
     }
 
     private static void add(Polygon poly, double x, double y, double z) {
-        double cos = Math.cos(Math.toRadians(30));
-        double sin = Math.sin(Math.toRadians(30));
-        double sx = (x - z) * cos * SCALE + W / 2.0;
-        double sy = ((x + z) * sin - y) * SCALE + H / 2.0 + 60;
-        poly.addPoint((int) Math.round(sx), (int) Math.round(sy));
+        double[] p = proj(x, y, z);
+        poly.addPoint((int) Math.round(p[0]), (int) Math.round(p[1]));
     }
 
     private static Color scale(Color c, double f) {
@@ -242,9 +303,9 @@ public final class PreviewTiles {
 
     private static void legend(Graphics2D g) {
         g.setFont(new Font("Microsoft YaHei", Font.PLAIN, 15));
-        Color[] cs = {C_FRONT, C_BACK, C_SIDE, C_WOOD, C_GOLD, C_FELT};
-        String[] names = {"牌面（象牙白）", "牌背（3 号参考图的暗青）", "牌侧（浅灰白）",
-                "木料", "金料", "绒布"};
+        Color[] cs = {new Color(0xEF, 0xE7, 0xD2), new Color(0x1D, 0x4A, 0x4D),
+                new Color(0xB9, 0xB4, 0xA4), C_WOOD, C_GOLD, C_FELT};
+        String[] names = {"牌面（34 种）", "牌背（3 号参考图）", "牌侧", "木料", "金料", "绒布"};
         int y = H - 150;
         for (int i = 0; i < cs.length; i++) {
             g.setColor(cs[i]);
@@ -255,14 +316,14 @@ public final class PreviewTiles {
     }
 
     // ================================================================
-    // 演示用的一桌牌
+    // 演示局面
     // ================================================================
 
     /** 开局：庄家 14 张、闲家 13 张、牌墙 83 张（= 136 − 53）。 */
     private static TableSnapshot initial() {
         int[] hand = {0, 0, 1, 2, 3, 4, 9, 9, 9, 13, 17, 20, 27, 31};
         return new TableSnapshot(
-                new TableSnapshot.SeatState[]{
+                new TableSnapshot.SeatState[] {
                         new TableSnapshot.SeatState(14, List.of(), new int[0]),
                         TableSnapshot.SeatState.plain(13),
                         TableSnapshot.SeatState.plain(13),
@@ -270,18 +331,18 @@ public final class PreviewTiles {
                 83, 0, hand);
     }
 
-    /** 一个中局快照：有副露、有牌河、四个人手牌张数不同。 */
+    /** 中局：有副露、有牌河、四家张数不同。 */
     private static TableSnapshot demo() {
         int[] viewerHand = {0, 0, 1, 2, 3, 4, 9, 9, 9, 13};
         TableSnapshot.SeatState east = new TableSnapshot.SeatState(
-                10, List.of(new int[]{4, 4, 4}), new int[]{1, 2, 3, 31, 20, 20});
+                10, List.of(new int[] {4, 4, 4}), new int[] {1, 2, 3, 31, 20, 20});
         TableSnapshot.SeatState south = new TableSnapshot.SeatState(
-                13, List.of(), new int[]{5, 6, 7, 8, 9});
+                13, List.of(), new int[] {5, 6, 7, 8, 9});
         TableSnapshot.SeatState west = new TableSnapshot.SeatState(
-                10, List.of(new int[]{27, 27, 27}), new int[]{18, 19, 21, 22, 23, 24, 25, 26});
+                10, List.of(new int[] {27, 27, 27}), new int[] {18, 19, 21, 22, 23, 24, 25, 26});
         TableSnapshot.SeatState north = new TableSnapshot.SeatState(
-                14, List.of(), new int[]{0, 1, 2});
+                14, List.of(), new int[] {0, 1, 2});
         return new TableSnapshot(
-                new TableSnapshot.SeatState[]{east, south, west, north}, 46, 0, viewerHand);
+                new TableSnapshot.SeatState[] {east, south, west, north}, 46, 0, viewerHand);
     }
 }

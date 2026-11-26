@@ -17,8 +17,12 @@ import net.minecraft.resources.ResourceLocation;
 
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableParts;
+import mahjong.mc.layout.TileAtlas;
+
+import java.util.List;
 
 /**
  * 牌桌渲染器。
@@ -49,7 +53,7 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final RenderType ATLAS_TYPE = RenderType.entityCutoutNoCull(ATLAS_TEX);
 
     /** 图集尺寸。 */
-    private static final float ATLAS = 1024f;
+    private static final float ATLAS = TileAtlas.SIZE;
     /** 一个贴图块（64px）在 UV 里的大小，也就是"1 格"。 */
     private static final float TILE_UV = 64f / ATLAS;
     /** 桌面区域（512px）。 */
@@ -113,6 +117,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
         // ---- 东南西北：只由盖住它的那一块画 ----
         drawWinds(buffers, pose, m, cx0, cx1, cz0, cz1);
+
+        // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
+        drawTiles(buffers, m, packedLight, packedOverlay, be, cx0, cx1, cz0, cz1);
 
         pose.popPose();
     }
@@ -232,6 +239,86 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                 .uv2(light)
                 .normal(nx, ny, nz)
                 .endVertex();
+    }
+
+    // ================================================================
+    // 牌
+    // ================================================================
+
+    /** 一个 UV 矩形（v0 = 贴图顶部）。 */
+    private record Uv(float u0, float v0, float u1, float v1) {
+    }
+
+    /**
+     * 画本块负责的牌。
+     *
+     * <p>和桌体不同，这里<b>不裁切</b>：一张牌整块交给"盖住牌心"的那个方块画。
+     * 裁切会让牌面 UV 跟着被拉，而牌只有 12.5 cm 宽，跨列最多溢出 6 cm，看不出来。</p>
+     */
+    private static void drawTiles(MultiBufferSource buffers, Matrix4f m, int light, int ov,
+                                  TableBlockEntity be, float cx0, float cx1, float cz0, float cz1) {
+        List<PlacedTile> tiles = be.tiles();
+        if (tiles.isEmpty()) {
+            return;
+        }
+        VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
+        for (PlacedTile t : tiles) {
+            if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
+                continue;
+            }
+            tileBox(vc, m, light, ov, t);
+        }
+    }
+
+    /** 一张牌：6 个面，每个面按"正面 / 牌背 / 侧面"各取一块 UV。 */
+    private static void tileBox(VertexConsumer vc, Matrix4f m, int light, int ov, PlacedTile t) {
+        float x0 = (float) t.minX();
+        float x1 = (float) t.maxX();
+        float y0 = FELT_Y + (float) t.minY();
+        float y1 = FELT_Y + (float) t.maxY();
+        float z0 = (float) t.minZ();
+        float z1 = (float) t.maxZ();
+
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.UP), 0, 1, 0,
+                x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0);
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.DOWN), 0, -1, 0,
+                x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.EAST), 1, 0, 0,
+                x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1);
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.WEST), -1, 0, 0,
+                x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.SOUTH), 0, 0, 1,
+                x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+        face(vc, m, light, ov, uv(t, PlacedTile.Face.NORTH), 0, 0, -1,
+                x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0);
+    }
+
+    /**
+     * 一个面：四个角按 {@code (u0,v1) → (u1,v1) → (u1,v0) → (u0,v0)} 对应。
+     * v0 是贴图顶部，所以贴图的上边永远落在世界坐标的高处 —— 字不会倒。
+     */
+    private static void face(VertexConsumer vc, Matrix4f m, int light, int ov, Uv uv,
+                             float nx, float ny, float nz,
+                             float ax, float ay, float az,
+                             float bx, float by, float bz,
+                             float cx, float cy, float cz,
+                             float dx, float dy, float dz) {
+        vertex(vc, m, ax, ay, az, uv.u0, uv.v1, nx, ny, nz, light, ov);
+        vertex(vc, m, bx, by, bz, uv.u1, uv.v1, nx, ny, nz, light, ov);
+        vertex(vc, m, cx, cy, cz, uv.u1, uv.v0, nx, ny, nz, light, ov);
+        vertex(vc, m, dx, dy, dz, uv.u0, uv.v0, nx, ny, nz, light, ov);
+    }
+
+    /** 这个朝向该贴哪一块 UV。 */
+    private static Uv uv(PlacedTile t, PlacedTile.Face dir) {
+        TileAtlas.Role role = TileAtlas.role(t, dir);
+        int slot = switch (role) {
+            case FRONT -> TileAtlas.slot(t.kind());
+            case BACK -> TileAtlas.BACK_SLOT;
+            case SIDE -> TileAtlas.SIDE_SLOT;
+        };
+        int[] r = TileAtlas.rect(slot);
+        return new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
     }
 
     // ================================================================
