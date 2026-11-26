@@ -34,7 +34,7 @@ import mahjong.mc.layout.TableGeom;
  */
 public final class GenTableTextures {
 
-    private static final int TOP = 640;
+    private static final int TOP = 512;
     private static final int WOOD = 64;
     /** 相对 256 基准的缩放，用来放像素级的细节（字体、线宽、边距）。 */
     private static final double SCALE = TOP / 256.0;
@@ -76,9 +76,16 @@ public final class GenTableTextures {
         if (!dir.isDirectory() && !dir.mkdirs()) {
             throw new IllegalStateException("无法创建目录 " + dir.getAbsolutePath());
         }
-        ImageIO.write(top(), "PNG", new File(dir, "table_top.png"));
-        ImageIO.write(wood(), "PNG", new File(dir, "table_wood.png"));
-        ImageIO.write(gold(), "PNG", new File(dir, "table_gold.png"));
+        ImageIO.write(atlas(), "PNG", new File(dir, "table_atlas.png"));
+
+        // 物品栏图标：桌面缩小到 64x64（item/generated 要求 1:1 的正方形贴图）
+        BufferedImage icon = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D ga = icon.createGraphics();
+        ga.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
+                RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        ga.drawImage(top(), 0, 0, 64, 64, null);
+        ga.dispose();
+        ImageIO.write(icon, "PNG", new File(dir, "table_icon.png"));
 
         // 调试图：同一份 classify，只是换成高饱和配色，用来核对分区边界
         File docs = new File("docs");
@@ -498,5 +505,31 @@ public final class GenTableTextures {
 
     private static int clamp(int v) {
         return v < 0 ? 0 : Math.min(v, 255);
+    }
+
+    // ================================================================
+    // 图集：桌面 + 木料 + 金料 三块拼一张
+    //
+    // 为什么合并：三个独立贴图 + 三个 RenderType 在游戏里被绑成了同一张
+    // （全都画成了金料色）。一张图集 + 一个 RenderType 从根上没有这个问题，
+    // 还省成一次 draw call。
+    //
+    // 布局（1024x1024）：
+    //   桌面  (0,0)     512x512   uv 0.0000~0.5000
+    //   木料  (512,0)    64x64    uv 0.5000~0.5625, 0.0000~0.0625
+    //   金料  (512,64)   64x64    uv 0.5000~0.5625, 0.0625~0.1250
+    // ================================================================
+
+    private static final int ATLAS = 1024;
+
+    private static BufferedImage atlas() throws Exception {
+        BufferedImage img = new BufferedImage(ATLAS, ATLAS, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.drawImage(top(), 0, 0, null);
+        g.drawImage(wood(), 512, 0, null);
+        g.drawImage(gold(), 512, 64, null);
+        g.dispose();
+        System.out.println("图集布局：桌面(0,0)512²  木料(512,0)64²  金料(512,64)64²");
+        return img;
     }
 }

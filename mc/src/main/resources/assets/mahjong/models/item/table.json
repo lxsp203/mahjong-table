@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "mahjong:block/table_top"
+    "layer0": "mahjong:block/table_icon"
   }
 }
