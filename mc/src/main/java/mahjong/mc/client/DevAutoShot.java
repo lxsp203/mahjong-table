@@ -1,0 +1,130 @@
+package mahjong.mc.client;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+import mahjong.mc.MahjongMod;
+import mahjong.mc.block.TableBlock;
+import mahjong.mc.registry.ModBlocks;
+
+/**
+ * 开发用：自动摆一张牌桌、把镜头放到东家位置、截图、退出。
+ *
+ * <p><b>只有 run/.shot 文件存在时才生效</b>，正常游玩不会触发。
+ * 用来在没有交互的情况下验证"牌在游戏里长什么样"：</p>
+ *
+ * <pre>
+ *   echo. &gt; run\.shot
+ *   gradlew runClient --args="--quickPlaySingleplayer shotworld"
+ * </pre>
+ *
+ * <p>摆的场景在 (0, 100)：13×13 石台 + 5×5 牌桌，玩家站在东家位置（离桌心 3.473、俯角 31.6°）。</p>
+ */
+@Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
+public final class DevAutoShot {
+
+    private static final Path FLAG = Path.of(".shot");
+    private static int tick = -1;
+
+    private DevAutoShot() {
+    }
+
+    @SubscribeEvent
+    public static void onTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null) {
+            return;
+        }
+        if (tick < 0) {
+            if (!Files.exists(FLAG)) {
+                return;
+            }
+            MahjongMod.LOG.info("[mahjong] dev auto-shot armed");
+            tick = 0;
+        }
+        tick++;
+
+        MinecraftServer server = mc.getSingleplayerServer();
+        if (server == null || server.getPlayerList().getPlayers().isEmpty()) {
+            return;
+        }
+
+        if (tick == 40) {
+            buildScene(server);
+        } else if (tick == 120) {
+            mc.options.hideGui = true;
+        } else if (tick == 130) {
+            shot(mc, "seat");
+        } else if (tick == 140) {
+            moveCamera(server, 4.5, 102, 4.5, 135f, 26f);
+        } else if (tick == 165) {
+            shot(mc, "overview");
+        } else if (tick == 210) {
+            MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
+            mc.stop();
+        }
+    }
+
+    private static void shot(Minecraft mc, String name) {
+        Screenshot.grab(mc.gameDirectory, "mahjong-" + name + ".png", mc.getMainRenderTarget(),
+                c -> MahjongMod.LOG.info("[mahjong] screenshot {}: {}", name, c.getString()));
+    }
+
+    private static void moveCamera(MinecraftServer server, double x, double y, double z,
+                                   float yaw, float pitch) {
+        ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+        p.teleportTo(server.overworld(), x, y, z, yaw, pitch);
+    }
+
+    private static void buildScene(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        int oy = 100;
+
+        for (int x = -8; x <= 8; x++) {
+            for (int z = -8; z <= 8; z++) {
+                level.setBlockAndUpdate(new BlockPos(x, oy - 1, z),
+                        Blocks.SMOOTH_STONE.defaultBlockState());
+                for (int dy = 0; dy <= 4; dy++) {
+                    level.setBlockAndUpdate(new BlockPos(x, oy + dy, z),
+                            Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
+        // 俯视机位站的小柱子
+        for (int dy = 0; dy <= 1; dy++) {
+            level.setBlockAndUpdate(new BlockPos(4, oy + dy, 4),
+                    Blocks.SMOOTH_STONE.defaultBlockState());
+        }
+
+        // 桌子 25 块：主块在 (-2, oy, -2)，所以桌心在 (0.5, oy, 0.5)
+        for (int dx = 0; dx < 5; dx++) {
+            for (int dz = 0; dz < 5; dz++) {
+                level.setBlockAndUpdate(new BlockPos(-2 + dx, oy, -2 + dz),
+                        ModBlocks.TABLE.get().defaultBlockState()
+                                .setValue(TableBlock.PART, dx + 5 * dz));
+            }
+        }
+
+        level.setDayTime(6000);
+        level.setWeatherParameters(6000, 0, false, false);
+
+        ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+        p.teleportTo(level, 0.5 + 3.473, oy, 0.5, 90f, 17f);
+        MahjongMod.LOG.info("[mahjong] dev scene built, player at {}", p.position());
+    }
+}

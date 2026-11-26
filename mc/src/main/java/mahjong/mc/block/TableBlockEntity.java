@@ -71,17 +71,15 @@ public class TableBlockEntity extends BlockEntity {
         return demoTiles;
     }
 
-    /** 一个中局演示局面：有副露、有牌河、四家张数不同。 */
+    /** 开局演示局面：136 张全在桌上（庄 14 / 闲 13 / 牌墙 83）。 */
     private static TableSnapshot demoSnapshot() {
-        int[] myHand = {0, 0, 1, 2, 3, 4, 9, 9, 9, 13};
+        int[] myHand = {0, 1, 2, 3, 4, 5, 6, 7, 9, 9, 11, 13, 17, 20};
         return new TableSnapshot(
                 new TableSnapshot.SeatState[] {
-                        new TableSnapshot.SeatState(10, List.of(new int[] {4, 4, 4}),
-                                new int[] {1, 2, 3, 31, 20, 20}),
-                        new TableSnapshot.SeatState(13, List.of(), new int[] {5, 6, 7, 8, 9}),
-                        new TableSnapshot.SeatState(10, List.of(new int[] {27, 27, 27}),
-                                new int[] {18, 19, 21, 22, 23, 24, 25, 26}),
-                        new TableSnapshot.SeatState(14, List.of(), new int[] {0, 1, 2})},
-                46, 0, myHand);
+                        new TableSnapshot.SeatState(14, List.of(), new int[0]),
+                        TableSnapshot.SeatState.plain(13),
+                        TableSnapshot.SeatState.plain(13),
+                        TableSnapshot.SeatState.plain(13)},
+                83, 0, myHand);
     }
 }
