@@ -22,6 +22,9 @@ mc/
 │   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   │   └── ClientSetup.java    客户端注册
 │   │   ├── registry/               方块 / 物品 / 创造栏
+│   │   ├── link/                   ⭐ 逻辑层 → 快照的翻译器 + 接缝自检（LinkTest）
+│   │   │   ├── SnapshotLink.java    GameState → TableSnapshot（按 viewer 生成、暗杠脱敏）
+│   │   │   └── LinkTest.java        8 条不变量；一整局每一步都验
 │   │   └── layout/                 ⭐ 纯数学，零 MC 依赖
 │   │       ├── TableGeom.java       所有尺寸常量
 │   │       ├── TableParts.java      牌桌本体几何（渲染器和离线预览共用这一份）
@@ -43,7 +46,8 @@ mc/
 
 ```bat
 test-logic.bat          :: 逻辑层自检 285 项，零 MC 依赖（故意不带 Forge classpath）
-test-layout.bat         :: 布局自检 86 项，秒级，不需要 MC
+test-link.bat           :: 接缝自检：布局 98 项 + 一整局 498 步 × 8 条不变量（506 项）
+test-layout.bat         :: 只有布局 86 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
