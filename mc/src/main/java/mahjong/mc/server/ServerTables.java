@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,6 +18,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.network.PacketDistributor;
 
 import mahjong.core.Seat;
 import mahjong.game.GameState;
@@ -24,7 +26,11 @@ import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.item.WalletItem;
 import mahjong.mc.layout.DealPlan;
+import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.ViewSeat;
+import mahjong.mc.link.SnapshotLink;
+import mahjong.mc.net.ClientboundHand;
+import mahjong.mc.net.ModNetwork;
 import mahjong.mc.registry.ModItems;
 
 /**
@@ -272,12 +278,53 @@ public final class ServerTables {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        // 宽限内回来了：座位还在，接着打
         OFFLINE_SINCE.remove(player.getUUID());
         Integer amount = PENDING.remove(player.getUUID());
         if (amount != null && amount > 0) {
             giveEscrow(player, amount);
         }
+
+        // B1.8：重连回原来的座位。认人靠 UUID —— 重连后实体 id 会变
+        BlockPos pos = SEATED.get(player.getUUID());
+        if (pos == null || !(player.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Table table = table(level, pos);
+        Seat seat = table == null ? null : table.seatOf(player.getUUID());
+        if (seat == null) {
+            SEATED.remove(player.getUUID());
+            return;
+        }
+        table.rebind(player.getUUID(), player.getId());
+        // 宽限期里不累计出牌超时，回来重新计时
+        TURN.remove(pos);
+        pushView(level, pos, player);
+        message(player, "已回到 " + seat + " 座（牌局还在）");
+        MahjongMod.LOG.info("[mahjong] {} 重连回到 {} 座", player.getName().getString(), seat);
+    }
+
+    /**
+     * 重连时只补发给他一个人：公开视图 + 他自己的手牌。
+     *
+     * <p>平时这两样都是"版本变了才发"，而重连时版本可能早就停在原处（比如局间），
+     * 所以必须在登录那一刻主动推一次，否则他要等到下一次状态变化才看得见牌。</p>
+     */
+    private static void pushView(ServerLevel level, BlockPos pos, ServerPlayer player) {
+        if (level.getBlockEntity(pos) instanceof TableBlockEntity be) {
+            player.connection.send(ClientboundBlockEntityDataPacket.create(be));
+        }
+        Table table = table(level, pos);
+        if (table == null || table.game() == null) {
+            return;
+        }
+        Seat seat = table.seatOf(player.getUUID());
+        if (seat == null) {
+            return;
+        }
+        GameState game = table.game();
+        int[] kinds = SnapshotLink.handForDisplay(game.hand(seat), game.lastDrawnKind());
+        ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new ClientboundHand(pos, seat.index(), kinds, SnapshotLink.melds(game.hand(seat), true)));
     }
 
     /** 取某张桌子（不在服务端或没登记时返回 null）。 */

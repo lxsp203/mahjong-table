@@ -42,6 +42,7 @@ public final class TableTest {
         testStepAndDice();
         testEndDemo();
         testTimeouts();
+        testRebind();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -616,5 +617,38 @@ public final class TableTest {
         solo.sit(new Table.Player(9, "真人", true, 100), Seat.SOUTH);
         solo.startHand();
         eq(Table.Waiting.NONE.ordinal(), solo.waitingFor().ordinal(), "人机回合不算在等真人");
+    }
+
+    // ==================================================================
+    // 17. B1.8：断线重连
+    // ==================================================================
+
+    /**
+     * 重连后 {@code ServerPlayer.getId()} 会变，但坐的还是同一个座位。
+     * 座位归属必须认 UUID，否则命令、离桌、退款全找不到人。
+     */
+    private static void testRebind() {
+        System.out.println("[T17] 重连：实体 id 变了，座位和钱都还在（B1.8）");
+
+        java.util.UUID uuid = java.util.UUID.randomUUID();
+        Table t = new Table(42L);
+        t.sit(new Table.Player(1001, uuid, "真人A", true, 128), Seat.SOUTH);
+        t.startHand();
+
+        eq(Seat.SOUTH.ordinal(), t.seatOf(uuid).ordinal(), "按 UUID 找得到座位");
+        eq(Seat.SOUTH.ordinal(), t.seatOf(1001).ordinal(), "按旧实体 id 也找得到");
+
+        // 模拟重连：新实体 id
+        t.rebind(uuid, 2002);
+        check(t.seatOf(1001) == null, "旧 id 已失效");
+        eq(Seat.SOUTH.ordinal(), t.seatOf(2002).ordinal(), "新 id 认到同一个座位");
+        eq(128, t.player(Seat.SOUTH).wallet, "托管金额没丢");
+        eq(1, t.humanCount(), "座位还是那个人");
+
+        t.confirm(uuid);
+        check(t.allConfirmed(), "按 UUID 确认下一局生效");
+
+        java.util.UUID other = java.util.UUID.randomUUID();
+        check(t.seatOf(other) == null, "别人的 UUID 认不到座位");
     }
 }

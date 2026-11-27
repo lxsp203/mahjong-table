@@ -7,7 +7,7 @@ mc/src/main/java/mahjong/
 ├── core/     规则内核（无状态，纯 Java）
 ├── ai/       人机决策（只吃 AiView，结构上偷看不到别人的牌）
 ├── game/     单局状态机 + 多局层 + 事件流 / 动作记录
-├── test/     三套自检（354 项，逻辑层）
+├── test/     三套自检（362 项，逻辑层）
 └── mc/       Minecraft 接入层
     ├── block/ client/ registry/
     ├── server/   ⭐ 牌局住在哪：TableStore（SavedData）+ ServerTables（tick / 强制加载）
@@ -38,7 +38,7 @@ mc/src/main/java/mahjong/
 
 ```bat
 cd mc
-test-logic.bat      :: 逻辑层 354 项，秒级，不需要 MC（故意不带 Forge classpath）
+test-logic.bat      :: 逻辑层 362 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-link.bat       :: 接缝 111 + 508 项：一整局每步验 8 条不变量 + 60 局结构统计
 test-layout.bat     :: 只有布局 111 项
 gradlew.bat build   :: 出 jar（build/libs/mahjong-0.3.0.jar，约 434 KB）
@@ -55,7 +55,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 0 | 规则文档：72 条 + §13 三条 + §14 两条 | ✅ |
-| 1 | 逻辑层：core / ai / game | ✅ 354 项自检 |
+| 1 | 逻辑层：core / ai / game | ✅ 362 项自检 |
 | 2 | Forge 1.20.1 工程 | ✅ 一个 jar |
 | 3 | 牌桌：25 块、图集、方位字 | ✅ 111 项布局自检 |
 | 4 | 136 张牌：34 牌面 + 牌背 + 牌侧 | ✅ |
@@ -68,6 +68,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | 5e | 入座 / 离座 / 锁桌（B1.4）+ 命令出牌（B1.5 命令形式） | ✅ |
 | 5f | **超时 / 掉线宽限（B1.6）** | ✅ |
 | 5g | **局末：摊牌亮牌 + 结算战报 + 确认下一局（B1.7 / C3）** | ✅ |
+| 5h | **断线重连（B1.8）** | ✅ |
 | 6 | UI：动作提醒 / 平面图 / 结算面板 / 相机 | ⬜ |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
@@ -78,7 +79,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 
 ## 经验（这个项目踩出来的，按值钱程度排）
 
-1. **可离线自检是最值钱的资产。** 354 + 619 项，`javac && java` 秒级。它让"改规则层"这件事在
+1. **可离线自检是最值钱的资产。** 362 + 619 项，`javac && java` 秒级。它让"改规则层"这件事在
    没有 Minecraft 的情况下也能放心做 —— 我改发牌顺序、改账本、改牌墙，全靠它兜底。
    **判据：动手前先问"有没有一个不用启动游戏就能变红的东西"。**
 
@@ -130,7 +131,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | B1.5 | 动作输入：命令形式先行（`/mahjong discard 5m`），GUI 后补 | ✅ **命令形式已做**：`/mahjong d 1m / pong / kong / win / pass / info`，带手牌补全 |
 | B1.6 | 超时 / 托管：响应窗口超时=过、出牌 15 秒=离桌、断线 60 秒宽限 | ✅ **已做**：实机「挂机 15 秒 → 判离桌，托管 228 钻退回」 |
 | B1.7 | 局末：结算表现 + 确认下一局 | ✅ **已做**：赢家推倒摊牌 + 和牌张抬高一档 + 每人一条结算战报（谁胡/什么牌/多少倍/收付）+ `/mahjong confirm` |
-| B1.8 | 断线重连：重连后重新收到快照 | 掉线回来牌局还在 |
+| B1.8 | 断线重连：重连后重新收到快照 | ✅ **已做**：登录即推视图+手牌，座位按 UUID 认（实体 id 会变），宽限期重开计时 |
 
 ### A · 逻辑层补洞（B1 期间顺手做，都是加接口）
 

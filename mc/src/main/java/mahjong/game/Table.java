@@ -55,7 +55,8 @@ public final class Table {
 
     /** 一个参与者。 */
     public static final class Player {
-        public final int id;
+        /** 实体 id。**重连后会变**，所以座位归属按 UUID 认，断线重连时用 rebind 更新它。 */
+        public int id;
         /** 玩家 UUID（B1.6：掉线宽限要按 UUID 找座位；人机 / 演示占位为 null）。 */
         public final java.util.UUID uuid;
         public final String name;
@@ -207,6 +208,28 @@ public final class Table {
             }
         }
         return null;
+    }
+
+    /**
+     * 重连：把座位上的实体 id 换成新的。
+     *
+     * <p>断线重连后 {@code ServerPlayer.getId()} 会变，但坐的还是同一个座位（UUID 不变）。
+     * 不更新的话，seatOf(player.getId()) 会找不到人 —— 命令、离桌、托管退款全失效。</p>
+     */
+    public void rebind(java.util.UUID uuid, int newId) {
+        Seat seat = seatOf(uuid);
+        if (seat != null) {
+            seats[seat.index()].id = newId;
+            version++;
+        }
+    }
+
+    /** 按 UUID 确认下一局（规则 31）。 */
+    public void confirm(java.util.UUID uuid) {
+        Seat seat = seatOf(uuid);
+        if (seat != null) {
+            confirmed[seat.index()] = true;
+        }
     }
 
     /** 按 UUID 离桌（规则 33c）。 */

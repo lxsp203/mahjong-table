@@ -208,6 +208,11 @@ public class TableBlockEntity extends BlockEntity {
         return view == null ? null : view.table;
     }
 
+    /** 断开连接时清掉按坐标缓存的视图（B1.8：换服/换世界后别拿旧数据画）。 */
+    public static void clearClientCache() {
+        VIEWS.clear();
+    }
+
     // ------------------------------------------------------------------
     // 给渲染层用（客户端）
     // ------------------------------------------------------------------
