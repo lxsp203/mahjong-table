@@ -66,6 +66,8 @@ public final class ServerTables {
     private static final Map<UUID, BlockPos> SEATED = new HashMap<>();
     /** 掉线时来不及还的钱：下次登录再还。 */
     private static final Map<UUID, Integer> PENDING = new HashMap<>();
+    /** 已经提示过"轮到你"的那一步，避免每 tick 刷屏。 */
+    private static final Map<BlockPos, String> LAST_HINT = new HashMap<>();
 
     private ServerTables() {
     }
@@ -303,6 +305,7 @@ public final class ServerTables {
             if (next == null || now >= next) {
                 NEXT_STEP.put(pos, now + STEP_TICKS);
                 table.step();
+                hintTurn(level, table, pos);
                 // 诊断：确认"开局 → 第一个动作"隔了发牌那么久（DEV 用，只在第 1 局打一条）
                 if (table.handNumber() == 1 && table.game() != null
                         && table.game().actions().size() == 1) {
@@ -334,7 +337,22 @@ public final class ServerTables {
             }
             return;
         }
-        if (table.phase() != Table.Phase.SETTLING || !table.isDemoMode()) {
+        if (table.phase() != Table.Phase.SETTLING) {
+            return;
+        }
+        if (!table.isDemoMode()) {
+            // 真人桌：所有人点了确认就开下一局（规则 31），不替他们点头
+            if (table.allConfirmed()) {
+                NEXT_HAND.remove(pos);
+                try {
+                    table.startHand();
+                    NEXT_STEP.put(pos, now + DEAL_PAUSE);
+                    MahjongMod.LOG.info("[mahjong] {} 第 {} 局开始，庄家 {}",
+                            pos.toShortString(), table.handNumber(), table.dealer());
+                } catch (IllegalStateException ex) {
+                    MahjongMod.LOG.debug("[mahjong] 下一局开不了：{}", ex.getMessage());
+                }
+            }
             return;
         }
         Long at = NEXT_HAND.get(pos);
@@ -368,6 +386,57 @@ public final class ServerTables {
                 MahjongMod.LOG.debug("[mahjong] 下一局开不了：{}", ex.getMessage());
             }
         }
+    }
+
+    /**
+     * 轮到真人时在动作条上提示一句（D1 的雏形；B1.6 会换成带倒计时的提醒）。
+     */
+    private static void hintTurn(ServerLevel level, Table table, BlockPos pos) {
+        GameState game = table.game();
+        if (game == null) {
+            return;
+        }
+        Seat actor = game.actor();
+        if (actor == null) {
+            return;
+        }
+        Table.Player who = table.player(actor);
+        if (who == null || !who.human) {
+            return;
+        }
+        String key = table.handNumber() + ":" + game.actions().size() + ":" + actor;
+        if (key.equals(LAST_HINT.get(pos))) {
+            return;
+        }
+        LAST_HINT.put(pos, key);
+        StringBuilder sb = new StringBuilder("轮到你（").append(actor).append("）");
+        for (GameState.Option option : game.options()) {
+            if (option.type == GameState.ActionType.WIN) {
+                sb.append(" · 能胡！");
+                break;
+            }
+        }
+        sb.append(" · /mahjong info 看手牌");
+        Component text = Component.literal(sb.toString());
+        for (Map.Entry<UUID, BlockPos> entry : SEATED.entrySet()) {
+            if (!entry.getValue().equals(pos)) {
+                continue;
+            }
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.getKey());
+            if (player != null && table.seatOf(player.getId()) == actor) {
+                player.displayClientMessage(text, true);
+            }
+        }
+    }
+
+    /** 命令版离桌（潜行右键也可以）。 */
+    public static void leaveByCommand(ServerPlayer player) {
+        Table table = seatedTable(player);
+        if (table == null) {
+            message(player, "你没坐在麻将桌上");
+            return;
+        }
+        leave(player, table);
     }
 
     /**

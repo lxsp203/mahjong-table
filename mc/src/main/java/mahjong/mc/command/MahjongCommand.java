@@ -77,6 +77,10 @@ public final class MahjongCommand {
                         .executes(ctx -> act(ctx, ActionType.PONG, -1)))
                 .then(Commands.literal("kong")
                         .executes(ctx -> act(ctx, ActionType.KONG_EXPOSED, -1)))
+                .then(Commands.literal("confirm")
+                        .executes(MahjongCommand::confirm))
+                .then(Commands.literal("leave")
+                        .executes(MahjongCommand::leave))
                 .then(Commands.literal("info")
                         .executes(MahjongCommand::info)));
     }
@@ -85,7 +89,35 @@ public final class MahjongCommand {
 
     private static int discard(CommandContext<CommandSourceStack> ctx, String text)
             throws CommandSyntaxException {
-        return act(ctx, ActionType.DISCARD, parse(text));
+        int kind = parse(text);
+        // 先自己看一眼手牌，给一句有用的提示（而不是等逻辑层抛"手里没有这张牌"）
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        Table table = ServerTables.seatedTable(player);
+        if (table != null && table.game() != null) {
+            Seat seat = table.seatOf(player.getId());
+            GameState game = table.game();
+            if (seat != null && game.phase() == GameState.Phase.SELF_ACTION
+                    && game.actor() == seat && game.hand(seat).count(kind) == 0) {
+                ctx.getSource().sendFailure(Component.literal(
+                        "你没有 " + name(kind) + "；可以打：" + handNames(game, seat)));
+                return 0;
+            }
+        }
+        return act(ctx, ActionType.DISCARD, kind);
+    }
+
+    /** 手里能打的牌，逗号分隔（给错误提示和 info 用）。 */
+    private static String handNames(GameState game, Seat seat) {
+        StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < Tile.KIND_COUNT; k++) {
+            if (game.hand(seat).count(k) > 0) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(name(k));
+            }
+        }
+        return sb.toString();
     }
 
     private static int act(CommandContext<CommandSourceStack> ctx, ActionType type, int kind)
@@ -132,15 +164,38 @@ public final class MahjongCommand {
         StringBuilder sb = new StringBuilder();
         sb.append("第 ").append(table.handNumber()).append(" 局 · 你是 ").append(seat)
                 .append(" · 牌墙 ").append(game.wall().remaining()).append(" 张");
-        sb.append("\n手牌：").append(game.hand(seat));
+        sb.append("\n手牌：").append(handNames(game, seat));
         sb.append("\n现在该：").append(game.actor() == null ? "无（本局结束）" : game.actor());
         if (game.actor() == seat) {
             sb.append("\n可做：");
             for (Option o : game.options()) {
                 sb.append(o).append(' ');
             }
+        } else if (game.phase() == GameState.Phase.ENDED) {
+            sb.append("\n本局已结束 —— /mahjong confirm 确认下一局");
         }
         ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
+        return 1;
+    }
+
+    /** 局末确认下一局（规则 31）。 */
+    private static int confirm(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        Table table = ServerTables.seatedTable(player);
+        if (table == null) {
+            ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
+            return 0;
+        }
+        table.confirm(player.getId());
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                table.allConfirmed() ? "已确认，马上开下一局" : "已确认，等其他人"), false);
+        return 1;
+    }
+
+    /** 命令版离桌（潜行右键也可以）。 */
+    private static int leave(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        ServerTables.leaveByCommand(player);
         return 1;
     }
 
