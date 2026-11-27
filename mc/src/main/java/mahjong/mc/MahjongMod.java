@@ -3,6 +3,7 @@ package mahjong.mc;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -10,6 +11,8 @@ import org.slf4j.Logger;
 
 import mahjong.mc.registry.ModBlocks;
 import mahjong.mc.registry.ModCreativeTabs;
+import mahjong.mc.registry.ModItems;
+import mahjong.mc.registry.ModMenus;
 
 /**
  * Mod 入口。
@@ -30,11 +33,19 @@ public final class MahjongMod {
         ModBlocks.BLOCKS.register(modBus);
         ModBlocks.ITEMS.register(modBus);
         ModBlocks.BLOCK_ENTITIES.register(modBus);
+        ModItems.ITEMS.register(modBus);
+        ModMenus.MENUS.register(modBus);
         ModCreativeTabs.TABS.register(modBus);
 
         modBus.addListener(this::commonSetup);
 
         MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    /** /mahjong 命令（B1.5 的命令形式）。 */
+    @SubscribeEvent
+    public void onRegisterCommands(net.minecraftforge.event.RegisterCommandsEvent event) {
+        mahjong.mc.command.MahjongCommand.register(event.getDispatcher());
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {

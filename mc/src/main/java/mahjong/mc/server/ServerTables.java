@@ -2,19 +2,29 @@ package mahjong.mc.server;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
-import mahjong.mc.layout.DealPlan;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.item.WalletItem;
+import mahjong.mc.layout.DealPlan;
+import mahjong.mc.layout.ViewSeat;
+import mahjong.mc.registry.ModItems;
 
 /**
  * 服务端驱动：每张桌子按自己的节奏推进一步，并按 B1.2 的定案管理区块强制加载。
@@ -52,6 +62,11 @@ public final class ServerTables {
     /** 局间等待：什么时候开下一局。 */
     private static final Map<BlockPos, Long> NEXT_HAND = new HashMap<>();
 
+    /** 玩家 → 他坐的那张桌子（主块坐标）。B1.4 的座位登记。 */
+    private static final Map<UUID, BlockPos> SEATED = new HashMap<>();
+    /** 掉线时来不及还的钱：下次登录再还。 */
+    private static final Map<UUID, Integer> PENDING = new HashMap<>();
+
     private ServerTables() {
     }
 
@@ -60,11 +75,195 @@ public final class ServerTables {
     }
 
     public static void unregister(ServerLevel level, BlockPos master) {
+        // 拆桌之前先把坐着的人的钱还了，否则钱跟着桌子一起消失
+        refundSeated(level, master);
         TableStore.get(level).remove(master);
         force(level, master, false);
         FORCED.remove(master);
         NEXT_STEP.remove(master);
         NEXT_HAND.remove(master);
+    }
+
+    private static void refundSeated(ServerLevel level, BlockPos master) {
+        Table table = TableStore.get(level).get(master);
+        if (table == null) {
+            return;
+        }
+        for (Map.Entry<UUID, BlockPos> entry : new HashMap<>(SEATED).entrySet()) {
+            if (!entry.getValue().equals(master)) {
+                continue;
+            }
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.getKey());
+            SEATED.remove(entry.getKey());
+            if (player == null || !(player.level() instanceof ServerLevel)) {
+                continue;
+            }
+            Seat seat = table.seatOf(player.getId());
+            if (seat == null) {
+                continue;
+            }
+            int amount = table.player(seat).wallet;
+            giveEscrow(player, amount);
+            message(player, "桌子被拆了，取回托管 " + amount + " 钻");
+        }
+    }
+
+    /** 玩家坐的桌子（没有就 null）。 */
+    public static Table seatedTable(ServerPlayer player) {
+        BlockPos pos = SEATED.get(player.getUUID());
+        if (pos == null || !(player.level() instanceof ServerLevel level)) {
+            return null;
+        }
+        return table(level, pos);
+    }
+
+    /** 右键牌桌：普通右键入座，潜行右键离桌。 */
+    public static InteractionResult interact(ServerPlayer player, ServerLevel level, BlockPos master) {
+        Table table = table(level, master);
+        if (table == null) {
+            return InteractionResult.PASS;
+        }
+        if (player.isShiftKeyDown()) {
+            leave(player, table);
+        } else {
+            sit(player, table, master);
+        }
+        return InteractionResult.CONSUME;
+    }
+
+    /**
+     * 入座 + 钱包托管。
+     *
+     * <p>钱包里的钻石当场清空、余额记到牌桌上（{@code Table.Player.wallet}）——
+     * 打牌期间钱包是空的，掉了也不心疼；离桌时按余额装回来。</p>
+     */
+    private static void sit(ServerPlayer player, Table table, BlockPos master) {
+        if (seatedTable(player) != null) {
+            message(player, "你已经在一张桌子上了（潜行右键离桌）");
+            return;
+        }
+        // 演示局可以随时收掉；真人的局才锁桌（规则 32）
+        if (!table.isDemoMode() && table.phase() == Table.Phase.RUNNING) {
+            message(player, "局中不能加入（规则 32）");
+            return;
+        }
+        Seat seat = Seat.of(ViewSeat.of(
+                player.getX() - (master.getX() + 2.5),
+                player.getZ() - (master.getZ() + 2.5)));
+        Table.Player current = table.player(seat);
+        if (current != null && current.human && current.id != Table.DEMO_PLAYER_ID) {
+            message(player, seat + " 已经有人了，换一侧站");
+            return;
+        }
+        // 把身上所有钱包一起托管（有多个钱包时不能只算第一个）
+        int amount = 0;
+        boolean anyWallet = false;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.getItem() instanceof WalletItem) {
+                amount += WalletItem.drain(stack);
+                anyWallet = true;
+            }
+        }
+        if (!anyWallet) {
+            message(player, "背包里要有麻将钱包（右键钱包可以放钻石）");
+            return;
+        }
+        if (table.isDemoMode()) {
+            table.endDemo();
+        }
+        try {
+            table.sit(new Table.Player(player.getId(), player.getName().getString(), true, amount), seat);
+        } catch (IllegalStateException ex) {
+            giveEscrow(player, amount);
+            message(player, ex.getMessage() == null ? "入座失败，钱已退回" : ex.getMessage() + "（钱已退回）");
+            return;
+        }
+        SEATED.put(player.getUUID(), master);
+        message(player, "入座 " + seat + "，托管 " + amount + " 钻");
+    }
+
+    private static void leave(ServerPlayer player, Table table) {
+        Seat seat = table.seatOf(player.getId());
+        if (seat == null) {
+            message(player, "你没坐在这张桌子上");
+            return;
+        }
+        int amount = table.player(seat).wallet;
+        table.leave(player.getId());
+        SEATED.remove(player.getUUID());
+        giveEscrow(player, amount);
+        message(player, "离桌，取回 " + amount + " 钻");
+    }
+
+    /** 把托管的钱装回钱包（没有钱包就发一个新的，装不下就掉在脚下）。 */
+    public static void giveEscrow(ServerPlayer player, int amount) {
+        int left = amount;
+        int guard = 0;
+        while (left > 0 && guard++ < 64) {
+            int slot = findWallet(player);
+            if (slot >= 0) {
+                left = WalletItem.fill(player.getInventory().getItem(slot), left);
+                if (left <= 0) {
+                    return;
+                }
+            }
+            ItemStack wallet = new ItemStack(ModItems.WALLET.get());
+            left = WalletItem.fill(wallet, left);
+            if (!player.getInventory().add(wallet)) {
+                player.drop(wallet, false);
+            }
+        }
+    }
+
+    private static int findWallet(Player player) {
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            if (player.getInventory().getItem(i).getItem() instanceof WalletItem) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static void message(ServerPlayer player, String text) {
+        player.displayClientMessage(Component.literal(text), false);
+    }
+
+    // ------------------------------------------------------------------
+    // 掉线：钱先记着，下次登录再还
+    // ------------------------------------------------------------------
+
+    @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        BlockPos pos = SEATED.remove(player.getUUID());
+        if (pos == null || !(player.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Table table = table(level, pos);
+        if (table == null) {
+            return;
+        }
+        Seat seat = table.seatOf(player.getId());
+        if (seat == null) {
+            return;
+        }
+        int amount = table.player(seat).wallet;
+        table.leave(player.getId());
+        PENDING.put(player.getUUID(), amount);
+    }
+
+    @SubscribeEvent
+    public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        Integer amount = PENDING.remove(player.getUUID());
+        if (amount != null && amount > 0) {
+            giveEscrow(player, amount);
+        }
     }
 
     /** 取某张桌子（不在服务端或没登记时返回 null）。 */

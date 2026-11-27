@@ -14,7 +14,7 @@ mc/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
 │   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 三套自检（332 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 三套自检（344 项，test-logic.bat 跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -23,7 +23,11 @@ mc/
 │   │   │   ├── GradientFont.java   给游戏字体刷纵向渐变
 │   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   │   └── ClientSetup.java    客户端注册
-│   │   ├── registry/               方块 / 物品 / 创造栏
+│   │   ├── registry/               方块 / 物品 / 菜单 / 创造栏
+│   │   ├── item/                   ⭐ W：麻将钱包
+│   │   │   ├── WalletItem.java        9 格只收钻石；入座时清零（托管）
+│   │   │   └── WalletMenu.java        原版 ChestMenu，一行 9 格
+│   │   ├── command/                ⭐ B1.5：/mahjong 命令（出牌/碰/杠/胡/过/信息）
 │   │   ├── server/                 ⭐ B1.1：牌局住在哪
 │   │   │   ├── TableStore.java       SavedData：Map<主块坐标, Table>，一个维度一份
 │   │   │   └── ServerTables.java     每 tick 一步、局中强制加载、演示模式开局/连局
@@ -56,7 +60,7 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 332 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 344 项，零 MC 依赖（故意不带 Forge classpath）
 test-link.bat           :: 接缝自检：布局 107 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
 test-layout.bat         :: 只有布局 107 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png

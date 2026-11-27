@@ -586,6 +586,38 @@ public final class Table {
         return demoMode;
     }
 
+    /**
+     * 收掉演示局：第一个真人坐下时调用（B1.4）。
+     *
+     * <p>演示模式是"还没有入座功能"时让桌子自己跑起来的临时办法。真人来了之后：
+     * 中止演示局、清掉占位玩家、解锁只记分 —— 桌子回到"刚放下来"的状态，
+     * 接下来是 1 真人 + 3 人机的记分桌（凑满 4 真人且都有钱才会变真钱桌）。</p>
+     */
+    public void endDemo() {
+        if (!demoMode) {
+            return;
+        }
+        demoMode = false;
+        if (game != null && phase == Phase.RUNNING) {
+            game.abort();
+        }
+        Player placeholder = seats[Seat.EAST.index()];
+        if (placeholder != null && placeholder.id == DEMO_PLAYER_ID) {
+            seats[Seat.EAST.index()] = null;
+        }
+        scoreLocked = false;
+        checkFailure = null;
+        // 演示局不算"上一局"：真人没打过这局，不该被要求点确认（规则 31）
+        for (int i = 0; i < 4; i++) {
+            confirmed[i] = true;
+        }
+        if (phase == Phase.RUNNING || phase == Phase.SETTLING) {
+            phase = Phase.WAITING;
+        }
+        version++;
+        note("真人入座，演示局收掉");
+    }
+
     public TierController tier() {
         return tier;
     }

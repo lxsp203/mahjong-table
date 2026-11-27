@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -39,7 +40,11 @@ import mahjong.mc.registry.ModBlocks;
 public final class DevAutoShot {
 
     private static final Path FLAG = Path.of(".shot");
+    /** 额外开关：run/.sit 存在时，开发钩子会替玩家入座一次（验证 B1.4 的托管流程）。 */
+    private static final Path SIT_FLAG = Path.of(".sit");
     private static int tick = -1;
+    /** 入座之后等发牌放完再替你出一张牌（验证 B1.5 的命令链）。 */
+    private static int discardAt = -1;
     /** 看到 SETTLING（一局结束）的那一刻；-1 = 还没等到。 */
     private static int endShot = -1;
 
@@ -71,6 +76,13 @@ public final class DevAutoShot {
 
         if (tick == 40) {
             buildScene(server);
+        } else if (tick == 60 && Files.exists(SIT_FLAG)) {
+            // 开发钩子：给玩家一个装了 100 钻的钱包，然后"右键"桌子入座一次
+            devSit(server);
+            discardAt = tick + 170;
+        } else if (discardAt > 0 && tick >= discardAt) {
+            discardAt = -1;
+            devDiscard(server);
         } else if (tick == 100) {
             mc.options.hideGui = true;
         } else if (tick == 115) {
@@ -103,7 +115,74 @@ public final class DevAutoShot {
         }
     }
 
-    /** 旁观模式飞到一个点：拍骰子特写用（不会掉下去）。 */
+    /** 入座之后用真实命令打一张，验证 /mahjong 的整条链（B1.5）。 */
+    private static void devDiscard(MinecraftServer server) {
+        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+        mahjong.game.Table table = mahjong.mc.server.ServerTables.seatedTable(player);
+        if (table == null || table.game() == null) {
+            MahjongMod.LOG.info("[mahjong] dev discard：没有桌子");
+            return;
+        }
+        mahjong.core.Seat seat = table.seatOf(player.getId());
+        if (table.game().actor() != seat) {
+            MahjongMod.LOG.info("[mahjong] dev discard：还没轮到我（actor={}）", table.game().actor());
+            return;
+        }
+        int kind = -1;
+        for (int k = 0; k < mahjong.core.Tile.KIND_COUNT; k++) {
+            if (table.game().hand(seat).count(k) > 0) {
+                kind = k;
+                break;
+            }
+        }
+        if (kind < 0) {
+            return;
+        }
+        int before = table.game().actions().size();
+        int result = server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),
+                "mahjong d " + mahjong.mc.command.MahjongCommand.name(kind));
+        MahjongMod.LOG.info("[mahjong] dev discard：{} -> 命令返回 {}，动作 {} -> {}，现在该 {}",
+                mahjong.mc.command.MahjongCommand.name(kind), result, before,
+                table.game().actions().size(), table.game().actor());
+    }
+
+    /** 旁路测试 B1.4：发钱包 → 模拟右键 → 打印座位与托管结果。 */
+    private static void devSit(MinecraftServer server) {
+        ServerLevel level = server.overworld();
+        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+        BlockPos master = new BlockPos(-2, 100, -2);
+
+        net.minecraft.world.item.ItemStack wallet = null;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            net.minecraft.world.item.ItemStack s = player.getInventory().getItem(i);
+            if (s.getItem() == mahjong.mc.registry.ModItems.WALLET.get()) {
+                wallet = s;
+                break;
+            }
+        }
+        if (wallet == null) {
+            wallet = new net.minecraft.world.item.ItemStack(mahjong.mc.registry.ModItems.WALLET.get());
+            player.getInventory().add(wallet);
+        }
+        int overflow = mahjong.mc.item.WalletItem.fill(wallet, 100);
+        player.getInventory().selected = 0;
+
+        BlockState state = level.getBlockState(master);
+        net.minecraft.world.phys.BlockHitResult hit = new net.minecraft.world.phys.BlockHitResult(
+                net.minecraft.world.phys.Vec3.atCenterOf(master),
+                net.minecraft.core.Direction.UP, master, false);
+        net.minecraft.world.InteractionResult result = state.use(level, player,
+                net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+
+        mahjong.game.Table table = mahjong.mc.server.ServerTables.seatedTable(player);
+        String seat = table == null ? "-" : String.valueOf(table.seatOf(player.getId()));
+        int escrow = table == null || table.seatOf(player.getId()) == null
+                ? -1 : table.player(table.seatOf(player.getId())).wallet;
+        MahjongMod.LOG.info("[mahjong] dev sit：result={} 钱包溢出={} 座位={} 托管={} 钱包剩={}",
+                result, overflow, seat, escrow,
+                mahjong.mc.item.WalletItem.diamonds(player.getInventory().getItem(0)));
+    }
+
     private static void spectator(MinecraftServer server, double x, double y, double z,
                                   float yaw, float pitch) {
         ServerPlayer p = server.getPlayerList().getPlayers().get(0);

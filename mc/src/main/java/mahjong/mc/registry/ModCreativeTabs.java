@@ -21,6 +21,7 @@ public final class ModCreativeTabs {
                     .icon(() -> new ItemStack(ModBlocks.TABLE_ITEM.get()))
                     .displayItems((params, output) -> {
                         output.accept(ModBlocks.TABLE_ITEM.get());
+                        output.accept(ModItems.WALLET.get());
                     })
                     .build());
 

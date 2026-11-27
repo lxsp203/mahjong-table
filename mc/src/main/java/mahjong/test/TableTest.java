@@ -40,6 +40,7 @@ public final class TableTest {
         testScoreTableKeepsBrokeHuman();
         testResetTable();
         testStepAndDice();
+        testEndDemo();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -548,5 +549,40 @@ public final class TableTest {
 
         playOut(a);
         check(b.phase() == Table.Phase.RUNNING, "打完 A 之后 B 还在打");
+    }
+
+    // ==================================================================
+    // 15. 演示局收掉（B1.4）
+    // ==================================================================
+
+    /**
+     * 第一个真人坐下时，演示局必须能被干净地收掉：占位玩家没了、只记分锁解开、
+     * 桌子回到"刚放下来"的状态 —— 否则朋友来了也没法从练手桌切回去。
+     */
+    private static void testEndDemo() {
+        System.out.println("[T15] 演示局收掉：真人坐下后回到干净状态（B1.4）");
+
+        Table t = new Table(31L);
+        t.enableDemo();
+        check(t.isDemoMode(), "演示模式开着");
+        eq(1, t.humanCount(), "演示模式有一个占位玩家");
+
+        t.startHand();
+        check(t.phase() == Table.Phase.RUNNING, "演示局跑起来了");
+
+        t.endDemo();
+        check(!t.isDemoMode(), "演示模式关掉了");
+        check(t.phase() == Table.Phase.WAITING, "回到等待开局（" + t.phase() + "）");
+        check(!t.isScoreLocked(), "只记分锁解开了");
+        for (Seat s : Seat.values()) {
+            Table.Player p = t.player(s);
+            check(p == null || !p.human, s + " 上没有真人占位");
+        }
+
+        // 真人坐下之后能正常开局：1 真人 + 3 人机 = 只记分桌
+        t.sit(new Table.Player(5, "真人", true, 100), Seat.SOUTH);
+        t.startHand();
+        eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "1 真人 + 3 人机 -> 只记分");
+        eq(1, t.humanCount(), "真人还在座位上");
     }
 }
