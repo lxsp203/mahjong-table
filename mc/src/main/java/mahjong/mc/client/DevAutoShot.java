@@ -16,7 +16,6 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlock;
@@ -41,7 +40,7 @@ public final class DevAutoShot {
 
     private static final Path FLAG = Path.of(".shot");
     private static int tick = -1;
-    /** 本局结束那一刻的 tick（-1 = 还没等到）。 */
+    /** 看到 SETTLING（一局结束）的那一刻；-1 = 还没等到。 */
     private static int endShot = -1;
 
     private DevAutoShot() {
@@ -85,38 +84,23 @@ public final class DevAutoShot {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");
         } else if (tick > 330) {
-            // 等这一局打完，拍结束那一刻并把四家摊开记进日志
-            GameState g = TableBlockEntity.game();
+            // B1.1：牌局在服务端，客户端只能从公开视图里看到阶段。
+            // 等它变成 SETTLING（一局结束）再拍，别撞上下一局的发牌动画。
             if (endShot < 0) {
-                if (g != null && g.phase() == GameState.Phase.ENDED) {
-                    moveCamera(server, 0.5 + 3.473, 100.0, 0.5, 90f, 17f);
+                var view = TableBlockEntity.view(new BlockPos(-2, 100, -2));
+                if (view != null && view.phase() == GameState.Phase.ENDED) {
                     endShot = tick;
-                    dumpSummary(g);
-                } else if (tick > 2400) {
+                    MahjongMod.LOG.info("[mahjong] 拍到一局结束：第 {} 局，庄家 {}", view.handNumber(), view.dealer());
+                } else if (tick > 1600) {
                     MahjongMod.LOG.info("[mahjong] 等不到本局结束，直接停（tick {}）", tick);
                     mc.stop();
                 }
-            } else if (tick == endShot + 12) {
+            } else if (tick == endShot + 10) {
                 shot(mc, "hand-over");
                 MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
                 mc.stop();
             }
         }
-    }
-
-    /** 把结束时的四家摊开记进日志，方便回头看这一局长什么样。 */
-    private static void dumpSummary(GameState g) {
-        if (g.endReason() == GameState.EndReason.WIN) {
-            MahjongMod.LOG.info("[mahjong] 本局结束：{} 和牌 ×{} {}",
-                    g.winner(), g.winResult().multiplier, g.winResult().parts);
-        } else {
-            MahjongMod.LOG.info("[mahjong] 本局结束：{}", g.endReason());
-        }
-        for (Seat s : Seat.values()) {
-            MahjongMod.LOG.info("[mahjong]   {} 暗牌 {} 张 手牌[{}] 副露{} 牌河 {} 张",
-                    s, g.hand(s).concealedTiles(), g.hand(s), g.hand(s).melds(), g.river(s).size());
-        }
-        MahjongMod.LOG.info("[mahjong]   牌墙剩 {} 张", g.wall().remaining());
     }
 
     /** 旁观模式飞到一个点：拍骰子特写用（不会掉下去）。 */
@@ -172,7 +156,6 @@ public final class DevAutoShot {
 
         ServerPlayer p = server.getPlayerList().getPlayers().get(0);
         p.teleportTo(level, 0.5 + 3.473, oy, 0.5, 90f, 17f);
-        TableBlockEntity.resetDice();
         MahjongMod.LOG.info("[mahjong] dev scene built, player at {}", p.position());
     }
 }

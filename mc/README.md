@@ -14,7 +14,7 @@ mc/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
 │   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 三套自检（319 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 三套自检（332 项，test-logic.bat 跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -24,6 +24,11 @@ mc/
 │   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   │   └── ClientSetup.java    客户端注册
 │   │   ├── registry/               方块 / 物品 / 创造栏
+│   │   ├── server/                 ⭐ B1.1：牌局住在哪
+│   │   │   ├── TableStore.java       SavedData：Map<主块坐标, Table>，一个维度一份
+│   │   │   └── ServerTables.java     每 tick 一步、局中强制加载、演示模式开局/连局
+│   │   ├── wire/                   ⭐ 服务端 → 客户端的公开视图（NBT）
+│   │   │   └── PublicTable.java      牌墙/牌河/副露/骰子；不含任何手牌面
 │   │   ├── link/                   ⭐ 逻辑层 → 快照的翻译器 + 接缝自检（LinkTest）
 │   │   │   ├── SnapshotLink.java    GameState → TableSnapshot（按 viewer 生成、暗杠脱敏）
 │   │   │   └── LinkTest.java        8 条不变量；一整局每一步都验
@@ -47,7 +52,7 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 319 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 332 项，零 MC 依赖（故意不带 Forge classpath）
 test-link.bat           :: 接缝自检：布局 101 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
 test-layout.bat         :: 只有布局 101 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
@@ -126,9 +131,12 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] 逻辑层发牌顺序改成同一套真实打法（`GameState.start()`），两套顺序已合并
 - [x] **A0**：`GameState → TableSnapshot` 翻译器 + 接缝自检（8 条不变量，一整局每步都验）
 - [x] **B0**：客户端跑真局（4 个人机，0.4 秒一步，按站位决定看到谁的手牌）
-- [ ] **B1**：服务端权威（`Table` 搬到服务端 + 快照下发 + 入座 + 命令动作 + 超时）
+- [x] `Action` 记录 + 事件流（`GameEvent` / `GameListener` / `Action`，回放 60 局全过）
+- [x] 骰子点数进逻辑层（`Table.dieA/dieB`，服务端掷、视图里下发）
+- [x] **B1.1**：服务端权威 —— `TableStore`（SavedData，键 = 主块坐标）+ `ServerTables`（tick/开局/强制加载）；方块实体只做渲染句柄
+- [x] **B1.2**：局中强制加载所在区块（最多 2×2），局间释放
+- [ ] **B1.3（下一步）**：per-player 手牌包 —— 现在公开视图里全是牌背
+- [ ] **B1.4**：入座 / 离座 / 锁桌 / 散桌（`Table.enableDemo()` 的演示座位届时删掉）
 - [ ] **W**（B1.4 前置）：`mahjong:wallet` 物品 + 右键 UI，**只收游戏内真实钻石**；余额接线到 `Table.Player.wallet`（§14 · 52）
-- [ ] 区块强制加载（B1.2 已定：局中加载、局间释放；5×5 从角上放最多跨 2×2 = 4 个区块）
-- [ ] `Action` 记录 + 事件流（动画、回放、断线重连都要）
-- [ ] 骰子点数进逻辑层（现在是客户端掷的）
+- [ ] **B1.5–B1.8**：命令动作 / 超时 / 局末确认 / 断线重连
 - [ ] 坐姿 / 相机 / 平面图 UI

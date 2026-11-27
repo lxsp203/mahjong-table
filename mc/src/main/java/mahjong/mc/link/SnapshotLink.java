@@ -88,8 +88,8 @@ public final class SnapshotLink {
         return out;
     }
 
-    /** {@code List<Integer>} → {@code int[]}（牌河在逻辑层是 List）。 */
-    private static int[] kinds(List<Integer> list) {
+    /** {@code List<Integer>} → {@code int[]}（牌河在逻辑层是 List，公开信息）。 */
+    public static int[] kinds(List<Integer> list) {
         int[] a = new int[list.size()];
         for (int i = 0; i < a.length; i++) {
             a[i] = list.get(i);

@@ -3,6 +3,7 @@ package mahjong.mc.block;
 import javax.annotation.Nullable;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
@@ -21,6 +22,8 @@ import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
+
+import mahjong.mc.server.ServerTables;
 
 /**
  * 麻将桌：一个 <b>5 × 5 = 25 块</b>的多块结构。
@@ -64,21 +67,36 @@ public class TableBlock extends BaseEntityBlock {
     /**
      * 给方块实体挂 ticker。
      *
-     * <p>B0 的驱动靠它推进：25 块都会收到 tick，真实工作只在主块里做
-     * （{@link TableBlockEntity#tick()} 自己判断）。</p>
+     * <p>B1.1 起牌局在服务端：ticker 只挂在服务端，主块用它广播公开视图
+     * （{@link TableBlockEntity#tick()} 自己判断是不是主块）。客户端不需要 tick。</p>
      */
     @Nullable
     @Override
     public <T extends BlockEntity> BlockEntityTicker<T> getTicker(Level level, BlockState state,
                                                                  BlockEntityType<T> type) {
         if (level.isClientSide) {
-            return (lvl, pos, st, be) -> {
-                if (be instanceof TableBlockEntity table) {
-                    table.tick();
-                }
-            };
+            return null;
         }
-        return null;
+        return (lvl, pos, st, be) -> {
+            if (be instanceof TableBlockEntity table) {
+                table.tick();
+            }
+        };
+    }
+
+    /**
+     * 方块真的从世界里消失时（拆桌 / 爆炸 / {@code /setblock}）注销这张桌子。
+     *
+     * <p>不用 {@code BlockEntity.setRemoved()}：那个在<b>区块卸载</b>时也会调用，
+     * 会把还在打的牌局误删。{@code onRemove} 只在方块被替换时触发。</p>
+     */
+    @Override
+    public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean isMoving) {
+        if (!level.isClientSide && state.is(this) && !newState.is(this)
+                && state.getValue(PART) == 0) {
+            ServerTables.unregister((ServerLevel) level, pos);
+        }
+        super.onRemove(state, level, pos, newState, isMoving);
     }
 
     @Override

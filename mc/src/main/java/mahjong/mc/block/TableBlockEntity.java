@@ -1,101 +1,78 @@
 package mahjong.mc.block;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 
-import mahjong.ai.AiView;
-import mahjong.ai.Difficulty;
-import mahjong.ai.MahjongAI;
 import mahjong.core.Seat;
-import mahjong.game.GameState;
-import mahjong.game.GameState.Option;
-import mahjong.mc.MahjongMod;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableSnapshot;
-import mahjong.mc.link.SnapshotLink;
+import mahjong.mc.wire.PublicTable;
 import mahjong.mc.registry.ModBlocks;
+import mahjong.mc.server.ServerTables;
 
 /**
  * 牌桌的方块实体。
  *
  * <p>25 块各有一个，每块只负责画自己那一列（见 {@code TableRenderer}）。</p>
  *
- * <h2>B0：客户端跑一局真牌</h2>
+ * <h2>B1.1：从"客户端跑牌局"改成"服务端权威 + 渲染句柄"</h2>
  *
- * <p>逻辑层第一次真正被驱动起来：四个座位全由 {@link MahjongAI} 顶着，
- * 每 {@value #STEP_TICKS} tick 推进一步，每步之后用 {@link SnapshotLink} 把
- * {@link GameState} 翻成快照、交给 {@link Layout} 画出来。</p>
+ * <p>以前牌局挂在 {@code static} 字段上、只在客户端 tick —— 一张世界只能有一桌，联机时
+ * 每个人各跑一局。现在：</p>
  *
- * <p><b>这一层是临时驱动</b>，只为了"不用写网络就能看见它在动"：</p>
  * <ul>
- *   <li>状态挂在 {@code static} 上 —— 一个客户端只跑一桌，世界里放两张桌子会互相踩。B1 改成
- *       "按主块坐标注册 + 服务端权威"。</li>
- *   <li>只在客户端 tick（{@code level.isClientSide}）—— 单人时服务端那份不推进，避免两边各跑一局。
- *       联机时必须搬到服务端，否则每个人看到的牌局都不一样。</li>
- *   <li>没有入座、没有动作输入、没有超时 —— 玩家在这一步是观众。</li>
+ *   <li><b>状态</b>在服务端 {@link mahjong.mc.server.TableStore}（键 = 主块坐标），
+ *       方块实体不再持有 {@code GameState}；</li>
+ *   <li><b>推进</b>由 {@link ServerTables} 在每个 level tick 里按节拍调 {@code Table.step()}；</li>
+ *   <li><b>同步</b>走原版的方块实体 update tag：主块把 {@link PublicTable}（公开视图）编成 NBT
+ *       广播，客户端按主块坐标缓存再画。</li>
  * </ul>
  *
- * <p>规则判断一行都不在这里：这个类只做"推进、缓存、翻译"。</p>
+ * <p><b>这一版看不到自己的手牌</b>：公开视图里没有牌面，{@link PublicTable#snapshot()} 的
+ * {@code viewerHand} 是 {@code null} —— 于是 136 张牌里除了牌河/副露，手牌全是牌背。
+ * 自己那 13 张要等 B1.3 的 per-player 包。</p>
  */
 public class TableBlockEntity extends BlockEntity {
 
-    /** 两步之间隔多少 tick（20 tps 下约 0.4 秒一步；一局 50~90 步 ≈ 20~40 秒）。 */
-    private static final int STEP_TICKS = 8;
-    /** 一局结束后隔多少 tick 开下一局。 */
-    private static final int NEXT_HAND_DELAY = 60;
-    /** 骰子滚多久（tick，按 20 tps 折算成秒）。 */
+    /** 服务端每几 tick 看一次版本号（真正发不发由版本号决定）。 */
+    private static final int VIEW_TICKS = 4;
+    /** 骰子滚多久（tick）。 */
     private static final float ROLL_TICKS = 45f;
-    /** 演示局面的庄家（规则 27：首局东家做庄）。 */
-    private static final int DEALER = 0;
 
-    // ------------------------------------------------------------------
-    // B0 的临时状态：全客户端共享一份
-    // ------------------------------------------------------------------
+    /** 客户端缓存：**按主块坐标分开**，所以两张桌子互不干扰。 */
+    private static final Map<BlockPos, View> VIEWS = new HashMap<>();
 
-    private static final java.util.Random RNG = new java.util.Random();
-    /** 当前这一局。 */
-    private static GameState game;
-    /** 四个座位的人机。 */
-    private static MahjongAI[] bots;
-    private static int handNumber;
-    /** 每次状态变化 +1，给渲染缓存当键。 */
-    private static int version;
-    /** 上一次推进的 tick。 */
-    private static long lastStepAt;
-    /** 这一局结束之后，什么时候开下一局。 */
-    private static long nextHandAt;
-
-    // ------------------------------------------------------------------
-    // 骰子 / 开牌墩
-    // ------------------------------------------------------------------
-
-    private static int dieA = -1;
-    private static int dieB;
-    /** 掷出时刻（墙钟，纳秒）。用墙钟避免客户端补 tick 把动画瞬间跳过。 */
-    private static long rolledAtNanos;
-
-    // ------------------------------------------------------------------
-    // 缓存（viewer + 版本 + 开牌墩 + 墙上张数）
-    // ------------------------------------------------------------------
-
-    private static TableSnapshot cachedSnapshot;
-    private static int cachedSnapshotKey = -1;
-    private static List<PlacedTile> cachedTiles;
-    private static List<DealPlan.Flight> cachedFlights;
-    private static int cacheViewer = -1;
-    private static int cacheVersion = -1;
-    private static int cacheWall = -1;
-    private static int cacheSeat = -1;
-    private static int cacheStack = -1;
-
-    /** 调试：发牌阶段（0 未开始 / 1 进行中 / 2 结束）与最近一次的 tick 值。 */
-    private static int dealPhase;
+    /** 调试：发牌动画当前跑到第几 tick。 */
     public static float lastDealTicks;
+
+    /** 一张桌子在客户端的全部派生数据（快照 / 牌位 / 发牌动画 / 计时）。 */
+    private static final class View {
+        PublicTable table;
+        TableSnapshot snap;
+        List<PlacedTile> tiles;
+        List<DealPlan.Flight> flights;
+        int tilesViewer = -1;
+        int tilesWall = -1;
+        long dealStartNanos;
+        int handNumber;
+    }
+
+    /** 服务端：上次广播的版本号。 */
+    private int lastSentVersion = Integer.MIN_VALUE;
 
     public TableBlockEntity(BlockPos pos, BlockState state) {
         super(ModBlocks.TABLE_BE.get(), pos, state);
@@ -113,148 +90,192 @@ public class TableBlockEntity extends BlockEntity {
     }
 
     /** 桌子在世界里的中心点（5×5 的正中）。渲染和布局都从这里算。 */
-    public net.minecraft.world.phys.Vec3 tableCenter() {
+    public Vec3 tableCenter() {
         BlockPos m = masterPos();
-        return new net.minecraft.world.phys.Vec3(m.getX() + 2.5, m.getY(), m.getZ() + 2.5);
+        return new Vec3(m.getX() + 2.5, m.getY(), m.getZ() + 2.5);
     }
 
     // ------------------------------------------------------------------
-    // 推进（B0 的临时驱动）
+    // 服务端
     // ------------------------------------------------------------------
 
     /**
-     * 每 tick 一次（由 {@code TableBlock.getTicker} 挂上）。
+     * 放桌 / 区块加载都会走到这里：登记到服务端的表集合。
      *
-     * <p>三条闸门，顺序不能换：① 只在客户端、只在主块；② 发牌动画没放完不动；
-     * ③ 每 {@value #STEP_TICKS} tick 最多走一步 —— 一次 {@code Table.pump()} 会连做十几步
-     * （每步约 1 ms），全塞进一个 tick 会掉帧。</p>
+     * <p>放在 {@code onLoad} 而不是 {@code setPlacedBy}，是为了让"读档后重新进世界"
+     * 也自动登记（B1.1 的 NBT 还是空的，重启后是一张新桌）。</p>
      */
-    public void tick() {
-        if (level == null || !level.isClientSide || !isMaster()) {
-            return;
-        }
-        ensureRolled();
-        long now = level.getGameTime();
-        if (game == null) {
-            startHand(now);
-            return;
-        }
-        // 1. 发牌动画还没放完
-        if (dealTicks(0f) < DealPlan.TOTAL_TICKS) {
-            return;
-        }
-        // 2. 这一局结束了，等一会儿开下一局
-        if (game.phase() == GameState.Phase.ENDED) {
-            if (now >= nextHandAt) {
-                startHand(now);
-            }
-            return;
-        }
-        // 3. 节流
-        if (now - lastStepAt < STEP_TICKS) {
-            return;
-        }
-        lastStepAt = now;
-
-        Seat actor = game.actor();
-        if (actor == null) {
-            return;
-        }
-        Option o = bots[actor.index()].decide(AiView.of(game, actor));
-        game.act(actor, o.type, o.kind);
-        version++;
-        if (game.checkFailure() != null) {
-            // A10：不变量被破坏时作废本局，不崩渲染线程；但必须喊出来，否则等于静默丢局
-            MahjongMod.LOG.warn("[mahjong] 牌局自检发现问题：{}", game.checkFailure());
-        }
-
-        if (game.phase() == GameState.Phase.ENDED) {
-            nextHandAt = now + NEXT_HAND_DELAY;
-            MahjongMod.LOG.info("[mahjong] 第 {} 局结束：{}", handNumber,
-                    game.endReason() == GameState.EndReason.WIN
-                            ? game.winner() + " 和牌 ×" + game.winResult().multiplier
-                            : "流局");
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        if (level != null && !level.isClientSide && isMaster()) {
+            ServerTables.register((ServerLevel) level, worldPosition);
         }
     }
 
-    /** 开一局新的：四个座位都是人机，重新掷骰子，发牌动画重放。 */
-    private static void startHand(long now) {
-        handNumber++;
-        version++;
-        game = new GameState(Seat.EAST, 20260101L + handNumber * 7919L, false);
-        // A10：演示驱动也不该被一条断言带走（与 Table.startHand 一致）
-        game.setFailFast(false);
-        game.start();
-        bots = new MahjongAI[4];
-        for (Seat s : Seat.values()) {
-            bots[s.index()] = new MahjongAI(s, Difficulty.HIGH, new MahjongAI.Config(24, true),
-                    new java.util.Random(s.index() * 31L + handNumber));
+    /** 服务端每 tick 一次：版本变了就广播公开视图。 */
+    public void tick() {
+        if (level == null || level.isClientSide || !isMaster()) {
+            return;
         }
-        // 每局重掷骰子 + 重放发牌动画
-        dieA = -1;
-        rolledAtNanos = 0L;
-        lastStepAt = now;
-        nextHandAt = Long.MAX_VALUE;
-        MahjongMod.LOG.info("[mahjong] 第 {} 局开始（客户端演示，4 个人机）", handNumber);
+        if (level.getGameTime() % VIEW_TICKS != 0) {
+            return;
+        }
+        var table = ServerTables.table(level, worldPosition);
+        if (table == null || table.version() == lastSentVersion) {
+            return;
+        }
+        lastSentVersion = table.version();
+        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    @Override
+    public CompoundTag getUpdateTag() {
+        CompoundTag tag = super.getUpdateTag();
+        if (level != null && !level.isClientSide) {
+            var table = ServerTables.table(level, worldPosition);
+            if (table != null) {
+                tag.put("view", PublicTable.of(table).save());
+            }
+        }
+        return tag;
+    }
+
+    @Override
+    public Packet<ClientGamePacketListener> getUpdatePacket() {
+        return ClientboundBlockEntityDataPacket.create(this);
+    }
+
+    /** 客户端：收到公开视图 → 缓存 → 需要时重放开牌动画。 */
+    @Override
+    public void load(CompoundTag tag) {
+        super.load(tag);
+        if (level != null && level.isClientSide && tag.contains("view")) {
+            applyView(masterPos(), PublicTable.load(tag.getCompound("view")));
+        }
+    }
+
+    private static void applyView(BlockPos master, PublicTable incoming) {
+        View view = VIEWS.computeIfAbsent(master, p -> new View());
+        if (view.handNumber != incoming.handNumber()) {
+            // 已经看过这张桌子（view.table != null）才算"换局"，要播发牌动画；
+            // 刚进世界第一次收到，直接摆好，不补放动画。
+            if (view.table != null) {
+                view.dealStartNanos = System.nanoTime();
+            }
+            view.handNumber = incoming.handNumber();
+        }
+        view.table = incoming;
+        view.snap = incoming.snapshot();
+        view.tiles = null;
+        view.flights = null;
+    }
+
+    /**
+     * 客户端缓存里的公开视图（开发钩子 / 调试用）；还没收到过就返回 {@code null}。
+     *
+     * @param master 主块坐标
+     */
+    public static PublicTable view(BlockPos master) {
+        View view = VIEWS.get(master);
+        return view == null ? null : view.table;
     }
 
     // ------------------------------------------------------------------
     // 给渲染层用
     // ------------------------------------------------------------------
 
-    /** 观看者看到的快照（按 viewer 生成：别人的暗牌只有张数、暗杠是 -1）。 */
+    /** 观看者看到的快照（B1.1 里没有自己的手牌，见类注释）。 */
     public TableSnapshot snapshotFor(Seat viewer) {
-        if (game == null) {
-            return TableSnapshot.initial(DEALER);
+        View view = VIEWS.get(masterPos());
+        if (view == null) {
+            return TableSnapshot.initial(0);
         }
-        int key = (version << 8) | viewer.index();
-        if (cachedSnapshot == null || cachedSnapshotKey != key) {
-            cachedSnapshot = SnapshotLink.of(game, viewer);
-            cachedSnapshotKey = key;
-        }
-        return cachedSnapshot;
+        return withWall(view.snap, wallCountNow(view));
     }
 
-    /** 观看者看到的牌位。缓存键里含 version，所以牌局一变就重算。 */
+    /** 观看者看到的牌位。缓存键含"牌墙张数"，所以发牌动画期间会逐帧重算。 */
     public List<PlacedTile> tilesFor(Seat viewer) {
-        ensureRolled();
-        int seat = wallStartSeat();
-        int stack = wallStartStack();
-        int wall = wallCountNow();
-        if (cachedTiles == null || cacheViewer != viewer.index() || cacheVersion != version
-                || cacheWall != wall || cacheSeat != seat || cacheStack != stack) {
-            TableSnapshot snap = withWall(snapshotFor(viewer), wall);
-            cachedTiles = Layout.layout(snap, seat, stack);
-            cachedFlights = DealPlan.build(snapshotFor(viewer), seat, stack, DEALER);
-            cacheViewer = viewer.index();
-            cacheVersion = version;
-            cacheWall = wall;
-            cacheSeat = seat;
-            cacheStack = stack;
+        View view = VIEWS.get(masterPos());
+        if (view == null) {
+            return List.of();
         }
-        return cachedTiles;
+        int wall = wallCountNow(view);
+        if (view.tiles == null || view.tilesViewer != viewer.index() || view.tilesWall != wall) {
+            TableSnapshot snap = withWall(view.snap, wall);
+            view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
+            view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
+                    view.table.dealer().index());
+            view.tilesViewer = viewer.index();
+            view.tilesWall = wall;
+        }
+        return view.tiles;
     }
 
     /** 发牌动画：53 张牌从墙到手的起终点。 */
     public List<DealPlan.Flight> dealFlights(Seat viewer) {
         tilesFor(viewer);
-        return cachedFlights;
+        View view = VIEWS.get(masterPos());
+        return view == null || view.flights == null ? List.of() : view.flights;
     }
 
-    /** 把快照里的牌墙张数换掉（发牌动画期间墙上还没空出来）。 */
-    private static TableSnapshot withWall(TableSnapshot s, int wall) {
-        return new TableSnapshot(s.seats(), wall, s.viewerSeat(), s.viewerHand());
+    /**
+     * 发牌动画跑了多少 tick（负数 = 还没开始，>= {@link DealPlan#TOTAL_TICKS} = 已放完）。
+     *
+     * <p>用<b>墙钟</b>而不是 {@code level.getGameTime()}：客户端刚进世界会一次性补几百 tick，
+     * 用游戏时间会让动画瞬间跳到结尾（坑 #28）。</p>
+     */
+    public float dealTicks(float partialTick) {
+        View view = VIEWS.get(masterPos());
+        lastDealTicks = view == null ? DealPlan.TOTAL_TICKS : dealTicksOf(view);
+        return lastDealTicks;
+    }
+
+    /** 骰子滚动进度：0 = 刚掷出，1 = 停稳。 */
+    public float rollProgress(float partialTick) {
+        View view = VIEWS.get(masterPos());
+        if (view == null || view.dealStartNanos == 0L) {
+            return 1f;
+        }
+        float sec = (System.nanoTime() - view.dealStartNanos) / 1e9f;
+        return Math.max(0f, Math.min(1f, sec * 20f / ROLL_TICKS));
+    }
+
+    public int dieA() {
+        View view = VIEWS.get(masterPos());
+        return view == null ? 1 : view.table.dieA();
+    }
+
+    public int dieB() {
+        View view = VIEWS.get(masterPos());
+        return view == null ? 1 : view.table.dieB();
+    }
+
+    public int diceSum() {
+        return dieA() + dieB();
+    }
+
+    // ------------------------------------------------------------------
+    // 派生量
+    // ------------------------------------------------------------------
+
+    private static float dealTicksOf(View view) {
+        if (view.dealStartNanos == 0L) {
+            return DealPlan.TOTAL_TICKS;
+        }
+        float sec = (System.nanoTime() - view.dealStartNanos) / 1e9f;
+        return sec * 20f - ROLL_TICKS;
     }
 
     /**
      * 现在墙上还剩几张。
      *
-     * <p>发牌动画每飞出一张，墙上就该少一张 —— 否则缺口不会跟着长出来，而飞出去的牌
-     * 又是从墙上起飞的，会变成"凭空出现"。飞完 53 张之后就等于逻辑层真实的剩余张数。</p>
+     * <p>发牌动画每飞出一张，墙上就该少一张 —— 否则缺口不会跟着长出来。飞完 53 张之后
+     * 就等于服务端视图里的真实剩余张数。</p>
      */
-    private int wallCountNow() {
-        int finalCount = game == null ? 0 : game.wall().remaining();
-        float ticks = dealTicks(0f);
+    private static int wallCountNow(View view) {
+        int finalCount = view.table.wall();
+        float ticks = dealTicksOf(view);
         if (ticks <= 0f || ticks >= DealPlan.TOTAL_TICKS) {
             return finalCount;
         }
@@ -262,99 +283,7 @@ public class TableBlockEntity extends BlockEntity {
         return finalCount + (DealPlan.DEALT - off);
     }
 
-    // ------------------------------------------------------------------
-    // 骰子 / 开牌墩
-    // ------------------------------------------------------------------
-
-    public int dieA() {
-        ensureRolled();
-        return dieA;
-    }
-
-    public int dieB() {
-        ensureRolled();
-        return dieB;
-    }
-
-    /** 两颗骰子的点数和 p（2–12）。 */
-    public int diceSum() {
-        ensureRolled();
-        return dieA + dieB;
-    }
-
-    /** 开牌墩在谁面前：从庄家起沿上家方向数 p 家（庄家算第 1 家）。 */
-    public int wallStartSeat() {
-        return Math.floorMod(DEALER - (diceSum() - 1), 4);
-    }
-
-    /** 开牌墩：从那面墙的右端数 p 墩（0 起）。一面墙 17 墩，p ≤ 12 不会绕圈。 */
-    public int wallStartStack() {
-        return (diceSum() - 1) % 17;
-    }
-
-    /** 骰子滚动进度：0 = 刚掷出，1 = 停稳。 */
-    public float rollProgress(float partialTick) {
-        if (level == null) {
-            return 1f;
-        }
-        ensureRolled();
-        float sec = (System.nanoTime() - rolledAtNanos) / 1e9f;
-        return Math.max(0f, Math.min(1f, sec * 20f / ROLL_TICKS));
-    }
-
-    /**
-     * 发牌动画跑了多少 tick（负数 = 还没开始）。骰子停稳之后才发牌。
-     *
-     * <p>用<b>墙钟时间</b>而不是 {@code level.getGameTime()}：客户端刚进世界时会一次性
-     * 补几百 tick，用游戏时间会让动画瞬间跳到结尾。墙钟也不受暂停影响。</p>
-     */
-    public float dealTicks(float partialTick) {
-        if (level == null) {
-            return DealPlan.TOTAL_TICKS;
-        }
-        ensureRolled();
-        float sec = (System.nanoTime() - rolledAtNanos) / 1e9f;
-        lastDealTicks = sec * 20f - ROLL_TICKS;
-        int ph = lastDealTicks < 0 ? 0 : (lastDealTicks < DealPlan.TOTAL_TICKS ? 1 : 2);
-        if (ph != dealPhase) {
-            dealPhase = ph;
-            MahjongMod.LOG.info("[mahjong] deal phase {} at ticks={}", ph, lastDealTicks);
-        }
-        return lastDealTicks;
-    }
-
-    private static void ensureRolled() {
-        if (dieA > 0) {
-            return;
-        }
-        dieA = 1 + RNG.nextInt(6);
-        dieB = 1 + RNG.nextInt(6);
-        rolledAtNanos = System.nanoTime();
-    }
-
-    /** 开发用：重掷骰子、重来一局，并清掉缓存（截图钩子重搭场景时调用）。 */
-    public static void resetDice() {
-        dieA = -1;
-        dieB = 0;
-        rolledAtNanos = 0L;
-        game = null;
-        bots = null;
-        version++;
-        cachedSnapshot = null;
-        cachedSnapshotKey = -1;
-        cachedTiles = null;
-        cachedFlights = null;
-        cacheViewer = -1;
-        cacheVersion = -1;
-        cacheWall = -1;
-        cacheSeat = -1;
-        cacheStack = -1;
-        dealPhase = 0;
-        nextHandAt = Long.MAX_VALUE;
-    }
-
-    /** 当前局（调试/测试用；B1 会换成服务端持有的实例）。 */
-    public static GameState game() {
-        return game;
+    private static TableSnapshot withWall(TableSnapshot s, int wall) {
+        return new TableSnapshot(s.seats(), wall, s.viewerSeat(), s.viewerHand());
     }
 }

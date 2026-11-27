@@ -79,6 +79,9 @@ public final class Table {
     /** 固定底注（规则 35）。 */
     public static final int STAKE = 4;
 
+    /** 演示模式占位玩家的 id（B1.1 用，B1.4 接上入座后删）。 */
+    public static final int DEMO_PLAYER_ID = -100;
+
     private final Player[] seats = new Player[4];
     private final MahjongAI[] bots = new MahjongAI[4];
     private final boolean[] confirmed = new boolean[4];
@@ -92,10 +95,29 @@ public final class Table {
     private boolean scoreLocked;
     /** 累计的不变量 / 监听器问题，散桌（{@link #reset()}）时清空（A10 的观测口）。 */
     private String checkFailure;
+    /**
+     * 演示模式（B1.1 的临时驱动）：四个座位都交给人机推。
+     *
+     * <p>B1.4 接上入座之后删掉 —— 那时候"谁在打"由真人和补位人机决定，
+     * 不再需要 {@link #DEMO_PLAYER_ID} 这个占位。</p>
+     */
+    private boolean demoMode;
     private Phase phase = Phase.WAITING;
     private Seat dealer = Seat.EAST;      // 规则 27：首局东侧座位做庄
     private GameState game;
     private int handNumber;
+
+    /** 牌墙一面有几墩（136 张 = 68 墩 = 4 × 17）。和 `mc.layout.TableGeom` 是同一个数。 */
+    private static final int WALL_STACKS_PER_SIDE = 17;
+
+    /** 本局两颗骰子（§13.2：只掷一次，2–12）。服务端决定，客户端只显示。 */
+    private int dieA = 1;
+    private int dieB = 1;
+    /** 开牌墩所在的座位与"从该面墙右端数第几墩"。 */
+    private int wallStartSeat;
+    private int wallStartStack;
+    /** 状态版本号：每次状态变化 +1，用来判断"要不要给客户端重发视图"。 */
+    private int version;
 
     public Table() {
         this(20260101L);
@@ -116,7 +138,7 @@ public final class Table {
             throw new IllegalStateException("局中不能加入（规则 32）");
         }
         Player current = seats[seat.index()];
-        if (current != null && current.human) {
+        if (current != null && current.human && current.id != DEMO_PLAYER_ID) {
             throw new IllegalStateException(seat + " 已有人");
         }
         seats[seat.index()] = player;
@@ -125,6 +147,7 @@ public final class Table {
         if (phase == Phase.CLOSED) {
             phase = Phase.WAITING;
         }
+        version++;
         note(player + " 入座 " + seat);
     }
 
@@ -135,6 +158,7 @@ public final class Table {
             return;
         }
         Player p = seats[seat.index()];
+        version++;
         note(p + " 离桌 " + seat);
         if (phase == Phase.RUNNING) {
             game.abort();
@@ -205,6 +229,13 @@ public final class Table {
         }
         handNumber++;
 
+        // §13.2：一次掷两颗（2–12）。从庄家起沿上家方向数 p 家、那面墙右端数 p 墩。
+        dieA = 1 + random.nextInt(6);
+        dieB = 1 + random.nextInt(6);
+        int p = dieA + dieB;
+        wallStartSeat = Math.floorMod(dealer.index() - (p - 1), 4);
+        wallStartStack = (p - 1) % WALL_STACKS_PER_SIDE;
+
         game = new GameState(dealer, seedBase + handNumber * 7919L, mode == Mode.MONEY);
         // 生产驱动：不变量被破坏时把本局作废，而不是把异常抛到服务器主线程上（A10）。
         // 测试仍可直接调 game.debugCheck() 当场红。
@@ -220,8 +251,9 @@ public final class Table {
             confirmed[i] = false;
         }
         phase = Phase.RUNNING;
+        version++;
         note("第 " + handNumber + " 局开始，庄家 " + dealer + "，模式 " + mode);
-        pump();
+        // 这里不 pump：服务端由 tick 里的 step() 一步一推，测试自己调 pump()。
     }
 
     /** 检查座位、决定模式、补人机。 */
@@ -309,6 +341,7 @@ public final class Table {
         if (phase == Phase.CLOSED) {
             phase = Phase.WAITING;
         }
+        version++;
         note("散桌（重置）：模式 = " + mode + "，庄家回到 " + dealer);
     }
 
@@ -320,35 +353,52 @@ public final class Table {
     // 推进
     // ==================================================================
 
-    /** 一直跑 AI，直到需要真人动作或本局结束。 */
+    /** 一直跑 AI，直到需要真人动作或本局结束（测试用；服务端请用 {@link #step()}）。 */
     public void pump() {
-        while (phase == Phase.RUNNING) {
-            if (game == null) {
-                break;
-            }
-            Seat actor = game.actor();
-            if (actor == null) {
-                break;
-            }
-            Player p = seats[actor.index()];
-            if (p != null && p.human) {
-                break;
-            }
-            MahjongAI bot = bots[actor.index()];
-            if (bot == null) {
-                // 不该发生：prepareSeats 给每个非真人座位都建了 AI。
-                // 但托管 / 中途换人可能留下空洞，补建一个总比 NPE 好（A9）。
-                bot = new MahjongAI(actor, tier.current(), new MahjongAI.Config(),
-                        new Random(random.nextLong()));
-                bots[actor.index()] = bot;
-                note("座位 " + actor + " 缺 AI，已补建");
-            }
-            Option o = bot.decide(AiView.of(game, actor));
-            game.act(actor, o.type, o.kind);
-            if (game.phase() == GameState.Phase.ENDED) {
-                afterHand();
+        int guard = 0;
+        while (step()) {
+            if (++guard > 5000) {
+                throw new IllegalStateException("pump 空转，牌局走不下去：" + this);
             }
         }
+    }
+
+    /**
+     * 推进一步：**最多做一个人机动作**。
+     *
+     * <p>服务端每个节拍只该调它一次 —— 一次 {@link #pump()} 会把"推到轮到真人为止"的
+     * 十几步全塞进同一个 tick（B0 踩过，坑 #33）。</p>
+     *
+     * @return 之后还有没有自动动作要跑（false = 等真人 / 已结束 / 没开局）
+     */
+    public boolean step() {
+        if (phase != Phase.RUNNING || game == null) {
+            return false;
+        }
+        Seat actor = game.actor();
+        if (actor == null) {
+            return false;
+        }
+        Player p = seats[actor.index()];
+        if (!demoMode && p != null && p.human) {
+            return false;
+        }
+        MahjongAI bot = bots[actor.index()];
+        if (bot == null) {
+            // 不该发生：prepareSeats 给每个非真人座位都建了 AI。
+            // 但托管 / 中途换人可能留下空洞，补建一个总比 NPE 好（A9）。
+            bot = new MahjongAI(actor, tier.current(), new MahjongAI.Config(),
+                    new Random(random.nextLong()));
+            bots[actor.index()] = bot;
+            note("座位 " + actor + " 缺 AI，已补建");
+        }
+        Option o = bot.decide(AiView.of(game, actor));
+        game.act(actor, o.type, o.kind);
+        version++;
+        if (game.phase() == GameState.Phase.ENDED) {
+            afterHand();
+        }
+        return phase == Phase.RUNNING;
     }
 
     /** 真人动作。 */
@@ -360,15 +410,16 @@ public final class Table {
             throw new IllegalStateException("还没有牌局（先 startHand）");
         }
         game.act(seat, type, kind);
+        version++;
         if (game.phase() == GameState.Phase.ENDED) {
             afterHand();
-        } else {
-            pump();
         }
+        // 也不 pump：真人动完，人机该走的那几步交给服务端 tick（或测试显式调 pump）。
     }
 
     private void afterHand() {
         phase = Phase.SETTLING;
+        version++;
         // 记下这一局里不变量/监听器出过的问题（A10）：不能因为换了一局就忘了。
         if (game != null && game.checkFailure() != null) {
             checkFailure = game.checkFailure();
@@ -486,6 +537,53 @@ public final class Table {
 
     public int handNumber() {
         return handNumber;
+    }
+
+    /** 第一颗骰子（1–6）。 */
+    public int dieA() {
+        return dieA;
+    }
+
+    /** 第二颗骰子（1–6）。 */
+    public int dieB() {
+        return dieB;
+    }
+
+    public int diceSum() {
+        return dieA + dieB;
+    }
+
+    /** 开牌墩所在座位（0=东）。 */
+    public int wallStartSeat() {
+        return wallStartSeat;
+    }
+
+    /** 开牌墩：从该面墙右端数第几墩（0 起）。 */
+    public int wallStartStack() {
+        return wallStartStack;
+    }
+
+    /** 状态版本号，每次变化 +1。给"要不要重发视图"当键。 */
+    public int version() {
+        return version;
+    }
+
+    /**
+     * 打开演示模式：没有真人时塞一个占位玩家，四家都交给人机推。
+     *
+     * <p><b>B1.1 的临时驱动</b>——这一版还没有入座（B1.4），但牌桌要能自己跑起来给客户端看。
+     * B1.4 接上右键入座之后，这个方法连同 {@link #DEMO_PLAYER_ID} 一起删。</p>
+     */
+    public void enableDemo() {
+        demoMode = true;
+        if (humanCount() == 0) {
+            seats[Seat.EAST.index()] = new Player(DEMO_PLAYER_ID, "练习者", true, 100);
+        }
+        version++;
+    }
+
+    public boolean isDemoMode() {
+        return demoMode;
     }
 
     public TierController tier() {

@@ -39,6 +39,7 @@ public final class TableTest {
         testNoHuman();
         testScoreTableKeepsBrokeHuman();
         testResetTable();
+        testStepAndDice();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -492,5 +493,60 @@ public final class TableTest {
             threw = true;
         }
         check(threw, "0 真人开局应报错（规则 34）");
+    }
+
+    // ==================================================================
+    // 14. B1.1：一步一推 + 开牌骰子 + 两张桌子互不干扰
+    // ==================================================================
+
+    private static void testStepAndDice() {
+        System.out.println("[T14] 步进驱动 + 开牌骰子（B1.1）");
+
+        // 真人坐南家：庄家（东家）是人机，所以一开始就有自动动作可走
+        Table t = new Table(1234L);
+        t.sit(new Table.Player(1, "真人A", true, 100), Seat.SOUTH);
+        t.startHand();
+        eq(Seat.EAST.ordinal(), t.game().actor().ordinal(), "庄家（人机）先动");
+
+        int v0 = t.version();
+        check(t.step(), "还有自动动作可走");
+        check(t.version() > v0, "step 只推进一步（版本号 +1）");
+        check(t.game().actor() != null, "走完一步仍有人能动");
+
+        // 一路推到真人，不该越过
+        int guard = 0;
+        while (t.phase() == Table.Phase.RUNNING && t.step() && guard++ < 200) {
+            // 继续
+        }
+        if (t.phase() == Table.Phase.RUNNING) {
+            check(t.player(t.game().actor()).human, "停下时轮到真人（" + t.game().actor() + "）");
+        }
+
+        // 骰子与开牌墩（§13.2）
+        check(t.diceSum() >= 2 && t.diceSum() <= 12, "骰子和在 2–12（" + t.diceSum() + "）");
+        check(t.wallStartStack() >= 0 && t.wallStartStack() < 17,
+                "开牌墩在 0–16 墩内（" + t.wallStartStack() + "）");
+        eq(Math.floorMod(t.dealer().index() - (t.diceSum() - 1), 4), t.wallStartSeat(),
+                "开牌墩座位 = 庄家往上家方向数 p 家");
+
+        // 两张桌子：推进 A 不能动到 B
+        Table a = new Table(11L);
+        Table b = new Table(22L);
+        a.sit(new Table.Player(10, "A", true, 100), Seat.SOUTH);
+        b.sit(new Table.Player(20, "B", true, 100), Seat.SOUTH);
+        a.startHand();
+        b.startHand();
+        int bVersion = b.version();
+        int bWall = b.game().wall().remaining();
+        for (int i = 0; i < 5 && a.step(); i++) {
+            // 只推 A
+        }
+        check(b.version() == bVersion, "推进 A 不改 B 的版本号");
+        eq(bWall, b.game().wall().remaining(), "推进 A 不改 B 的牌墙");
+        check(a.game() != b.game(), "两张桌子各有一局");
+        check(a.handNumber() == 1 && b.handNumber() == 1, "两桌各算自己的局号");
+
+        playOut(a);
+        check(b.phase() == Table.Phase.RUNNING, "打完 A 之后 B 还在打");
     }
 }
