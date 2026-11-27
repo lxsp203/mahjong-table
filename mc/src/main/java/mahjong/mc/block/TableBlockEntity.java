@@ -1,50 +1,57 @@
 package mahjong.mc.block;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.network.PacketDistributor;
 
 import mahjong.core.Seat;
+import mahjong.game.GameState;
+import mahjong.game.Table;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableSnapshot;
-import mahjong.mc.wire.PublicTable;
+import mahjong.mc.layout.ViewSeat;
+import mahjong.mc.link.SnapshotLink;
+import mahjong.mc.net.ClientHands;
+import mahjong.mc.net.ClientboundHand;
+import mahjong.mc.net.ModNetwork;
 import mahjong.mc.registry.ModBlocks;
 import mahjong.mc.server.ServerTables;
+import mahjong.mc.wire.PublicTable;
 
 /**
  * 牌桌的方块实体。
  *
  * <p>25 块各有一个，每块只负责画自己那一列（见 {@code TableRenderer}）。</p>
  *
- * <h2>B1.1：从"客户端跑牌局"改成"服务端权威 + 渲染句柄"</h2>
- *
- * <p>以前牌局挂在 {@code static} 字段上、只在客户端 tick —— 一张世界只能有一桌，联机时
- * 每个人各跑一局。现在：</p>
+ * <h2>B1.1 / B1.3：服务端权威 + 渲染句柄</h2>
  *
  * <ul>
  *   <li><b>状态</b>在服务端 {@link mahjong.mc.server.TableStore}（键 = 主块坐标），
- *       方块实体不再持有 {@code GameState}；</li>
+ *       方块实体不持有 {@code GameState}；</li>
  *   <li><b>推进</b>由 {@link ServerTables} 在每个 level tick 里按节拍调 {@code Table.step()}；</li>
- *   <li><b>同步</b>走原版的方块实体 update tag：主块把 {@link PublicTable}（公开视图）编成 NBT
- *       广播，客户端按主块坐标缓存再画。</li>
+ *   <li><b>公开视图</b>走原版方块实体 update tag（{@link PublicTable}）；</li>
+ *   <li><b>自己的手牌</b>走 per-player 包（{@link ClientboundHand}），只发给当事人 ——
+ *       所以 {@link ClientHands} 里永远只有"我"这一份牌面。</li>
  * </ul>
  *
- * <p><b>这一版看不到自己的手牌</b>：公开视图里没有牌面，{@link PublicTable#snapshot()} 的
- * {@code viewerHand} 是 {@code null} —— 于是 136 张牌里除了牌河/副露，手牌全是牌背。
- * 自己那 13 张要等 B1.3 的 per-player 包。</p>
+ * <p>坐在哪一家由 {@link ViewSeat} 按站位算（B1.4 接上入座后换成真实座位）；
+ * 没有手牌包的人（旁观者）看到的是全牌背。</p>
  */
 public class TableBlockEntity extends BlockEntity {
 
@@ -52,6 +59,8 @@ public class TableBlockEntity extends BlockEntity {
     private static final int VIEW_TICKS = 4;
     /** 骰子滚多久（tick）—— 和 {@link DealPlan#ROLL_TICKS} 同一个数，别各写一份。 */
     private static final float ROLL_TICKS = DealPlan.ROLL_TICKS;
+    /** 手牌包发给多远以内的玩家。 */
+    private static final int HAND_RADIUS = 64;
 
     /** 客户端缓存：**按主块坐标分开**，所以两张桌子互不干扰。 */
     private static final Map<BlockPos, View> VIEWS = new HashMap<>();
@@ -65,8 +74,9 @@ public class TableBlockEntity extends BlockEntity {
         TableSnapshot snap;
         List<PlacedTile> tiles;
         List<DealPlan.Flight> flights;
-        int tilesViewer = -1;
         int tilesWall = -1;
+        int tilesSeat = -99;
+        int tilesHand = -1;
         long dealStartNanos;
         int handNumber;
     }
@@ -99,12 +109,6 @@ public class TableBlockEntity extends BlockEntity {
     // 服务端
     // ------------------------------------------------------------------
 
-    /**
-     * 放桌 / 区块加载都会走到这里：登记到服务端的表集合。
-     *
-     * <p>放在 {@code onLoad} 而不是 {@code setPlacedBy}，是为了让"读档后重新进世界"
-     * 也自动登记（B1.1 的 NBT 还是空的，重启后是一张新桌）。</p>
-     */
     @Override
     public void onLoad() {
         super.onLoad();
@@ -113,7 +117,7 @@ public class TableBlockEntity extends BlockEntity {
         }
     }
 
-    /** 服务端每 tick 一次：版本变了就广播公开视图。 */
+    /** 服务端每 tick 一次：版本变了就广播公开视图 + 给每个玩家发他自己的手牌。 */
     public void tick() {
         if (level == null || level.isClientSide || !isMaster()) {
             return;
@@ -121,19 +125,42 @@ public class TableBlockEntity extends BlockEntity {
         if (level.getGameTime() % VIEW_TICKS != 0) {
             return;
         }
-        var table = ServerTables.table(level, worldPosition);
+        Table table = ServerTables.table(level, worldPosition);
         if (table == null || table.version() == lastSentVersion) {
             return;
         }
         lastSentVersion = table.version();
         level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+        sendHands(table);
+    }
+
+    /** 只发"你这个座位"的牌面；没有别人的牌。 */
+    private void sendHands(Table table) {
+        GameState game = table.game();
+        if (game == null || !(level instanceof ServerLevel server)) {
+            return;
+        }
+        double cx = worldPosition.getX() + 2.5;
+        double cy = worldPosition.getY() + 1.0;
+        double cz = worldPosition.getZ() + 2.5;
+        for (ServerPlayer player : server.players()) {
+            if (player.distanceToSqr(cx, cy, cz) > HAND_RADIUS * HAND_RADIUS) {
+                continue;
+            }
+            int seat = ViewSeat.of(player.getX() - cx, player.getZ() - cz);
+            Seat s = Seat.of(seat);
+            int[] kinds = SnapshotLink.handForDisplay(game.hand(s), game.lastDrawnKind());
+            ClientboundHand msg = new ClientboundHand(worldPosition, seat, kinds,
+                    SnapshotLink.melds(game.hand(s), true));
+            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
+        }
     }
 
     @Override
     public CompoundTag getUpdateTag() {
         CompoundTag tag = super.getUpdateTag();
         if (level != null && !level.isClientSide) {
-            var table = ServerTables.table(level, worldPosition);
+            Table table = ServerTables.table(level, worldPosition);
             if (table != null) {
                 tag.put("view", PublicTable.of(table).save());
             }
@@ -182,39 +209,62 @@ public class TableBlockEntity extends BlockEntity {
     }
 
     // ------------------------------------------------------------------
-    // 给渲染层用
+    // 给渲染层用（客户端）
     // ------------------------------------------------------------------
 
-    /** 观看者看到的快照（B1.1 里没有自己的手牌，见类注释）。 */
-    public TableSnapshot snapshotFor(Seat viewer) {
+    /**
+     * 我坐哪一家：有手牌包就用包里的座位，否则 -1（旁观者 → 全牌背）。
+     */
+    public int viewerSeat() {
+        ClientHands.View hand = ClientHands.get(masterPos());
+        return hand == null ? -1 : hand.seat();
+    }
+
+    /** 观看者看到的快照：公开视图 + 自己那份手牌。 */
+    public TableSnapshot snapshotFor() {
         View view = VIEWS.get(masterPos());
         if (view == null) {
             return TableSnapshot.initial(0);
         }
-        return withWall(view.snap, wallCountNow(view));
+        TableSnapshot snap = view.snap;
+        ClientHands.View hand = ClientHands.get(masterPos());
+        if (hand != null) {
+            TableSnapshot.SeatState[] seats = snap.seats().clone();
+            TableSnapshot.SeatState own = seats[hand.seat()];
+            List<int[]> melds = new ArrayList<>();
+            for (int[] m : hand.melds()) {
+                melds.add(m);
+            }
+            seats[hand.seat()] = new TableSnapshot.SeatState(own.handCount(), melds, own.river());
+            snap = new TableSnapshot(seats, snap.wallRemaining(), hand.seat(), hand.kinds());
+        }
+        return withWall(snap, wallCountNow(view));
     }
 
-    /** 观看者看到的牌位。缓存键含"牌墙张数"，所以发牌动画期间会逐帧重算。 */
-    public List<PlacedTile> tilesFor(Seat viewer) {
+    /** 观看者看到的牌位。缓存键含牌墙张数和手牌版本，所以发牌/摸打时会重算。 */
+    public List<PlacedTile> tilesFor() {
         View view = VIEWS.get(masterPos());
         if (view == null) {
             return List.of();
         }
-        int wall = wallCountNow(view);
-        if (view.tiles == null || view.tilesViewer != viewer.index() || view.tilesWall != wall) {
-            TableSnapshot snap = withWall(view.snap, wall);
+        TableSnapshot snap = snapshotFor();
+        if (view.tiles == null
+                || view.tilesWall != snap.wallRemaining()
+                || view.tilesSeat != snap.viewerSeat()
+                || view.tilesHand != ClientHands.version()) {
             view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
             view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
                     view.table.dealer().index());
-            view.tilesViewer = viewer.index();
-            view.tilesWall = wall;
+            view.tilesWall = snap.wallRemaining();
+            view.tilesSeat = snap.viewerSeat();
+            view.tilesHand = ClientHands.version();
         }
         return view.tiles;
     }
 
     /** 发牌动画：53 张牌从墙到手的起终点。 */
-    public List<DealPlan.Flight> dealFlights(Seat viewer) {
-        tilesFor(viewer);
+    public List<DealPlan.Flight> dealFlights() {
+        tilesFor();
         View view = VIEWS.get(masterPos());
         return view == null || view.flights == null ? List.of() : view.flights;
     }

@@ -96,4 +96,31 @@ public final class SnapshotLink {
         }
         return a;
     }
+
+    /**
+     * 手牌的<b>显示顺序</b>：按 kind 升序，**把刚摸到的那张放到最后**。
+     *
+     * <p>{@code Layout} 把"手牌区最后一个格位"当成摸牌位单独隔开。以前直接把排序后的数组
+     * 发出去，隔开的永远是 kind 最大的那张 —— 你摸 1 万，它把 9 万摆出来（N8）。</p>
+     *
+     * @param drawnKind 刚摸到的牌；{@code -1} 或已经打出去（手里没有）时照常排序
+     */
+    public static int[] handForDisplay(Hand h, int drawnKind) {
+        int n = h.concealedTiles();
+        int[] out = new int[n];
+        int i = 0;
+        for (int k = 0; k < Tile.KIND_COUNT; k++) {
+            int c = h.count(k);
+            if (k == drawnKind && c > 0) {
+                c--;                         // 留下一张到最后
+            }
+            for (int j = 0; j < c; j++) {
+                out[i++] = k;
+            }
+        }
+        if (drawnKind >= 0 && h.count(drawnKind) > 0) {
+            out[i++] = drawnKind;
+        }
+        return out;
+    }
 }

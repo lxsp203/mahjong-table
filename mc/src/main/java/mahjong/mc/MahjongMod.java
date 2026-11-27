@@ -38,6 +38,8 @@ public final class MahjongMod {
     }
 
     private void commonSetup(final FMLCommonSetupEvent event) {
+        // 网络通道两端都要有（专用服务器也要注册）
+        event.enqueueWork(mahjong.mc.net.ModNetwork::register);
         LOG.info("[mahjong] common setup");
     }
 }

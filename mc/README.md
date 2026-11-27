@@ -29,6 +29,10 @@ mc/
 │   │   │   └── ServerTables.java     每 tick 一步、局中强制加载、演示模式开局/连局
 │   │   ├── wire/                   ⭐ 服务端 → 客户端的公开视图（NBT）
 │   │   │   └── PublicTable.java      牌墙/牌河/副露/骰子；不含任何手牌面
+│   │   ├── net/                    ⭐ B1.3：网络通道（只发"按人"的东西）
+│   │   │   ├── ModNetwork.java        SimpleChannel（版本 1）
+│   │   │   ├── ClientboundHand.java   S2C：只发"你这个座位"的牌面
+│   │   │   └── ClientHands.java       客户端缓存，每个主块坐标一份
 │   │   ├── link/                   ⭐ 逻辑层 → 快照的翻译器 + 接缝自检（LinkTest）
 │   │   │   ├── SnapshotLink.java    GameState → TableSnapshot（按 viewer 生成、暗杠脱敏）
 │   │   │   └── LinkTest.java        8 条不变量；一整局每一步都验
@@ -40,7 +44,7 @@ mc/
 │   │       ├── TableSnapshot.java   布局函数的输入
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      101 项自检
+│   │       └── LayoutTest.java      107 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -53,8 +57,8 @@ mc/
 
 ```bat
 test-logic.bat          :: 逻辑层自检 332 项，零 MC 依赖（故意不带 Forge classpath）
-test-link.bat           :: 接缝自检：布局 101 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
-test-layout.bat         :: 只有布局 101 项（test-link 已包含，单独跑更快）
+test-link.bat           :: 接缝自检：布局 107 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
+test-layout.bat         :: 只有布局 107 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
@@ -135,8 +139,8 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] 骰子点数进逻辑层（`Table.dieA/dieB`，服务端掷、视图里下发）
 - [x] **B1.1**：服务端权威 —— `TableStore`（SavedData，键 = 主块坐标）+ `ServerTables`（tick/开局/强制加载）；方块实体只做渲染句柄
 - [x] **B1.2**：局中强制加载所在区块（最多 2×2），局间释放
-- [ ] **B1.3（下一步）**：per-player 手牌包 —— 现在公开视图里全是牌背
-- [ ] **B1.4**：入座 / 离座 / 锁桌 / 散桌（`Table.enableDemo()` 的演示座位届时删掉）
+- [x] **B1.3**：per-player 手牌包（`ClientboundHand` + `ClientHands`）—— 自己 13 张可见、别家仍是牌背，摸到的那张单独隔在右边
+- [ ] **B1.4（下一步）**：入座 / 离座 / 锁桌 / 散桌（`Table.enableDemo()` 的演示座位届时删掉）
 - [ ] **W**（B1.4 前置）：`mahjong:wallet` 物品 + 右键 UI，**只收游戏内真实钻石**；余额接线到 `Table.Player.wallet`（§14 · 52）
 - [ ] **B1.5–B1.8**：命令动作 / 超时 / 局末确认 / 断线重连
 - [ ] 坐姿 / 相机 / 平面图 UI

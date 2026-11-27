@@ -297,6 +297,16 @@ public final class GameState {
         return lastDiscardKind;
     }
 
+    /**
+     * 本回合摸到的那张（杠补的也算）。
+     *
+     * <p>给"手牌显示顺序"用：B1.3 的 per-player 包把这张放到最后，
+     * 渲染层才会把真正摸到的那张隔开摆（以前隔开的永远是 kind 最大那张）。</p>
+     */
+    public int lastDrawnKind() {
+        return lastDrawnKind;
+    }
+
     public Seat lastDiscardSeat() {
         return lastDiscardSeat;
     }

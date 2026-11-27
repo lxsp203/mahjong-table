@@ -61,6 +61,9 @@ public final class LayoutTest {
         section("四座位对称");
         symmetry();
 
+        section("站位 → 座位");
+        viewSeat();
+
         System.out.printf("%n自检项：%d，失败：%d%n", total, failed);
         if (failed > 0) {
             System.out.println("结果：有失败");
@@ -266,6 +269,21 @@ public final class LayoutTest {
                 .filter(t -> t.zone() == PlacedTile.Zone.RIVER)
                 .noneMatch(t -> t.kind() == longRiver[0]);
         check("超额时最早那张滚出去了", dropsOldest);
+    }
+
+    /**
+     * 服务端和客户端共用 {@link ViewSeat} 来决定"你站哪边 = 看哪家"。
+     *
+     * <p>两边各写一份公式是这个项目最不该重犯的错误 —— 错位了很难看出来
+     * （服务端发东家的牌、客户端把西家点亮）。</p>
+     */
+    private static void viewSeat() {
+        check("+X 边 = 東", ViewSeat.of(3.0, 0.2) == 0);
+        check("+Z 边 = 南", ViewSeat.of(0.2, 3.0) == 1);
+        check("−X 边 = 西", ViewSeat.of(-3.0, -0.2) == 2);
+        check("−Z 边 = 北", ViewSeat.of(-0.2, -3.0) == 3);
+        check("斜着站归到最近的一边", ViewSeat.of(2.0, 1.0) == 0 && ViewSeat.of(1.0, 2.0) == 1);
+        check("正对角按 x 轴优先（确定性）", ViewSeat.of(2.0, -2.0) == 0);
     }
 
     private static void symmetry() {
