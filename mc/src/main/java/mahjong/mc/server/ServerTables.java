@@ -265,7 +265,6 @@ public final class ServerTables {
         }
         SEATED.put(player.getUUID(), master);
         SEATED_PLAYERS.put(player.getUUID(), player);
-        MahjongMod.LOG.info("[mahjong][diag] sit ok uuid={} seated={}", player.getUUID(), SEATED.size());
         // 坐下之后先等 20 秒（等人凑齐），期间每有人坐下就重置
         LOBBY.put(master, player.level().getGameTime() + LOBBY_START_TICKS);
         int humans = table.humanCount();
@@ -304,7 +303,6 @@ public final class ServerTables {
             return;
         }
         int amount = table.player(seat).wallet;
-        MahjongMod.LOG.info("[mahjong][diag] leave {}", player.getName().getString());
         table.leave(player.getId());
         SEATED.remove(player.getUUID());
         SEATED_PLAYERS.remove(player.getUUID());
@@ -387,7 +385,6 @@ public final class ServerTables {
             SEATED.remove(player.getUUID());
             return;
         }
-        MahjongMod.LOG.info("[mahjong][diag] login 重连 uuid={} seated={}", player.getUUID(), SEATED.size());
         table.rebind(player.getUUID(), player.getId());
         SEATED_PLAYERS.put(player.getUUID(), player);
         // 宽限期里不累计出牌超时，回来重新计时
@@ -633,7 +630,6 @@ public final class ServerTables {
         int amount = who.wallet;
         ServerPlayer player = turn.uuid() == null ? null
                 : level.getServer().getPlayerList().getPlayer(turn.uuid());
-        MahjongMod.LOG.info("[mahjong][diag] timeout 移除座位 uuid={}", turn.uuid());
         table.timeoutDiscard();
         if (turn.uuid() != null) {
             SEATED.remove(turn.uuid());
@@ -872,7 +868,6 @@ public final class ServerTables {
             if (player == null || player.level() != level) {
                 continue;
             }
-            MahjongMod.LOG.info("[mahjong][diag] autoSeat 触发 uuid={} seated={}", uuid, SEATED.size());
             autoSeat(level, player);
         }
     }
