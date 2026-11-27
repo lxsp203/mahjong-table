@@ -7,7 +7,7 @@ mc/src/main/java/mahjong/
 ├── core/     规则内核（无状态，纯 Java）
 ├── ai/       人机决策（只吃 AiView，结构上偷看不到别人的牌）
 ├── game/     单局状态机 + 多局层 + 事件流 / 动作记录
-├── test/     三套自检（344 项，逻辑层）
+├── test/     三套自检（354 项，逻辑层）
 └── mc/       Minecraft 接入层
     ├── block/ client/ registry/
     ├── server/   ⭐ 牌局住在哪：TableStore（SavedData）+ ServerTables（tick / 强制加载）
@@ -37,7 +37,7 @@ mc/src/main/java/mahjong/
 
 ```bat
 cd mc
-test-logic.bat      :: 逻辑层 344 项，秒级，不需要 MC（故意不带 Forge classpath）
+test-logic.bat      :: 逻辑层 354 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-link.bat       :: 接缝 107 + 508 项：一整局每步验 8 条不变量 + 60 局结构统计
 test-layout.bat     :: 只有布局 107 项
 gradlew.bat build   :: 出 jar（build/libs/mahjong-0.3.0.jar，约 434 KB）
@@ -54,7 +54,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 0 | 规则文档：72 条 + §13 三条 + §14 两条 | ✅ |
-| 1 | 逻辑层：core / ai / game | ✅ 344 项自检 |
+| 1 | 逻辑层：core / ai / game | ✅ 354 项自检 |
 | 2 | Forge 1.20.1 工程 | ✅ 一个 jar |
 | 3 | 牌桌：25 块、图集、方位字 | ✅ 107 项布局自检 |
 | 4 | 136 张牌：34 牌面 + 牌背 + 牌侧 | ✅ |
@@ -65,6 +65,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | 5c.2 | **B1.3 快照下发**：自家手牌 per-player 包（公开视图 + 只发本人的牌面） | ✅ |
 | 5d | **经济载体：麻将钱包 + 入场门槛（§14 · 52 / 52b）** | ✅（B 方案：入座托管） |
 | 5e | 入座 / 离座 / 锁桌（B1.4）+ 命令出牌（B1.5 命令形式） | ✅ |
+| 5f | **超时 / 掉线宽限（B1.6）** | ✅ |
 | 6 | UI：动作提醒 / 平面图 / 结算面板 / 相机 | ⬜ |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
@@ -75,7 +76,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 
 ## 经验（这个项目踩出来的，按值钱程度排）
 
-1. **可离线自检是最值钱的资产。** 344 + 615 项，`javac && java` 秒级。它让"改规则层"这件事在
+1. **可离线自检是最值钱的资产。** 354 + 615 项，`javac && java` 秒级。它让"改规则层"这件事在
    没有 Minecraft 的情况下也能放心做 —— 我改发牌顺序、改账本、改牌墙，全靠它兜底。
    **判据：动手前先问"有没有一个不用启动游戏就能变红的东西"。**
 
@@ -125,7 +126,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 | B1.4 | 入座 / 离座（右键认座位、潜行右键离桌）；钱包托管（入座清零、离桌退回）；演示座位随真人入座自动收掉 | ✅ **已做**：开发钩子实测「入座东，托管 300 钻」 |
 | ~~B1.4 剩余~~ | 局中锁桌已有（`sit` 抛规则 32）；散桌命令留给 B1.5 之后 | ⬜ 散桌命令 |
 | B1.5 | 动作输入：命令形式先行（`/mahjong discard 5m`），GUI 后补 | ✅ **命令形式已做**：`/mahjong d 1m / pong / kong / win / pass / info`，带手牌补全 |
-| B1.6 | 超时 / 托管：响应窗口超时=过、出牌 15 秒=离桌、断线 60 秒宽限 | 有人挂机时整桌不会死锁 |
+| B1.6 | 超时 / 托管：响应窗口超时=过、出牌 15 秒=离桌、断线 60 秒宽限 | ✅ **已做**：实机「挂机 15 秒 → 判离桌，托管 228 钻退回」 |
 | B1.7 | 局末：结算表现 + 确认下一局 | 一局打完停住，大家确认后开下一局 |
 | B1.8 | 断线重连：重连后重新收到快照 | 掉线回来牌局还在 |
 
@@ -138,7 +139,7 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 |---|---|---|
 | ~~A1~~ | ~~`Action` 记录~~ | ✅ **已做**：`GameState.actions()` + `seed()`；`SelfTest [22]` 用 60 局守"同 seed + 同动作串 = 同一局" |
 | ~~A2~~ | ~~`GameListener` 事件流~~ | ✅ **已做**：`DRAW` 与 `DRAW_KONG` 分开；`SelfTest [23]` 用事件计数对账（摸牌数、出牌数、杠数） |
-| A3 | 超时查询面（该谁、多久、判什么） | ⬜ 仍缺：规则 19/19b 三种超时**连入口都没有**（归到 B1.6） |
+| ~~A3~~ | ~~超时查询面（该谁、多久、判什么）~~ | ✅ **已做**：`Table.waitingFor()` / `timeoutResponse()` / `timeoutDiscard()`；时限由服务端定（12 / 15 / 60 秒） |
 | ~~A4~~ | ~~`startHand()` 校验 `allConfirmed()`~~ | ✅ **已做**：非首局未全员确认直接报错；`sit()` 不再把 SETTLING 打回 WAITING |
 | ~~A5~~ | ~~`Ledger.commit()` 先快照可付额再落账~~ | ✅ **已修**（`f1524d3`）：commit 先把每家的可付额快照下来再落账，`SelfTest [13b]` 守着"换座位顺序结果不变" |
 | ~~A6~~ | ~~`respond()` 认 `kind` 参数~~ | ✅ **已做**：响应窗口传错牌直接抛，不再静默成功 |

@@ -56,6 +56,8 @@ public final class Table {
     /** 一个参与者。 */
     public static final class Player {
         public final int id;
+        /** 玩家 UUID（B1.6：掉线宽限要按 UUID 找座位；人机 / 演示占位为 null）。 */
+        public final java.util.UUID uuid;
         public final String name;
         public final boolean human;
         /** 真实钻石余额（只在 MONEY 模式变动）。 */
@@ -64,7 +66,12 @@ public final class Table {
         public int score;
 
         public Player(int id, String name, boolean human, int wallet) {
+            this(id, null, name, human, wallet);
+        }
+
+        public Player(int id, java.util.UUID uuid, String name, boolean human, int wallet) {
             this.id = id;
+            this.uuid = uuid;
             this.name = name;
             this.human = human;
             this.wallet = wallet;
@@ -186,6 +193,28 @@ public final class Table {
             }
         }
         return null;
+    }
+
+    /** 按 UUID 找座位（B1.6 的掉线宽限用）。 */
+    public Seat seatOf(java.util.UUID uuid) {
+        if (uuid == null) {
+            return null;
+        }
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p != null && uuid.equals(p.uuid)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    /** 按 UUID 离桌（规则 33c）。 */
+    public void leave(java.util.UUID uuid) {
+        Seat seat = seatOf(uuid);
+        if (seat != null) {
+            leave(seats[seat.index()].id);
+        }
     }
 
     public Player player(Seat seat) {
@@ -566,6 +595,73 @@ public final class Table {
     /** 状态版本号，每次变化 +1。给"要不要重发视图"当键。 */
     public int version() {
         return version;
+    }
+
+    // ------------------------------------------------------------------
+    // 超时查询面（A3 / B1.6）
+    // ------------------------------------------------------------------
+
+    /** 现在在等谁、等什么。 */
+    public enum Waiting {
+        /** 没在等真人（人机回合 / 局间 / 已结束）。 */
+        NONE,
+        /** 等真人响应别人的弃牌（规则 19：超时视为「过」）。 */
+        RESPONSE,
+        /** 等真人自己出牌（规则 19b：超时判离桌）。 */
+        SELF_DISCARD
+    }
+
+    /**
+     * 现在是不是在等某个真人。
+     *
+     * <p>逻辑层不持有时钟 —— 多久算超时由驱动方决定（{@code ServerTables} 里是 12 / 15 秒），
+     * 这里只回答"等的是谁、等的是什么"，以及判决方法。</p>
+     */
+    public Waiting waitingFor() {
+        if (phase != Phase.RUNNING || game == null) {
+            return Waiting.NONE;
+        }
+        Seat actor = game.actor();
+        if (actor == null) {
+            return Waiting.NONE;
+        }
+        Player p = seats[actor.index()];
+        if (p == null || !p.human || demoMode) {
+            return Waiting.NONE;
+        }
+        return game.phase() == GameState.Phase.RESPONSE ? Waiting.RESPONSE : Waiting.SELF_DISCARD;
+    }
+
+    /** 在等哪个座位（没有就 null）。 */
+    public Seat waitingSeat() {
+        return waitingFor() == Waiting.NONE ? null : game.actor();
+    }
+
+    /** 响应窗口超时：视为「过」，并继续往下走（规则 19）。 */
+    public boolean timeoutResponse() {
+        if (waitingFor() != Waiting.RESPONSE) {
+            return false;
+        }
+        Seat actor = game.actor();
+        note(seats[actor.index()] + " 响应超时，视为过");
+        game.pass(actor);
+        version++;
+        if (game.phase() == GameState.Phase.ENDED) {
+            afterHand();
+        }
+        return true;
+    }
+
+    /** 出牌超时：判离桌（规则 19b → 33c：本局作废、补人机、整桌转只记分）。 */
+    public boolean timeoutDiscard() {
+        if (waitingFor() != Waiting.SELF_DISCARD) {
+            return false;
+        }
+        Seat actor = game.actor();
+        Player p = seats[actor.index()];
+        note(p + " 出牌超时，判离桌（规则 19b）");
+        leave(p.id);
+        return true;
     }
 
     /**

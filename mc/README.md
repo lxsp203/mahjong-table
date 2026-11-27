@@ -14,7 +14,7 @@ mc/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
 │   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 三套自检（344 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 三套自检（354 项，test-logic.bat 跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -60,7 +60,7 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 344 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 354 项，零 MC 依赖（故意不带 Forge classpath）
 test-link.bat           :: 接缝自检：布局 107 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
 test-layout.bat         :: 只有布局 107 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png

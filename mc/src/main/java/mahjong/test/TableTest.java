@@ -41,6 +41,7 @@ public final class TableTest {
         testResetTable();
         testStepAndDice();
         testEndDemo();
+        testTimeouts();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -584,5 +585,36 @@ public final class TableTest {
         t.startHand();
         eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "1 真人 + 3 人机 -> 只记分");
         eq(1, t.humanCount(), "真人还在座位上");
+    }
+
+    // ==================================================================
+    // 16. B1.6：超时判决
+    // ==================================================================
+
+    /**
+     * 逻辑层只回答"在等谁、等什么、判什么"，多久算超时由驱动方决定。
+     * 这条守的是两个判决本身：响应超时 = 过（规则 19）、出牌超时 = 离桌（规则 19b → 33c）。
+     */
+    private static void testTimeouts() {
+        System.out.println("[T16] 超时：等谁 / 判什么（B1.6）");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        eq(Table.Waiting.SELF_DISCARD.ordinal(), t.waitingFor().ordinal(), "开局就在等庄家出牌");
+        eq(Seat.EAST.ordinal(), t.waitingSeat().ordinal(), "等的是东家");
+        check(!t.timeoutResponse(), "没在响应窗口时，响应超时不该生效");
+
+        check(t.timeoutDiscard(), "出牌超时生效");
+        eq(EndReason.ABORTED.ordinal(), t.game().endReason().ordinal(), "本局作废（规则 33c）");
+        check(t.isScoreLocked(), "有人机补位 -> 转只记分");
+        eq(3, t.humanCount(), "东家被换成人机");
+        check(!t.timeoutDiscard(), "局间没有'等真人出牌'");
+        check(!t.timeoutResponse(), "局间没有响应窗口");
+
+        // 人机回合不算"等真人"
+        Table solo = new Table(77L);
+        solo.sit(new Table.Player(9, "真人", true, 100), Seat.SOUTH);
+        solo.startHand();
+        eq(Table.Waiting.NONE.ordinal(), solo.waitingFor().ordinal(), "人机回合不算在等真人");
     }
 }

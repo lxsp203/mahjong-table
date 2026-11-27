@@ -1,5 +1,6 @@
 package mahjong.mc.server;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -61,6 +62,22 @@ public final class ServerTables {
     private static final Map<BlockPos, Boolean> FORCED = new HashMap<>();
     /** 局间等待：什么时候开下一局。 */
     private static final Map<BlockPos, Long> NEXT_HAND = new HashMap<>();
+
+    /** 响应窗口超时（规则 19：10–15 秒）。 */
+    private static final int RESPONSE_TICKS = 12 * 20;
+    /** 自己回合出牌超时（规则 19b：15 秒）。 */
+    private static final int DISCARD_TICKS = 15 * 20;
+    /** 掉线宽限（规则 19b：60 秒）。 */
+    private static final int OFFLINE_TICKS = 60 * 20;
+
+    /** 每张桌子"正在等谁"的计时起点。 */
+    private static final Map<BlockPos, Turn> TURN = new HashMap<>();
+    /** 掉线的人从什么时候开始算宽限。 */
+    private static final Map<java.util.UUID, Long> OFFLINE_SINCE = new HashMap<>();
+
+    /** 一次等待：等哪个座位、等什么、什么时候开始。 */
+    private record Turn(Seat seat, Table.Waiting kind, long since, java.util.UUID uuid) {
+    }
 
     /** 玩家 → 他坐的那张桌子（主块坐标）。B1.4 的座位登记。 */
     private static final Map<UUID, BlockPos> SEATED = new HashMap<>();
@@ -175,15 +192,15 @@ public final class ServerTables {
             table.endDemo();
         }
         try {
-            table.sit(new Table.Player(player.getId(), player.getName().getString(), true, amount), seat);
+            table.sit(new Table.Player(player.getId(), player.getUUID(),
+                    player.getName().getString(), true, amount), seat);
         } catch (IllegalStateException ex) {
             giveEscrow(player, amount);
             message(player, ex.getMessage() == null ? "入座失败，钱已退回" : ex.getMessage() + "（钱已退回）");
             return;
         }
         SEATED.put(player.getUUID(), master);
-        message(player, "入座 " + seat + "，托管 " + amount + " 钻");
-    }
+        message(player, "入座 " + seat + "，托管 " + amount + " 钻");    }
 
     private static void leave(ServerPlayer player, Table table) {
         Seat seat = table.seatOf(player.getId());
@@ -232,7 +249,7 @@ public final class ServerTables {
     }
 
     // ------------------------------------------------------------------
-    // 掉线：钱先记着，下次登录再还
+    // 掉线：先给 60 秒宽限，过了才判离桌（规则 19b）
     // ------------------------------------------------------------------
 
     @SubscribeEvent
@@ -240,21 +257,11 @@ public final class ServerTables {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
-        BlockPos pos = SEATED.remove(player.getUUID());
-        if (pos == null || !(player.level() instanceof ServerLevel level)) {
-            return;
+        // 座位保留、钱留在桌上：60 秒内回来还能接着打（规则 19b）
+        if (SEATED.containsKey(player.getUUID())) {
+            OFFLINE_SINCE.put(player.getUUID(), player.level().getGameTime());
+            MahjongMod.LOG.info("[mahjong] {} 掉线，开始 60 秒宽限", player.getName().getString());
         }
-        Table table = table(level, pos);
-        if (table == null) {
-            return;
-        }
-        Seat seat = table.seatOf(player.getId());
-        if (seat == null) {
-            return;
-        }
-        int amount = table.player(seat).wallet;
-        table.leave(player.getId());
-        PENDING.put(player.getUUID(), amount);
     }
 
     @SubscribeEvent
@@ -262,6 +269,8 @@ public final class ServerTables {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        // 宽限内回来了：座位还在，接着打
+        OFFLINE_SINCE.remove(player.getUUID());
         Integer amount = PENDING.remove(player.getUUID());
         if (amount != null && amount > 0) {
             giveEscrow(player, amount);
@@ -285,12 +294,16 @@ public final class ServerTables {
             return;
         }
         long now = level.getGameTime();
+        expireOffline(level, now);
         for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {
             BlockPos pos = entry.getKey();
             Table table = entry.getValue();
 
             // 1) 开局 / 下一局。B1.1 还没有入座，先由演示模式把牌局跑起来。
             drive(table, pos, now);
+
+            // 2) 超时（B1.6）：响应 12 秒 → 过；出牌 15 秒 → 判离桌
+            tickTurnTimeout(level, table, pos, now);
 
             // 2) 区块：局中强制加载，局间释放（B1.2，Q21）
             boolean want = table.phase() == Table.Phase.RUNNING;
@@ -313,6 +326,108 @@ public final class ServerTables {
                 }
             }
         }
+    }
+
+    /**
+     * 掉线宽限：60 秒没回来 → 判离桌（规则 19b / 33c），钱先记着、下次登录还。
+     */
+    private static void expireOffline(ServerLevel level, long now) {
+        if (OFFLINE_SINCE.isEmpty()) {
+            return;
+        }
+        for (java.util.UUID uuid : new ArrayList<>(OFFLINE_SINCE.keySet())) {
+            if (now - OFFLINE_SINCE.get(uuid) < OFFLINE_TICKS) {
+                continue;
+            }
+            OFFLINE_SINCE.remove(uuid);
+            if (level.getServer().getPlayerList().getPlayer(uuid) != null) {
+                continue;
+            }
+            BlockPos pos = SEATED.remove(uuid);
+            if (pos == null) {
+                continue;
+            }
+            Table table = table(level, pos);
+            if (table == null) {
+                continue;
+            }
+            Seat seat = table.seatOf(uuid);
+            if (seat == null) {
+                continue;
+            }
+            int amount = table.player(seat).wallet;
+            table.leave(uuid);
+            PENDING.put(uuid, amount);
+            MahjongMod.LOG.info("[mahjong] {} 掉线超过 60 秒，判离桌（托管 {} 钻待领）",
+                    pos.toShortString(), amount);
+        }
+    }
+
+    /**
+     * 回合超时。
+     *
+     * <ul>
+     *   <li>响应窗口 12 秒 → 视为「过」（规则 19）</li>
+     *   <li>该出牌 15 秒 → 判离桌（规则 19b → 33c），托管退回</li>
+     *   <li>对方已掉线时不叠加出牌超时 —— 交给 60 秒宽限</li>
+     * </ul>
+     */
+    private static void tickTurnTimeout(ServerLevel level, Table table, BlockPos pos, long now) {
+        Table.Waiting kind = table.waitingFor();
+        Seat seat = table.waitingSeat();
+        if (kind == Table.Waiting.NONE || seat == null) {
+            TURN.remove(pos);
+            return;
+        }
+        Table.Player who = table.player(seat);
+        if (who == null) {
+            TURN.remove(pos);
+            return;
+        }
+        if (who.uuid != null && OFFLINE_SINCE.containsKey(who.uuid)) {
+            TURN.remove(pos);
+            return;
+        }
+        Turn turn = TURN.get(pos);
+        if (turn == null || turn.seat() != seat || turn.kind() != kind) {
+            TURN.put(pos, new Turn(seat, kind, now, who.uuid));
+            return;
+        }
+        int limit = kind == Table.Waiting.RESPONSE ? RESPONSE_TICKS : DISCARD_TICKS;
+        int left = limit - (int) (now - turn.since());
+        if (left > 0) {
+            if (left % 20 == 0) {
+                for (Map.Entry<java.util.UUID, BlockPos> e : SEATED.entrySet()) {
+                    if (e.getValue().equals(pos)) {
+                        ServerPlayer p = level.getServer().getPlayerList().getPlayer(e.getKey());
+                        if (p != null && table.seatOf(p.getId()) == seat) {
+                            p.displayClientMessage(Component.literal("还剩 " + (left / 20) + " 秒"), true);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        TURN.remove(pos);
+        if (kind == Table.Waiting.RESPONSE) {
+            table.timeoutResponse();
+            MahjongMod.LOG.info("[mahjong] {} 响应超时 → 视为过", pos.toShortString());
+            return;
+        }
+        int amount = who.wallet;
+        ServerPlayer player = turn.uuid() == null ? null
+                : level.getServer().getPlayerList().getPlayer(turn.uuid());
+        table.timeoutDiscard();
+        if (turn.uuid() != null) {
+            SEATED.remove(turn.uuid());
+        }
+        if (player != null) {
+            giveEscrow(player, amount);
+            message(player, "出牌超时，判离桌（规则 19b）；托管 " + amount + " 钻已退回");
+        } else if (turn.uuid() != null) {
+            PENDING.put(turn.uuid(), amount);
+        }
+        MahjongMod.LOG.info("[mahjong] {} 出牌超时 → 判离桌", pos.toShortString());
     }
 
     /**

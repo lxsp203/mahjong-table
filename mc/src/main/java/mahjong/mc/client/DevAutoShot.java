@@ -42,6 +42,8 @@ public final class DevAutoShot {
     private static final Path FLAG = Path.of(".shot");
     /** 额外开关：run/.sit 存在时，开发钩子会替玩家入座一次（验证 B1.4 的托管流程）。 */
     private static final Path SIT_FLAG = Path.of(".sit");
+    /** run/.idle：入座后什么都不做，验证 B1.6 的出牌超时（15 秒判离桌 + 退钱）。 */
+    private static final Path IDLE_FLAG = Path.of(".idle");
     private static int tick = -1;
     /** 入座之后等发牌放完再替你出一张牌（验证 B1.5 的命令链）。 */
     private static int discardAt = -1;
@@ -76,10 +78,14 @@ public final class DevAutoShot {
 
         if (tick == 40) {
             buildScene(server);
-        } else if (tick == 60 && Files.exists(SIT_FLAG)) {
+        } else if (tick == 60 && (Files.exists(SIT_FLAG) || Files.exists(IDLE_FLAG))) {
             // 开发钩子：给玩家一个装了 100 钻的钱包，然后"右键"桌子入座一次
             devSit(server);
-            discardAt = tick + 170;
+            if (Files.exists(SIT_FLAG)) {
+                discardAt = tick + 170;
+            }
+        } else if (tick == 600 && Files.exists(IDLE_FLAG)) {
+            devIdleCheck(server);
         } else if (discardAt > 0 && tick >= discardAt) {
             discardAt = -1;
             devDiscard(server);
@@ -113,6 +119,21 @@ public final class DevAutoShot {
                 mc.stop();
             }
         }
+    }
+
+    /** 挂机检查：15 秒没出牌，应该已经被判离桌、托管退回。 */
+    private static void devIdleCheck(MinecraftServer server) {
+        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+        mahjong.game.Table table = mahjong.mc.server.ServerTables.seatedTable(player);
+        int wallet = 0;
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            net.minecraft.world.item.ItemStack s = player.getInventory().getItem(i);
+            if (s.getItem() == mahjong.mc.registry.ModItems.WALLET.get()) {
+                wallet += mahjong.mc.item.WalletItem.diamonds(s);
+            }
+        }
+        MahjongMod.LOG.info("[mahjong] idle 检查：还坐在桌上={} 钱包={} 钻 桌子阶段={}",
+                table != null, wallet, table == null ? "-" : table.phase());
     }
 
     /** 入座之后用真实命令打一张，验证 /mahjong 的整条链（B1.5）。 */
