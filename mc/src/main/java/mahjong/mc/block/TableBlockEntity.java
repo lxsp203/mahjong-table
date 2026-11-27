@@ -135,23 +135,27 @@ public class TableBlockEntity extends BlockEntity {
     }
 
     /** 只发"你这个座位"的牌面；没有别人的牌。 */
+    /**
+     * 只发"**你坐的那个座位**"的牌面。
+     *
+     * <p>以前是按"你站在桌子哪一侧"算的 —— 于是旁观者站在东边就能收到东家的牌，
+     * 绕一圈能看四家（B1.4 之后这就是个实打实的漏洞）。现在只认座位：
+     * 没坐下的人一张都收不到，坐下的人只收到自己那一份。</p>
+     */
     private void sendHands(Table table) {
         GameState game = table.game();
         if (game == null || !(level instanceof ServerLevel server)) {
             return;
         }
-        double cx = worldPosition.getX() + 2.5;
-        double cy = worldPosition.getY() + 1.0;
-        double cz = worldPosition.getZ() + 2.5;
-        for (ServerPlayer player : server.players()) {
-            if (player.distanceToSqr(cx, cy, cz) > HAND_RADIUS * HAND_RADIUS) {
+        for (ServerTables.SeatedEntry entry : ServerTables.seatedAt(worldPosition)) {
+            ServerPlayer player = entry.player();
+            Seat seat = table.seatOf(player.getUUID());
+            if (seat == null) {
                 continue;
             }
-            int seat = ViewSeat.of(player.getX() - cx, player.getZ() - cz);
-            Seat s = Seat.of(seat);
-            int[] kinds = SnapshotLink.handForDisplay(game.hand(s), game.lastDrawnKind());
-            ClientboundHand msg = new ClientboundHand(worldPosition, seat, kinds,
-                    SnapshotLink.melds(game.hand(s), true));
+            int[] kinds = SnapshotLink.handForDisplay(game.hand(seat), game.lastDrawnKind());
+            ClientboundHand msg = new ClientboundHand(worldPosition, seat.index(), kinds,
+                    SnapshotLink.melds(game.hand(seat), true));
             ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
         }
     }

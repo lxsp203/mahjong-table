@@ -159,6 +159,12 @@ public class TableBlock extends BaseEntityBlock {
                         defaultBlockState().setValue(PART, dx + SIDE * dz), Block.UPDATE_ALL);
             }
         }
+        // 新桌子先自己打一局给人看（B1.1 的演示模式）。
+        // 只在"放下桌子"这一刻开 —— onLoad 每次区块重载都会跑，在那里开会让桌子永远停不下来。
+        var table = ServerTables.table(level, pos);
+        if (table != null) {
+            table.enableDemo();
+        }
     }
 
     // ================================================================

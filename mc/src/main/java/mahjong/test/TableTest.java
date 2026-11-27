@@ -43,6 +43,7 @@ public final class TableTest {
         testEndDemo();
         testTimeouts();
         testRebind();
+        testAutoAct();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -627,6 +628,23 @@ public final class TableTest {
      * 重连后 {@code ServerPlayer.getId()} 会变，但坐的还是同一个座位。
      * 座位归属必须认 UUID，否则命令、离桌、退款全找不到人。
      */
+    // ==================================================================
+    // 18. 托管（开发自动播放 / 规则 19b 的另一种处理）
+    // ==================================================================
+
+    private static void testAutoAct() {
+        System.out.println("[T18] 托管：AI 替真人走一步");
+
+        Table t = moneyTable(100);
+        t.startHand();
+        Seat seat = t.game().actor();
+        eq(Table.Waiting.SELF_DISCARD.ordinal(), t.waitingFor().ordinal(), "轮到一个真人出牌");
+
+        int before = t.version();
+        check(t.autoAct(seat), "托管替他走了一步");
+        check(t.version() > before, "版本号 +1");
+        check(t.autoAct(null) == false, "没有座位时不动");
+    }
     private static void testRebind() {
         System.out.println("[T17] 重连：实体 id 变了，座位和钱都还在（B1.8）");
 

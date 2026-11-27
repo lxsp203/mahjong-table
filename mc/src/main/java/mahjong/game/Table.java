@@ -435,6 +435,28 @@ public final class Table {
         if (!demoMode && p != null && p.human) {
             return false;
         }
+        botAct(actor);
+        return phase == Phase.RUNNING;
+    }
+
+    /**
+     * 托管：用 AI 替**这个座位**走一步（不管他是不是真人）。
+     *
+     * <p>两个用处：规则 19b 的"局内改托管"（B1.6 的另一种处理方式），
+     * 以及开发用自动播放 —— 让两个客户端自己坐下、自己打完，人只需要看。</p>
+     *
+     * @return 真的走了一步
+     */
+    public boolean autoAct(Seat seat) {
+        if (phase != Phase.RUNNING || game == null || seat == null || game.actor() != seat) {
+            return false;
+        }
+        botAct(seat);
+        return true;
+    }
+
+    /** 让 AI 替指定座位做一个动作（step / autoAct 共用）。 */
+    private void botAct(Seat actor) {
         MahjongAI bot = bots[actor.index()];
         if (bot == null) {
             // 不该发生：prepareSeats 给每个非真人座位都建了 AI。
@@ -450,7 +472,6 @@ public final class Table {
         if (game.phase() == GameState.Phase.ENDED) {
             afterHand();
         }
-        return phase == Phase.RUNNING;
     }
 
     /** 真人动作。 */

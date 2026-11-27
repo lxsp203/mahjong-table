@@ -80,6 +80,10 @@ public final class MahjongCommand {
                         .executes(ctx -> act(ctx, ActionType.KONG_EXPOSED, -1)))
                 .then(Commands.literal("confirm")
                         .executes(MahjongCommand::confirm))
+                .then(Commands.literal("start")
+                        .executes(MahjongCommand::start))
+                .then(Commands.literal("reset")
+                        .executes(MahjongCommand::reset))
                 .then(Commands.literal("leave")
                         .executes(MahjongCommand::leave))
                 .then(Commands.literal("info")
@@ -202,6 +206,31 @@ public final class MahjongCommand {
         ctx.getSource().sendSuccess(() -> Component.literal(
                 table.allConfirmed() ? "已确认，马上开下一局" : "已确认，等其他人"), false);
         return 1;
+    }
+
+    /** /mahjong start：跳过 20 秒筹备期 / 局间窗口，立刻开局。 */
+    private static int start(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        Table table = ServerTables.seatedTable(player);
+        if (table == null) {
+            ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
+            return 0;
+        }
+        java.util.UUID uuid = player.getUUID();
+        java.util.List<ServerTables.SeatedEntry> seated = java.util.List.of();
+        boolean ok = ServerTables.startNowByPlayer(player, table);
+        return ok ? 1 : 0;
+    }
+
+    /** /mahjong reset：散桌（只记分桌可以重新变成真钱桌）。 */
+    private static int reset(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        Table table = ServerTables.seatedTable(player);
+        if (table == null) {
+            ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
+            return 0;
+        }
+        return ServerTables.resetByPlayer(player, table) ? 1 : 0;
     }
 
     /** 命令版离桌（潜行右键也可以）。 */
