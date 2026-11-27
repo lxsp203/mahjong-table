@@ -17,6 +17,16 @@ public final class DealPlan {
     public static final int FLIGHT_TICKS = 8;
     /** 整个发牌动画多长：最后一张起飞 + 飞行时间。 */
     public static final int TOTAL_TICKS = DEALT + FLIGHT_TICKS;
+    /** 骰子滚多久（tick）—— 发牌动画之前还要等它停稳。 */
+    public static final int ROLL_TICKS = 45;
+
+    /**
+     * 一局从"开始"到"能看明白牌面"一共多少 tick（骰子 + 发牌）。
+     *
+     * <p><b>服务端要按这个数压住第一个动作</b>：牌局在服务端，动画在客户端，如果开局就出牌，
+     * 动画还没放完牌河就先多了一张（2026-11-27 实机踩到）。开桌节奏属于牌桌，不属于动画。</p>
+     */
+    public static final int PRESENT_TICKS = ROLL_TICKS + TOTAL_TICKS;
 
     /** 一张被发的牌：从 (sx, sy, sz) 飞到 (tx, ty, tz)，尺寸/朝向用手牌的。 */
     public record Flight(int kind, PlacedTile.Face face,

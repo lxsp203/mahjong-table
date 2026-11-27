@@ -50,8 +50,8 @@ public class TableBlockEntity extends BlockEntity {
 
     /** 服务端每几 tick 看一次版本号（真正发不发由版本号决定）。 */
     private static final int VIEW_TICKS = 4;
-    /** 骰子滚多久（tick）。 */
-    private static final float ROLL_TICKS = 45f;
+    /** 骰子滚多久（tick）—— 和 {@link DealPlan#ROLL_TICKS} 同一个数，别各写一份。 */
+    private static final float ROLL_TICKS = DealPlan.ROLL_TICKS;
 
     /** 客户端缓存：**按主块坐标分开**，所以两张桌子互不干扰。 */
     private static final Map<BlockPos, View> VIEWS = new HashMap<>();

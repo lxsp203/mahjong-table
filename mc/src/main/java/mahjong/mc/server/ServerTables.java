@@ -13,6 +13,7 @@ import net.minecraftforge.fml.common.Mod;
 import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
+import mahjong.mc.layout.DealPlan;
 import mahjong.mc.MahjongMod;
 
 /**
@@ -35,6 +36,14 @@ public final class ServerTables {
     private static final int STEP_TICKS = 6;
     /** 一局结束后隔多少 tick 开下一局（演示模式；40 tick = 2 秒）。 */
     private static final int NEXT_HAND_DELAY = 40;
+    /**
+     * 开局后先等多久再让第一个动作发生：骰子 + 发牌 + 20 tick 余量。
+     *
+     * <p>牌局在服务端、动画在客户端，不压住的话"发牌还没放完就有人打牌"（实机踩到）。
+     * 人类桌同样需要这段时间看牌，所以这属于牌桌节奏，不属于表现层。
+     * 多留的 20 tick 是给"视图包晚到"的：客户端要收到换局才会开始播动画。</p>
+     */
+    private static final int DEAL_PAUSE = DealPlan.PRESENT_TICKS + 20;
 
     /** 每张桌子的下一次推进时刻。 */
     private static final Map<BlockPos, Long> NEXT_STEP = new HashMap<>();
@@ -95,6 +104,11 @@ public final class ServerTables {
             if (next == null || now >= next) {
                 NEXT_STEP.put(pos, now + STEP_TICKS);
                 table.step();
+                // 诊断：确认"开局 → 第一个动作"隔了发牌那么久（DEV 用，只在第 1 局打一条）
+                if (table.handNumber() == 1 && table.game() != null
+                        && table.game().actions().size() == 1) {
+                    MahjongMod.LOG.info("[mahjong] {} 第一个动作", pos.toShortString());
+                }
             }
         }
     }
@@ -110,6 +124,8 @@ public final class ServerTables {
             NEXT_HAND.remove(pos);
             try {
                 table.startHand();
+                // 骰子 + 发牌放完之前不许有任何动作，否则动画没放完牌河就多了一张
+                NEXT_STEP.put(pos, now + DEAL_PAUSE);
                 if (table.handNumber() == 1) {
                     MahjongMod.LOG.info("[mahjong] {} 第 1 局开始，庄家 {}", pos.toShortString(), table.dealer());
                 }
@@ -148,6 +164,7 @@ public final class ServerTables {
             NEXT_HAND.remove(pos);
             try {
                 table.startHand();
+                NEXT_STEP.put(pos, now + DEAL_PAUSE);
             } catch (IllegalStateException ex) {
                 MahjongMod.LOG.debug("[mahjong] 下一局开不了：{}", ex.getMessage());
             }
