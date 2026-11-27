@@ -74,8 +74,14 @@ public final class ServerTables {
 
     /** 响应窗口超时（规则 19：10–15 秒）。 */
     private static final int RESPONSE_TICKS = 12 * 20;
-    /** 自己回合出牌超时（规则 19b：15 秒）。 */
-    private static final int DISCARD_TICKS = 15 * 20;
+    /**
+     * 自己回合出牌超时（规则 19b 的「参数」）。
+     *
+     * <p>规则建议 15 秒，但第一次玩的人要边看手牌边敲命令，15 秒根本不够 ——
+     * 实机测试时两个人都是这么被踢的。测试期放宽到 60 秒；正式上线改回 15 只需改这一个数。</p>
+     */
+    private static final int DISCARD_SECONDS = 60;
+    private static final int DISCARD_TICKS = DISCARD_SECONDS * 20;
     /** 掉线宽限（规则 19b：60 秒）。 */
     private static final int OFFLINE_TICKS = 60 * 20;
 
@@ -92,6 +98,9 @@ public final class ServerTables {
     private static final Map<UUID, BlockPos> SEATED = new HashMap<>();
     /** 掉线时来不及还的钱：下次登录再还。 */
     private static final Map<UUID, Integer> PENDING = new HashMap<>();
+    /** 本局已经用聊天栏提示过的人（每条只发一次）。 */
+    private static final java.util.Set<String> TOLD = new java.util.HashSet<>();
+
     /** 已经提示过"轮到你"的那一步，避免每 tick 刷屏。 */
     private static final Map<BlockPos, String> LAST_HINT = new HashMap<>();
 
@@ -209,7 +218,7 @@ public final class ServerTables {
             return;
         }
         SEATED.put(player.getUUID(), master);
-        message(player, "入座 " + seat + "，托管 " + amount + " 钻");    }
+        message(player, "入座 " + seat + "，托管 " + amount + " 钻（轮到你就用 /mahjong d 1m 出牌，打不出就 /mahjong 看帮助）");    }
 
     private static void leave(ServerPlayer player, Table table) {
         Seat seat = table.seatOf(player.getId());
@@ -658,6 +667,12 @@ public final class ServerTables {
             ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.getKey());
             if (player != null && table.seatOf(player.getId()) == actor) {
                 player.displayClientMessage(text, true);
+                String told = "hint" + table.handNumber() + ":" + actor;
+                if (!TOLD.contains(told)) {
+                    TOLD.add(told);
+                    player.sendSystemMessage(Component.literal(
+                            "你出牌：/mahjong d <牌>（Tab 补全），" + DISCARD_SECONDS + " 秒不出会判离桌"));
+                }
             }
         }
     }

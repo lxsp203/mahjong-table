@@ -61,6 +61,7 @@ public final class MahjongCommand {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("mahjong")
+                .executes(MahjongCommand::help)
                 .then(Commands.literal("discard")
                         .then(Commands.argument("tile", StringArgumentType.word())
                                 .suggests(DISCARDS)
@@ -86,6 +87,17 @@ public final class MahjongCommand {
     }
 
     // ------------------------------------------------------------------
+
+    /** `/mahjong` 不带参数：把能用的命令摊出来（第一次玩的人最需要这个）。 */
+    private static int help(CommandContext<CommandSourceStack> ctx) {
+        ctx.getSource().sendSuccess(() -> Component.literal(
+                "/mahjong d 1m  出牌（Tab 补全；1m-9m 万 · 1p-9p 饼 · 1s-9s 条 · 1z-4z 东南西北 · 5z-7z 白中发）\n"
+                        + "/mahjong pong | kong | win | pass   响应别人的牌\n"
+                        + "/mahjong confirm   确认下一局（局末）\n"
+                        + "/mahjong info   看手牌和现在该谁\n"
+                        + "/mahjong leave   离桌（潜行右键也行）"), false);
+        return 1;
+    }
 
     private static int discard(CommandContext<CommandSourceStack> ctx, String text)
             throws CommandSyntaxException {

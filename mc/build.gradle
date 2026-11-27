@@ -22,8 +22,11 @@ minecraft {
     copyIdeResources = true
 
     runs {
+        // 联机自测用：-PrunDir=run-client1 可以给每个客户端/服务器一个独立的工作目录，
+        // 否则两个客户端会抢同一份 options.txt / logs/latest.log
+        def runDir = project.findProperty('runDir') ?: 'run'
         client {
-            workingDirectory project.file('run')
+            workingDirectory project.file(runDir)
             property 'forge.logging.console.level', 'info'
             mods {
                 "${mod_id}" {
@@ -32,7 +35,7 @@ minecraft {
             }
         }
         server {
-            workingDirectory project.file('run')
+            workingDirectory project.file(runDir)
             property 'forge.logging.console.level', 'info'
             mods {
                 "${mod_id}" {

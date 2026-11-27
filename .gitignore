@@ -46,3 +46,7 @@ desktop.ini
 
 # ---- 游戏内截图（开发用，不进仓库）----
 mc/run/screenshots/
+
+# ---- 联机自测目录（各自独立 gameDir）----
+run-server/
+run-client*/
