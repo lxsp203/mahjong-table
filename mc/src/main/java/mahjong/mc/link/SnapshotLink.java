@@ -51,8 +51,9 @@ public final class SnapshotLink {
                     melds(h, s == viewer),
                     kinds(g.river(s)));
         }
-        return new TableSnapshot(seats, g.wall().remaining(), viewer.index(),
-                kinds(g.hand(viewer)));
+        int winner = g.winner() == null ? -1 : g.winner().index();
+        return new TableSnapshot(seats, g.wall().remaining(), viewer.index(), kinds(g.hand(viewer)),
+                winner, g.winTile(), winner < 0 ? null : kinds(g.hand(g.winner())));
     }
 
     /**

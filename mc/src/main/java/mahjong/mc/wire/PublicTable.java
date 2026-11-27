@@ -25,6 +25,9 @@ import mahjong.mc.link.SnapshotLink;
  * <p>自己那 13 张要等 B1.3 的 per-player 包；这一版宁可"全是牌背"，也不把别人的牌
  * 塞进公开包。</p>
  *
+ * <p><b>唯一的例外是摊牌</b>（B1.7）：一局结束后赢家的手牌本来就要亮给所有人看
+ * （真实麻将也是推倒摊开），所以 {@code winnerSeat / winTile / winnerHand} 是公开字段。</p>
+ *
  * <p><b>为什么在 {@code mc.wire} 而不是 {@code mc.link}</b>：{@code link} 是
  * {@code test-link.bat} 用"不带 Forge 的 javac"编译的纯 Java 守卫，而这个类必须认识
  * Minecraft 的 NBT。放错包会让守卫当场变红（已经踩过一次）。</p>
@@ -38,13 +41,16 @@ public record PublicTable(
         int dieB,
         int startSeat,
         int startStack,
-        TableSnapshot.SeatState[] seats) {
+        TableSnapshot.SeatState[] seats,
+        int winnerSeat,
+        int winTile,
+        int[] winnerHand) {
 
     /** 还没开局（桌子刚放下）时的样子。 */
     public static PublicTable initial(int dealerIndex) {
         TableSnapshot s = TableSnapshot.initial(dealerIndex);
         return new PublicTable(0, Seat.of(dealerIndex), GameState.Phase.SELF_ACTION,
-                s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats());
+                s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats(), -1, -1, null);
     }
 
     public static PublicTable of(Table t) {
@@ -59,13 +65,16 @@ public record PublicTable(
                     SnapshotLink.melds(g.hand(s), false),   // 公开视角：别人的暗杠是 -1
                     SnapshotLink.kinds(g.river(s)));
         }
+        int winner = g.winner() == null ? -1 : g.winner().index();
         return new PublicTable(t.handNumber(), t.dealer(), g.phase(), g.wall().remaining(),
-                t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(), seats);
+                t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(), seats,
+                winner, g.winTile(),
+                winner < 0 ? null : SnapshotLink.kinds(g.hand(g.winner())));
     }
 
-    /** 交给 {@code Layout} 的快照：viewer 未知，所以没有任何手牌面。 */
+    /** 交给 {@code Layout} 的快照：viewer 未知，所以没有"我"的手牌面；赢家的手牌是公开的。 */
     public TableSnapshot snapshot() {
-        return new TableSnapshot(seats, wall, -1, null);
+        return new TableSnapshot(seats, wall, -1, null, winnerSeat, winTile, winnerHand);
     }
 
     // ------------------------------------------------------------------
@@ -82,6 +91,12 @@ public record PublicTable(
         tag.putInt("dieB", dieB);
         tag.putInt("startSeat", startSeat);
         tag.putInt("startStack", startStack);
+        // NBT 没有 null：-1 存成 0，读的时候再减回去
+        tag.putInt("winner", winnerSeat + 1);
+        tag.putInt("winTile", winTile + 1);
+        if (winnerHand != null) {
+            tag.putIntArray("winnerHand", winnerHand);
+        }
 
         ListTag seatsTag = new ListTag();
         for (TableSnapshot.SeatState st : seats) {
@@ -122,6 +137,9 @@ public record PublicTable(
                 Math.max(1, tag.getInt("dieB")),
                 tag.getInt("startSeat"),
                 tag.getInt("startStack"),
-                seats);
+                seats,
+                tag.getInt("winner") - 1,
+                tag.getInt("winTile") - 1,
+                tag.contains("winnerHand") ? tag.getIntArray("winnerHand") : null);
     }
 }

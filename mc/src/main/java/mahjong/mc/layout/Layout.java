@@ -34,6 +34,9 @@ import static mahjong.mc.layout.TableGeom.WALL_STACKS_PER_SIDE;
  */
 public final class Layout {
 
+    /** 凸边（桌沿台阶）高出绒布多少 —— 摊牌的牌要抬到它上面，不然会切进木头里。 */
+    private static final double LIP_Y = 0.04;
+
     private Layout() {
     }
 
@@ -57,7 +60,10 @@ public final class Layout {
         for (int seat = 0; seat < 4; seat++) {
             TableSnapshot.SeatState st = s.seats()[seat];
             boolean mine = seat == s.viewerSeat();
-            band(out, seat, st, mine ? s.viewerHand() : null);
+            boolean winner = seat == s.winnerSeat();
+            int[] faceHand = mine ? s.viewerHand() : (winner ? s.winnerHand() : null);
+            // 摊牌：赢家整手推倒（平放、正面朝天），和牌张再抬一档跳出来
+            band(out, seat, st, faceHand, winner, s.winTile());
             river(out, seat, st.river());
         }
         wall(out, s.wallRemaining(), startSeat, startStack);
@@ -141,6 +147,18 @@ public final class Layout {
     }
 
     static void band(List<PlacedTile> out, int seat, TableSnapshot.SeatState st, int[] ownHand) {
+        band(out, seat, st, ownHand, false, -1);
+    }
+
+    /**
+     * 手牌 + 副露。
+     *
+     * @param faceHand 这个座位**看得见的牌面**（自己的手牌 / 摊牌后赢家的手牌），别人传 null
+     * @param flat     true = 推倒摊牌：整手平放、正面朝天
+     * @param winTile  和牌张（摊牌时抬高一档单独挑出来），-1 = 无
+     */
+    static void band(List<PlacedTile> out, int seat, TableSnapshot.SeatState st, int[] faceHand,
+                     boolean flat, int winTile) {
         List<Slot> slots = new ArrayList<>(20);
 
         // 副露在最右边（along 最小），组与组之间留空隙
@@ -160,7 +178,7 @@ public final class Layout {
         boolean holdingDrawn = handCount % 3 == 2;
         for (int i = 0; i < handCount; i++) {
             boolean drawn = holdingDrawn && i == handCount - 1;
-            int kind = (ownHand != null && i < ownHand.length) ? ownHand[i] : -1;
+            int kind = (faceHand != null && i < faceHand.length) ? faceHand[i] : -1;
             slots.add(new Slot(kind, PlacedTile.Zone.HAND, drawn ? DRAWN_GAP : 0, TILE_W));
         }
 
@@ -177,8 +195,12 @@ public final class Layout {
         // 两条带的格位节距都是 TILE_W，所以沿桌边方向永远对齐。
         double handR = TableGeom.bandCenter();
         double meldR = TableGeom.meldCenter();
+        // 摊牌用平放，进深变成牌高：往外挪到刚好不压副露的位置，并抬到凸边之上
+        double flatR = TableGeom.MELD_OUT + TILE_H / 2;
+        double flatY = LIP_Y + TILE_T / 2;
 
         double a = -span / 2;
+        boolean highlighted = false;
         for (Slot s : slots) {
             a += s.pre;
             double along = a + s.width / 2;
@@ -187,6 +209,15 @@ public final class Layout {
                 // 牌面顶部朝桌心，主人从外侧看才是正的
                 out.add(place(seat, s.kind, along, meldR, TILE_T / 2,
                         TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.MELD,
+                        (seat + 2) & 3));
+            } else if (flat) {
+                // 摊牌：整手推倒。和牌张抬高一档，让它从一排平放的牌里跳出来
+                boolean win = !highlighted && winTile >= 0 && s.kind == winTile;
+                if (win) {
+                    highlighted = true;
+                }
+                out.add(place(seat, s.kind, along, flatR, flatY + (win ? 0.03 : 0),
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.HAND,
                         (seat + 2) & 3));
             } else {
                 // 立着：(切向, 垂直, 径向) = (TILE_W, TILE_H, TILE_T)

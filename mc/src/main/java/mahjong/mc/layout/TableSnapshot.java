@@ -16,12 +16,23 @@ import java.util.List;
  * @param wallRemaining 牌墙剩余张数
  * @param viewerSeat    观看者坐哪
  * @param viewerHand    观看者自己的手牌（长度 = {@code seats[viewerSeat].handCount()}），可为 null
+ * @param winnerSeat    本局赢家（-1 = 没结束 / 流局）；有值时它的手牌**推倒亮给所有人看**
+ * @param winTile       和牌张（-1 = 无）；Layout 会把它抬高一点单独挑出来
+ * @param winnerHand    赢家的手牌牌面（公开：摊牌），没有赢家时为 null
  */
 public record TableSnapshot(
         SeatState[] seats,
         int wallRemaining,
         int viewerSeat,
-        int[] viewerHand) {
+        int[] viewerHand,
+        int winnerSeat,
+        int winTile,
+        int[] winnerHand) {
+
+    /** 旧的四参形式（没有赢家信息），测试夹具用得最多。 */
+    public TableSnapshot(SeatState[] seats, int wallRemaining, int viewerSeat, int[] viewerHand) {
+        this(seats, wallRemaining, viewerSeat, viewerHand, -1, -1, null);
+    }
 
     /**
      * 一个座位在**公开视角**下的状态。
@@ -43,7 +54,7 @@ public record TableSnapshot(
         for (int i = 0; i < 4; i++) {
             s[i] = SeatState.plain(i == dealerSeat ? 14 : 13);
         }
-        return new TableSnapshot(s, 83, dealerSeat, null);
+        return new TableSnapshot(s, 83, dealerSeat, null, -1, -1, null);
     }
 
     /** 空桌，用来逐项填。 */
@@ -52,6 +63,6 @@ public record TableSnapshot(
         for (int i = 0; i < 4; i++) {
             s[i] = SeatState.plain(0);
         }
-        return new TableSnapshot(s, 0, 0, null);
+        return new TableSnapshot(s, 0, 0, null, -1, -1, null);
     }
 }

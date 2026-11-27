@@ -334,6 +334,7 @@ public class TableBlockEntity extends BlockEntity {
     }
 
     private static TableSnapshot withWall(TableSnapshot s, int wall) {
-        return new TableSnapshot(s.seats(), wall, s.viewerSeat(), s.viewerHand());
+        return new TableSnapshot(s.seats(), wall, s.viewerSeat(), s.viewerHand(),
+                s.winnerSeat(), s.winTile(), s.winnerHand());
     }
 }

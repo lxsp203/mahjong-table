@@ -64,6 +64,9 @@ public final class LayoutTest {
         section("站位 → 座位");
         viewSeat();
 
+        section("摊牌");
+        showdown();
+
         System.out.printf("%n自检项：%d，失败：%d%n", total, failed);
         if (failed > 0) {
             System.out.println("结果：有失败");
@@ -284,6 +287,52 @@ public final class LayoutTest {
         check("−Z 边 = 北", ViewSeat.of(-0.2, -3.0) == 3);
         check("斜着站归到最近的一边", ViewSeat.of(2.0, 1.0) == 0 && ViewSeat.of(1.0, 2.0) == 1);
         check("正对角按 x 轴优先（确定性）", ViewSeat.of(2.0, -2.0) == 0);
+    }
+
+    /**
+     * B1.7 摊牌：赢家整手推倒（平放、正面朝天），和牌张再抬高一点跳出来。
+     *
+     * <p>为什么平放：立着的牌只有一个方向看得见正面，平放是唯一"四面都能看到牌面"的姿态；
+     * 对面读倒的问题由结算文字解决（见 ServerTables.announceSettlement）。</p>
+     */
+    private static void showdown() {
+        int[] winnerHand = new int[14];
+        for (int i = 0; i < 14; i++) {
+            winnerHand[i] = i;
+        }
+        int winTile = winnerHand[13];
+        TableSnapshot.SeatState st = new TableSnapshot.SeatState(14, List.of(), new int[0]);
+        TableSnapshot.SeatState plain = TableSnapshot.SeatState.plain(13);
+        TableSnapshot snap = new TableSnapshot(
+                new TableSnapshot.SeatState[]{st, plain, plain, plain}, 20, -1, null,
+                0, winTile, winnerHand);
+
+        List<PlacedTile> tiles = Layout.layout(snap);
+        // 其它三家还是立着的（face 朝外），只有摊牌的那家是平放（UP）
+        List<PlacedTile> hand = tiles.stream()
+                .filter(t -> t.zone() == PlacedTile.Zone.HAND)
+                .filter(t -> t.face() == PlacedTile.Face.UP)
+                .toList();
+        check("摊牌：14 张都推倒了（" + hand.size() + "）", hand.size() == 14);
+        check("摊牌：牌面全都看得见", hand.stream().allMatch(t -> t.kind() >= 0));
+
+        double rest = hand.stream().filter(t -> t.kind() != winTile)
+                .mapToDouble(PlacedTile::maxY).max().orElse(0);
+        double top = hand.stream().filter(t -> t.kind() == winTile)
+                .mapToDouble(PlacedTile::maxY).max().orElse(0);
+        check(String.format("和牌张抬高了（%.3f > %.3f）", top, rest), top > rest + 1e-9);
+
+        boolean overlap = false;
+        outer:
+        for (int i = 0; i < tiles.size(); i++) {
+            for (int j = i + 1; j < tiles.size(); j++) {
+                if (tiles.get(i).intersects(tiles.get(j), 1e-6)) {
+                    overlap = true;
+                    break outer;
+                }
+            }
+        }
+        check("摊牌后排布不重叠", !overlap);
     }
 
     private static void symmetry() {

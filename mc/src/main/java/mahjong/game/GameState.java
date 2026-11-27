@@ -659,6 +659,9 @@ public final class GameState {
         Hand scoringHand = hands[seat.index()].copy();
         scoringHand.add(lastDiscardKind);
         Scorer.Context ctx = new Scorer.Context(false, false, false, false);
+        // 点炮的那张被赢家拿走：牌河少一张、手里多一张（C3：和牌张要能在桌上看见）
+        takeDiscardTileFromRiver();
+        hands[seat.index()].add(lastDiscardKind);
         finishWin(seat, scoringHand, ctx, lastDiscardKind, lastDiscardSeat);
     }
 

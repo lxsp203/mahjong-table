@@ -48,7 +48,7 @@ mc/
 │   │       ├── TableSnapshot.java   布局函数的输入
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      107 项自检
+│   │       └── LayoutTest.java      111 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -61,8 +61,8 @@ mc/
 
 ```bat
 test-logic.bat          :: 逻辑层自检 354 项，零 MC 依赖（故意不带 Forge classpath）
-test-link.bat           :: 接缝自检：布局 107 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
-test-layout.bat         :: 只有布局 107 项（test-link 已包含，单独跑更快）
+test-link.bat           :: 接缝自检：布局 111 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
+test-layout.bat         :: 只有布局 111 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）

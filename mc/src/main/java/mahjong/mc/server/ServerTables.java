@@ -63,6 +63,9 @@ public final class ServerTables {
     /** 局间等待：什么时候开下一局。 */
     private static final Map<BlockPos, Long> NEXT_HAND = new HashMap<>();
 
+    /** 已经播报过结算的局号（每局只发一次）。 */
+    private static final Map<BlockPos, Integer> SETTLED = new HashMap<>();
+
     /** 响应窗口超时（规则 19：10–15 秒）。 */
     private static final int RESPONSE_TICKS = 12 * 20;
     /** 自己回合出牌超时（规则 19b：15 秒）。 */
@@ -305,6 +308,9 @@ public final class ServerTables {
             // 2) 超时（B1.6）：响应 12 秒 → 过；出牌 15 秒 → 判离桌
             tickTurnTimeout(level, table, pos, now);
 
+            // 3) 结算（B1.7）：一局结束时给桌上的人播一条战报（每人一份文字，才看得清）
+            announceSettlement(level, table, pos);
+
             // 2) 区块：局中强制加载，局间释放（B1.2，Q21）
             boolean want = table.phase() == Table.Phase.RUNNING;
             Boolean had = FORCED.get(pos);
@@ -326,6 +332,71 @@ public final class ServerTables {
                 }
             }
         }
+    }
+
+    /**
+     * 一局结束的战报（B1.7）。
+     *
+     * <p>桌上亮牌解决"看得见"，这条文字解决"看得清"：谁胡的、胡的什么牌、多少倍、
+     * 谁付谁收。<b>每个客户端收到的都是同一份</b>，所以不存在"对面读倒"的问题。</p>
+     */
+    private static void announceSettlement(ServerLevel level, Table table, BlockPos pos) {
+        if (table.phase() != Table.Phase.SETTLING) {
+            return;
+        }
+        Integer done = SETTLED.get(pos);
+        if (done != null && done == table.handNumber()) {
+            return;
+        }
+        SETTLED.put(pos, table.handNumber());
+        GameState game = table.game();
+        if (game == null) {
+            return;
+        }
+        StringBuilder head = new StringBuilder("第 " + table.handNumber() + " 局：");
+        if (game.endReason() == GameState.EndReason.WIN) {
+            head.append(game.winner()).append("家 和牌");
+            if (game.winTile() >= 0) {
+                head.append(" ").append(mahjong.core.Tile.name(game.winTile()));
+            }
+            head.append(" ×").append(game.winResult().multiplier);
+            if (!game.winResult().parts.isEmpty()) {
+                head.append("（").append(String.join(" ", game.winResult().parts)).append("）");
+            }
+            head.append(game.winFrom() == null ? " 自摸" : " 点炮 " + game.winFrom());
+        } else if (game.endReason() == GameState.EndReason.DRAW) {
+            head.append("流局，本局作废");
+        } else {
+            head.append("中止（有人离桌），本局作废");
+        }
+
+        StringBuilder detail = new StringBuilder(
+                game.settlement() != null ? "收付：" : "得分：");
+        for (Seat s : Seat.values()) {
+            Table.Player p = table.player(s);
+            if (p == null) {
+                continue;
+            }
+            if (game.settlement() != null) {
+                int net = game.settlement().received[s.index()] - game.settlement().paid[s.index()];
+                detail.append(p.name).append(' ').append(net >= 0 ? "+" : "").append(net).append(" · ");
+            } else {
+                detail.append(p.name).append(' ').append(game.score(s)).append(" 分 · ");
+            }
+        }
+        String text = head + "\n" + detail + "（/mahjong confirm 开下一局）";
+
+        Component message = Component.literal(text);
+        for (ServerPlayer player : level.players()) {
+            if (!SEATED.containsKey(player.getUUID())) {
+                continue;
+            }
+            if (!SEATED.get(player.getUUID()).equals(pos)) {
+                continue;
+            }
+            player.sendSystemMessage(message);
+        }
+        MahjongMod.LOG.info("[mahjong] {} {}", pos.toShortString(), head);
     }
 
     /**
