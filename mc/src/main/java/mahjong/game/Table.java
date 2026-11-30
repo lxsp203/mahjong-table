@@ -93,6 +93,8 @@ public final class Table {
     private final Player[] seats = new Player[4];
     private final MahjongAI[] bots = new MahjongAI[4];
     private final boolean[] confirmed = new boolean[4];
+    /** 本局开始 / 局末被踢下座位的人（36b / 33b），由驱动方退款并释放座位。 */
+    private final List<Player> kicked = new ArrayList<>();
     private final TierController tier = new TierController(false);
     private final List<String> log = new ArrayList<>();
     private final Random random;
@@ -326,6 +328,7 @@ public final class Table {
                 Player p = seats[s.index()];
                 if (p.human && p.wallet < STAKE) {
                     note(p + " 余额 " + p.wallet + " < " + STAKE + "，自动离座，整桌转只记分");
+                    kicked.add(p);
                     seats[s.index()] = makeBot(s);
                 }
             }
@@ -574,13 +577,27 @@ public final class Table {
             }
         }
         for (Seat s : leaving) {
-            note(seats[s.index()] + " 超时未确认，视为离桌");
+            Player p = seats[s.index()];
+            note(p + " 超时未确认，视为离桌");
+            kicked.add(p);
             seats[s.index()] = null;
             confirmed[s.index()] = true;
         }
         if (humanCount() == 0) {
             phase = Phase.CLOSED;
         }
+    }
+
+    /**
+     * 取走自上次调用以来被踢下座位的玩家（36b 余额不足 / 33b 确认超时），并清空。
+     *
+     * <p>座位已经被换成人机或清空，钱只在这个 {@link Player} 对象里 —— 驱动方必须
+     * 拿它去退款、清登记表、发提示。</p>
+     */
+    public List<Player> takeKicked() {
+        List<Player> out = new ArrayList<>(kicked);
+        kicked.clear();
+        return out;
     }
 
     // ==================================================================

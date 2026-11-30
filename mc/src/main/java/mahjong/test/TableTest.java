@@ -325,6 +325,10 @@ public final class TableTest {
         eq(3, t.humanCount(), "少了 1 个真人");
         check(t.player(Seat.NORTH) == null || !t.player(Seat.NORTH).human,
                 "未确认的北家已离桌");
+        List<Table.Player> timedOut = t.takeKicked();
+        check(timedOut.size() == 1 && timedOut.get(0).name.equals("真人北"),
+                "确认超时名单带出北家（给驱动方退款）");
+        check(t.takeKicked().isEmpty(), "被踢名单取一次就清空");
 
         t.startHand();
         eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "补人机后降级为无货币");
@@ -348,6 +352,9 @@ public final class TableTest {
         Table.Player west = t.player(Seat.WEST);
         check(west != null && !west.human, "西家已被踢下座位换人机");
         eq(3, t.humanCount(), "剩 3 个真人");
+        List<Table.Player> broke = t.takeKicked();
+        check(broke.size() == 1 && broke.get(0).wallet == 3,
+                "36b 被踢名单带出 3 钻托管（给驱动方退款）");
     }
 
     // ==================================================================

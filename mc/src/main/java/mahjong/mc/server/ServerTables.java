@@ -8,6 +8,7 @@ import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -16,6 +17,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.network.PacketDistributor;
@@ -68,6 +70,8 @@ public final class ServerTables {
     private static final Map<BlockPos, Boolean> FORCED = new HashMap<>();
     /** 局间等待：什么时候开下一局。 */
     private static final Map<BlockPos, Long> NEXT_HAND = new HashMap<>();
+    /** 局末确认截止时刻（规则 33b：不点确认超时 → 视为离桌）。 */
+    private static final Map<BlockPos, Long> CONFIRM = new HashMap<>();
     /** 筹备期：第一个人坐下之后，等到什么时候才开局。 */
     private static final Map<BlockPos, Long> LOBBY = new HashMap<>();
     /** 局中右键排队：这一局结束后按顺序入座。 */
@@ -77,6 +81,9 @@ public final class ServerTables {
     private static final int LOBBY_START_TICKS = 20 * 20;
     /** 一局打完到下一局之间的窗口（同样可以跳过）。 */
     private static final int LOBBY_BETWEEN_TICKS = 20 * 20;
+    /** 局末确认窗口：30 秒不确认 → 视为离桌（规则 33b）。 */
+    private static final int CONFIRM_SECONDS = 30;
+    private static final int CONFIRM_TICKS = CONFIRM_SECONDS * 20;
 
     /** 已经播报过结算的局号（每局只发一次）。 */
     private static final Map<BlockPos, Integer> SETTLED = new HashMap<>();
@@ -113,8 +120,6 @@ public final class ServerTables {
      */
     private static final java.util.Set<UUID> AUTO = new java.util.HashSet<>();
     private static final java.nio.file.Path AUTOPLAY_FLAG = java.nio.file.Path.of(".autoplay");
-    /** 掉线时来不及还的钱：下次登录再还。 */
-    private static final Map<UUID, Integer> PENDING = new HashMap<>();
     /** 本局已经用聊天栏提示过的人（每条只发一次）。 */
     private static final java.util.Set<String> TOLD = new java.util.HashSet<>();
 
@@ -146,6 +151,9 @@ public final class ServerTables {
         LOBBY.remove(master);
         QUEUE.remove(master);
         TURN.remove(master);
+        CONFIRM.remove(master);
+        SETTLED.remove(master);
+        LAST_HINT.remove(master);
     }
 
     private static void refundSeated(ServerLevel level, BlockPos master) {
@@ -153,21 +161,27 @@ public final class ServerTables {
         if (table == null) {
             return;
         }
+        PendingStore pending = PendingStore.get(level.getServer());
         for (Map.Entry<UUID, BlockPos> entry : new HashMap<>(SEATED).entrySet()) {
             if (!entry.getValue().equals(master)) {
                 continue;
             }
-            ServerPlayer player = level.getServer().getPlayerList().getPlayer(entry.getKey());
-            SEATED.remove(entry.getKey());
-            if (player == null || !(player.level() instanceof ServerLevel)) {
+            UUID uuid = entry.getKey();
+            SEATED.remove(uuid);
+            SEATED_PLAYERS.remove(uuid);
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(uuid);
+            Seat seat = table.seatOf(uuid);
+            int amount = seat == null ? pending.take(uuid) : table.player(seat).wallet;
+            if (player == null) {
+                if (amount > 0) {
+                    pending.set(uuid, amount);     // 离线：留待下次登录
+                }
                 continue;
             }
-            Seat seat = table.seatOf(player.getId());
-            if (seat == null) {
-                continue;
+            if (amount > 0) {
+                giveEscrow(player, amount);
             }
-            int amount = table.player(seat).wallet;
-            giveEscrow(player, amount);
+            pending.remove(uuid);
             message(player, "桌子被拆了，取回托管 " + amount + " 钻");
         }
     }
@@ -265,6 +279,8 @@ public final class ServerTables {
         }
         SEATED.put(player.getUUID(), master);
         SEATED_PLAYERS.put(player.getUUID(), player);
+        // E1-lite：托管金额按 UUID 落盘。正常离桌时删；掉线/停机/崩溃时下次登录退。
+        PendingStore.get(player.getServer()).set(player.getUUID(), amount);
         // 坐下之后先等 20 秒（等人凑齐），期间每有人坐下就重置
         LOBBY.put(master, player.level().getGameTime() + LOBBY_START_TICKS);
         int humans = table.humanCount();
@@ -297,16 +313,17 @@ public final class ServerTables {
     }
 
     private static void leave(ServerPlayer player, Table table) {
-        Seat seat = table.seatOf(player.getId());
+        Seat seat = table.seatOf(player.getUUID());
         if (seat == null) {
             message(player, "你没坐在这张桌子上");
             return;
         }
         int amount = table.player(seat).wallet;
-        table.leave(player.getId());
+        table.leave(player.getUUID());
         SEATED.remove(player.getUUID());
         SEATED_PLAYERS.remove(player.getUUID());
         giveEscrow(player, amount);
+        PendingStore.get(player.getServer()).remove(player.getUUID());
         message(player, "离桌，取回 " + amount + " 钻");
     }
 
@@ -355,6 +372,12 @@ public final class ServerTables {
         // 座位保留、钱留在桌上：60 秒内回来还能接着打（规则 19b）
         SEATED_PLAYERS.remove(player.getUUID());
         if (SEATED.containsKey(player.getUUID())) {
+            Table table = seatedTable(player);
+            Seat seat = table == null ? null : table.seatOf(player.getUUID());
+            if (seat != null) {
+                // 把最新托管额写进待领表：这段时间服务器停了/崩了，下次登录还能退
+                PendingStore.get(player.getServer()).set(player.getUUID(), table.player(seat).wallet);
+            }
             OFFLINE_SINCE.put(player.getUUID(), player.level().getGameTime());
             MahjongMod.LOG.info("[mahjong] {} 掉线，开始 60 秒宽限", player.getName().getString());
         }
@@ -369,24 +392,36 @@ public final class ServerTables {
         if (java.nio.file.Files.exists(AUTOPLAY_FLAG)) {
             AUTO.add(player.getUUID());
         }
-        Integer amount = PENDING.remove(player.getUUID());
-        if (amount != null && amount > 0) {
-            giveEscrow(player, amount);
-        }
+
+        MinecraftServer server = player.getServer();
+        // 先取走待领记录；只有"没有座位"时才真的退钱，回到座位就恢复成当前托管额
+        int pending = server == null ? 0 : PendingStore.get(server).take(player.getUUID());
 
         // B1.8：重连回原来的座位。认人靠 UUID —— 重连后实体 id 会变
         BlockPos pos = SEATED.get(player.getUUID());
         if (pos == null || !(player.level() instanceof ServerLevel level)) {
+            if (pending > 0) {
+                giveEscrow(player, pending);
+                message(player, "取回托管 " + pending + " 钻");
+            }
             return;
         }
         Table table = table(level, pos);
         Seat seat = table == null ? null : table.seatOf(player.getUUID());
         if (seat == null) {
             SEATED.remove(player.getUUID());
+            if (pending > 0) {
+                giveEscrow(player, pending);
+                message(player, "取回托管 " + pending + " 钻");
+            }
             return;
         }
         table.rebind(player.getUUID(), player.getId());
         SEATED_PLAYERS.put(player.getUUID(), player);
+        // 回到座位：托管仍在桌上；把待领记录恢复成当前托管额，作为崩溃/停机的兜底
+        if (server != null) {
+            PendingStore.get(server).set(player.getUUID(), table.player(seat).wallet);
+        }
         // 宽限期里不累计出牌超时，回来重新计时
         TURN.remove(pos);
         pushView(level, pos, player);
@@ -466,11 +501,6 @@ public final class ServerTables {
                     table.step();
                 }
                 hintTurn(level, table, pos);
-                // 诊断：确认"开局 → 第一个动作"隔了发牌那么久（DEV 用，只在第 1 局打一条）
-                if (table.handNumber() == 1 && table.game() != null
-                        && table.game().actions().size() == 1) {
-                    MahjongMod.LOG.info("[mahjong] {} 第一个动作", pos.toShortString());
-                }
             }
         }
     }
@@ -490,6 +520,8 @@ public final class ServerTables {
             return;
         }
         SETTLED.put(pos, table.handNumber());
+        // 结算后托管额变了：立刻刷新待领表，崩溃/停机时按最新金额退
+        syncPending(level, table);
         GameState game = table.game();
         if (game == null) {
             return;
@@ -525,7 +557,8 @@ public final class ServerTables {
                 detail.append(p.name).append(' ').append(game.score(s)).append(" 分 · ");
             }
         }
-        String text = head + "\n" + detail + "（/mahjong confirm 开下一局）";
+        String text = head + "\n" + detail + "（/mahjong confirm 开下一局；"
+                + CONFIRM_SECONDS + " 秒不确认视为离桌）";
 
         Component message = Component.literal(text);
         for (ServerPlayer player : level.players()) {
@@ -570,7 +603,7 @@ public final class ServerTables {
             }
             int amount = table.player(seat).wallet;
             table.leave(uuid);
-            PENDING.put(uuid, amount);
+            PendingStore.get(level.getServer()).set(uuid, amount);
             MahjongMod.LOG.info("[mahjong] {} 掉线超过 60 秒，判离桌（托管 {} 钻待领）",
                     pos.toShortString(), amount);
         }
@@ -637,9 +670,10 @@ public final class ServerTables {
         }
         if (player != null) {
             giveEscrow(player, amount);
+            PendingStore.get(level.getServer()).remove(turn.uuid());
             message(player, "出牌超时，判离桌（规则 19b）；托管 " + amount + " 钻已退回");
         } else if (turn.uuid() != null) {
-            PENDING.put(turn.uuid(), amount);
+            PendingStore.get(level.getServer()).set(turn.uuid(), amount);
         }
         MahjongMod.LOG.info("[mahjong] {} 出牌超时 → 判离桌", pos.toShortString());
     }
@@ -647,15 +681,19 @@ public final class ServerTables {
     /**
      * 让桌子自己往下走：等着的开一局、打完的停几秒再开下一局。
      *
-     * <p><b>B1.1 的临时逻辑</b>：演示模式替真人点"确认下一局"（规则 31 的流程照走，
-     * 只是点头的是占位玩家）。B1.4 接上入座、B1.6 接上超时之后，这段换成真正的确认与超时。</p>
+     * <p>局末流程：20 秒窗口 → 全员确认才开；{@value #CONFIRM_SECONDS} 秒内不确认的，
+     * 按规则 33b 判离桌（退款 + 释放座位）。有人在掉线宽限里时不抢开下一局。</p>
      */
     private static void drive(ServerLevel level, Table table, BlockPos pos, long now) {
         if (table.phase() == Table.Phase.WAITING) {
             NEXT_HAND.remove(pos);
+            CONFIRM.remove(pos);
             if (table.humanCount() < 1) {
                 LOBBY.remove(pos);
                 return;                       // 桌上没人，不排开局
+            }
+            if (!table.isDemoMode() && !allHumansOnline(level, table)) {
+                return;                       // 有人在掉线宽限里：等他回来，或宽限到期补人机
             }
             Long at = LOBBY.get(pos);
             if (at == null) {
@@ -668,16 +706,19 @@ public final class ServerTables {
             LOBBY.remove(pos);
             try {
                 table.startHand();
+                settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
                 // 骰子 + 发牌放完之前不许有任何动作，否则动画没放完牌河就多了一张
                 NEXT_STEP.put(pos, now + DEAL_PAUSE);
                 MahjongMod.LOG.info("[mahjong] {} 第 {} 局开始，庄家 {}", pos.toShortString(),
                         table.handNumber(), table.dealer());
             } catch (IllegalStateException ex) {
+                settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
                 MahjongMod.LOG.debug("[mahjong] 开不了局：{}", ex.getMessage());
             }
             return;
         }
         if (table.phase() != Table.Phase.SETTLING) {
+            CONFIRM.remove(pos);
             return;
         }
         // 局间窗口：先把排队的人放上桌，再倒计时开下一局
@@ -685,6 +726,7 @@ public final class ServerTables {
         Long at = NEXT_HAND.get(pos);
         if (at == null) {
             NEXT_HAND.put(pos, now + LOBBY_BETWEEN_TICKS);
+            CONFIRM.put(pos, now + CONFIRM_TICKS);
             GameState g = table.game();
             if (g != null && g.endReason() == GameState.EndReason.WIN) {
                 MahjongMod.LOG.info("[mahjong] {} 第 {} 局：{} 和牌 ×{}", pos.toShortString(),
@@ -694,6 +736,17 @@ public final class ServerTables {
                         table.handNumber(), g.endReason());
             }
             return;
+        }
+        // 规则 33b：局末确认超时 → 视为离桌（退款 + 释放座位）
+        Long confirmAt = CONFIRM.get(pos);
+        if (confirmAt != null && now >= confirmAt && !table.allConfirmed()) {
+            table.timeoutConfirm();
+            settleKicked(level, table, CONFIRM_SECONDS + " 秒未确认下一局，已视为离桌");
+            if (table.allConfirmed()) {
+                CONFIRM.remove(pos);
+            } else {
+                CONFIRM.put(pos, now + CONFIRM_TICKS);   // 理论上不会发生
+            }
         }
         if (now < at) {
             return;
@@ -709,19 +762,78 @@ public final class ServerTables {
             }
         }
         if (!table.allConfirmed()) {
-            // 还有人没确认：窗口重开，等他们
-            NEXT_HAND.remove(pos);
-            return;
+            return;                           // 等确认超时，不再每 20 秒重开窗口
+        }
+        if (!table.isDemoMode() && !allHumansOnline(level, table)) {
+            return;                           // 有人掉线：等回来或宽限到期
         }
         NEXT_HAND.remove(pos);
+        CONFIRM.remove(pos);
         try {
             table.startHand();
+            settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
             NEXT_STEP.put(pos, now + DEAL_PAUSE);
             MahjongMod.LOG.info("[mahjong] {} 第 {} 局开始，庄家 {}",
                     pos.toShortString(), table.handNumber(), table.dealer());
         } catch (IllegalStateException ex) {
+            settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
             MahjongMod.LOG.debug("[mahjong] 下一局开不了：{}", ex.getMessage());
         }
+    }
+
+    /**
+     * 余额不足 / 确认超时被 {@link Table} 踢下座位的人：退款、清登记、发提示。
+     *
+     * <p>座位已经被换成人机或清空，钱只留在 {@link Table.Player#wallet} 里；不处理就会
+     * 出现"人已经不在座位上，但 SEATED 还记着、钱也没了"的卡死状态。</p>
+     */
+    private static void settleKicked(ServerLevel level, Table table, String reason) {
+        PendingStore pending = PendingStore.get(level.getServer());
+        for (Table.Player p : table.takeKicked()) {
+            if (p.uuid == null) {
+                continue;
+            }
+            SEATED.remove(p.uuid);
+            SEATED_PLAYERS.remove(p.uuid);
+            ServerPlayer player = level.getServer().getPlayerList().getPlayer(p.uuid);
+            if (player == null) {
+                pending.set(p.uuid, p.wallet);       // 离线：留待下次登录
+                continue;
+            }
+            giveEscrow(player, p.wallet);
+            pending.remove(p.uuid);
+            message(player, reason + "；托管 " + p.wallet + " 钻已退回");
+            MahjongMod.LOG.info("[mahjong] {} {}（托管 {} 钻已退）",
+                    p.name, reason, p.wallet);
+        }
+    }
+
+    /** 结算后把桌上每个真人的当前托管额刷新到待领表。 */
+    private static void syncPending(ServerLevel level, Table table) {
+        PendingStore pending = PendingStore.get(level.getServer());
+        for (Seat s : Seat.values()) {
+            Table.Player p = table.player(s);
+            if (p != null && p.human && p.uuid != null) {
+                pending.set(p.uuid, p.wallet);
+            }
+        }
+    }
+
+    /** 桌上所有真人都在线吗（人机 / 空座不算）。 */
+    private static boolean allHumansOnline(ServerLevel level, Table table) {
+        for (Seat s : Seat.values()) {
+            Table.Player p = table.player(s);
+            if (p == null || !p.human) {
+                continue;
+            }
+            if (p.uuid == null) {
+                return false;                    // 演示占位
+            }
+            if (level.getServer().getPlayerList().getPlayer(p.uuid) == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** 局间把排队的人按顺序放上桌（入座那一刻才托管）。 */
@@ -774,6 +886,7 @@ public final class ServerTables {
             line.remove(uuid);
             SEATED.put(uuid, pos);
             SEATED_PLAYERS.put(uuid, player);
+            PendingStore.get(level.getServer()).set(uuid, amount);
             message(player, "排队结束，入座 " + free + "，托管 " + amount + " 钻");
             MahjongMod.LOG.info("[mahjong] {} 排队的 {} 入座 {}",
                     pos.toShortString(), player.getName().getString(), free);
@@ -808,20 +921,29 @@ public final class ServerTables {
             message(player, "桌上没人");
             return false;
         }
-        if (!table.allConfirmed()) {
+        // 首局没有"确认下一局"这回事（handNumber = 0）；只有局末才需要规则 31
+        if (table.handNumber() > 0 && !table.allConfirmed()) {
             message(player, "还有别人没确认下一局（规则 31）");
+            return false;
+        }
+        ServerLevel level = (ServerLevel) player.level();
+        if (!table.isDemoMode() && !allHumansOnline(level, table)) {
+            message(player, "有人掉线，等他回来或 60 秒宽限结束");
             return false;
         }
         LOBBY.remove(pos);
         NEXT_HAND.remove(pos);
+        CONFIRM.remove(pos);
         try {
             table.startHand();
+            settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
             long now = player.level().getGameTime();
             NEXT_STEP.put(pos, now + DEAL_PAUSE);
             message(player, "已开局");
             MahjongMod.LOG.info("[mahjong] {} {} 手动开局", pos.toShortString(), player.getName().getString());
             return true;
         } catch (IllegalStateException ex) {
+            settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
             message(player, ex.getMessage() == null ? "开不了局" : ex.getMessage());
             return false;
         }
@@ -894,6 +1016,7 @@ public final class ServerTables {
                 }
                 SEATED.put(player.getUUID(), entry.getKey());
                 SEATED_PLAYERS.put(player.getUUID(), player);
+                PendingStore.get(level.getServer()).set(player.getUUID(), 100);
                 message(player, "自动托管入座 " + seat + "（开发用）");
                 MahjongMod.LOG.info("[mahjong] {} 自动入座 {} @{}",
                         player.getName().getString(), seat, entry.getKey().toShortString());
@@ -957,6 +1080,45 @@ public final class ServerTables {
             return;
         }
         leave(player, table);
+    }
+
+    /**
+     * 服务器停止：把所有座位上的托管写进待领表，清掉运行时状态。
+     *
+     * <p>钱包在入座时已经清零，托管只存在 {@code Table.Player.wallet} 里；不写这一笔，
+     * 停服 / 退出世界后钱就跟着内存一起没了。下次登录 {@link #onLogin} 发现"没有座位"，
+     * 会把待领额退回钱包。</p>
+     */
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        MinecraftServer server = event.getServer();
+        PendingStore pending = PendingStore.get(server);
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {
+                Table table = entry.getValue();
+                for (Seat s : Seat.values()) {
+                    Table.Player p = table.player(s);
+                    if (p != null && p.human && p.uuid != null) {
+                        pending.set(p.uuid, p.wallet);
+                    }
+                }
+            }
+        }
+        SEATED.clear();
+        SEATED_PLAYERS.clear();
+        OFFLINE_SINCE.clear();
+        AUTO.clear();
+        QUEUE.clear();
+        TURN.clear();
+        LOBBY.clear();
+        NEXT_HAND.clear();
+        NEXT_STEP.clear();
+        FORCED.clear();
+        SETTLED.clear();
+        LAST_HINT.clear();
+        TOLD.clear();
+        CONFIRM.clear();
+        MahjongMod.LOG.info("[mahjong] 服务器停止：托管已记入待领表，运行时状态已清空");
     }
 
     /**
