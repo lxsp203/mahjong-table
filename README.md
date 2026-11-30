@@ -200,7 +200,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | # | 事项 |
 |---|---|
 | D0 | ✅ 动作上行包 `ServerboundAction` + per-player UI 状态包 `ClientboundSeatState`（2026-11-30） |
-| D1 | ✅ 初版：`M` 键打开牌桌界面——点手牌出牌、碰/杠/胡/过按钮、倒计时、确认下一局（[界面示意](mc/docs/ui-d1-mock.png)，按代码布局复原，非游戏内截图） |
+| D1 | ✅ 初版：`M` 键打开牌桌界面——点手牌出牌、碰/杠/胡/过按钮、倒计时、确认下一局（[界面示意](mc/docs/ui-d1-mock.png) · [带序号版](mc/docs/ui-d1-numbered.png)，按代码布局复原，非游戏内截图） |
 | D2 | **平面图**（可查看的俯视图：四家手牌/牌河/副露/牌墙）—— 解决"对面牌河看不见""方位字挡骰子" |
 | D3 | 入座 / 离座 / 排队界面（确认下一局已在 D1 初版里；离桌仍靠命令/潜行右键） |
 | D4 | 结算面板（倍数明细、谁付谁收、余额变化）—— 现在只有聊天栏文字 |
