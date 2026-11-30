@@ -77,10 +77,12 @@ public final class ServerTables {
     /** 局中右键排队：这一局结束后按顺序入座。 */
     private static final Map<BlockPos, java.util.LinkedHashSet<UUID>> QUEUE = new HashMap<>();
 
+    /** 筹备期/局间秒数；V1 联机测试可用 -Dmahjong.lobbySeconds=180 拉长。 */
+    private static final int LOBBY_SECONDS = Integer.getInteger("mahjong.lobbySeconds", 20);
     /** 坐下后的筹备期（可以等人，也可以 /mahjong start 跳过）。 */
-    private static final int LOBBY_START_TICKS = 20 * 20;
+    private static final int LOBBY_START_TICKS = LOBBY_SECONDS * 20;
     /** 一局打完到下一局之间的窗口（同样可以跳过）。 */
-    private static final int LOBBY_BETWEEN_TICKS = 20 * 20;
+    private static final int LOBBY_BETWEEN_TICKS = LOBBY_SECONDS * 20;
     /** 局末确认窗口：30 秒不确认 → 视为离桌（规则 33b）。 */
     private static final int CONFIRM_SECONDS = 30;
     private static final int CONFIRM_TICKS = CONFIRM_SECONDS * 20;

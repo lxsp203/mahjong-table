@@ -30,7 +30,7 @@ gradle-app.setting
 .classpath
 .project
 
-# ---- MC 运行目录（Forge run*）----
+# ---- MC 运行目录（Forge run*�?---
 run/
 runs/
 logs/
@@ -41,12 +41,15 @@ Thumbs.db
 desktop.ini
 .DS_Store
 
-# ---- 用户截图（留在磁盘，不进仓库）----
+# ---- 用户截图（留在磁盘，不进仓库�?---
 屏幕截图*.png
 
 # ---- 游戏内截图（开发用，不进仓库）----
 mc/run/screenshots/
 
-# ---- 联机自测目录（各自独立 gameDir）----
+# ---- 联机自测目录（各自独�?gameDir�?---
 run-server/
 run-client*/
+
+# ---- V1 test dirs ----
+run-v1-*/

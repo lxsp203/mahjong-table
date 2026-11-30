@@ -52,9 +52,17 @@ gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 
 ```bat
 gradlew.bat runServer -PrunDir=run-server --args="--nogui"
-gradlew.bat runClient -PrunDir=run-client1 --args="--username Dev1 --server 127.0.0.1 --port 25565"
-gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.0.0.1 --port 25565"
+gradlew.bat runClient -PrunDir=run-client1 --args="--username Dev1 --quickPlayMultiplayer 127.0.0.1:25565"
+gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMultiplayer 127.0.0.1:25565"
 ```
+
+> 1.20.1 **已经移除了 `--server` / `--port`**，旧写法会被静默忽略（客户端停在主菜单）。
+> 联机必须用 `--quickPlayMultiplayer`。
+>
+> 4 个客户端 + 服务端在 16G 机器上很紧：用 `-I v1-memory.gradle` 把每个 JVM 的堆压到
+> 512m，客户端**逐个启动**（服务端登录超时 30 秒）；测试期可用
+> `-Dmahjong.lobbySeconds=180` 把筹备期拉长。更稳的做法是直连 `java`，省掉每个客户端的
+> Gradle 进程，或者换 32G 机器。
 
 > `run-server/.autoplay-dev` 存在时，登录的玩家会被**自动入座 + AI 代打**（开发用，人只要看）。
 > 想让新放下的桌子自己打一局给人看，再放一个 `run-server/.demo`。

@@ -1,0 +1,11 @@
+// V1 联机测试用：把所有 run 任务的堆压小，5 个 JVM 才能塞进这台 16G 的机器。
+allprojects {
+    tasks.withType(JavaExec).configureEach {
+        maxHeapSize = '512m'
+        minHeapSize = '256m'
+    }
+    // V1 需要按顺序把 4 个客户端接进来，把筹备期拉长到 180 秒。
+    tasks.matching { it.name == 'runServer' }.configureEach {
+        jvmArgs '-Dmahjong.lobbySeconds=180'
+    }
+}
