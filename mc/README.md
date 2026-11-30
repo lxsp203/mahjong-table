@@ -3,9 +3,9 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.0（2026-11-30）**：P0 资金/桌子安全 + D0/D1（HUD + 透明输入层 + `M` 详情）；
+> 开牌阶段（骰子+发牌）服务端禁止动作。V1 四人真钱未通过（16G 内存）。
 > **v0.3.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
-> **B0（同日）**：逻辑层第一次真正被驱动起来 —— 四个座位由人机顶上，客户端每 0.4 秒走一步，
-> 牌桌上跑的是**真牌局**（不再是写死的演示快照）。
 > 进度、踩过的坑、下一步 → **[`docs/开发日志.md`](docs/开发日志.md)**
 
 ```
@@ -66,7 +66,7 @@ test-layout.bat         :: 只有布局 111 项（test-link 已包含，单独�
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
-gradlew.bat build       :: 编译成 jar（mahjong-0.3.0.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.0.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -152,4 +152,6 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **B1.5–B1.8**：命令动作 / 超时 / 局末确认 / 断线重连
 - [x] **P0**：托管落盘退款（`PendingStore`）/ 36b·33b 退款 / 30 秒确认超时 /
   离线不开局 / `/mahjong info` 托管+队列+倒计时 / `kong dark|add` / 15 秒 / 演示局与自动托管隔离 / `start`·`reset` 需 OP
-- [ ] 坐姿 / 相机 / 平面图 UI（D 组）
+- [x] **D0/D1**：`ServerboundAction` + `ClientboundSeatState`；手牌/动作常驻 HUD；
+  轮到你时自动弹透明输入层（露出鼠标）；`M` 详情；发牌动画放完前禁止人类动作
+- [ ] 验证输入层点击 / V1 四人真钱 / D2 平面图 / E1 持久化
