@@ -32,6 +32,7 @@ import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.net.ClientboundHand;
+import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.net.ModNetwork;
 import mahjong.mc.registry.ModItems;
 
@@ -222,6 +223,11 @@ public final class ServerTables {
             return null;
         }
         return table(level, pos);
+    }
+
+    /** 玩家坐的桌子的主块坐标（没坐返回 null）。 */
+    public static BlockPos tablePosOf(ServerPlayer player) {
+        return SEATED.get(player.getUUID());
     }
 
     /** 托管余额（没坐 / 没桌返回 -1）。 */
@@ -605,7 +611,64 @@ public final class ServerTables {
                 }
                 hintTurn(level, table, pos);
             }
+
+            // D0/D1：每 0.5 秒给坐在这张桌上的每个人推一份"自己的 UI 状态"
+            if (now % 10 == 0) {
+                pushSeatStates(level, table, pos);
+            }
         }
+    }
+
+    /** 给桌上每个真人推一份自己的 UI 状态（可选动作、倒计时、确认状态、托管）。 */
+    private static void pushSeatStates(ServerLevel level, Table table, BlockPos pos) {
+        for (SeatedEntry entry : seatedAt(pos)) {
+            ServerPlayer player = entry.player();
+            if (player.level() != level) {
+                continue;
+            }
+            ClientboundSeatState state = seatState(level, pos, table, player);
+            if (state != null) {
+                ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), state);
+            }
+        }
+    }
+
+    /** 构造某个玩家的 UI 状态包。 */
+    private static ClientboundSeatState seatState(ServerLevel level, BlockPos pos, Table table,
+                                                  ServerPlayer player) {
+        Seat seat = table.seatOf(player.getUUID());
+        if (seat == null) {
+            return null;
+        }
+        GameState game = table.game();
+        long now = level.getGameTime();
+        Table.Waiting waiting = table.waitingFor();
+        Seat waitSeat = table.waitingSeat();
+        int remaining = -1;
+        if (table.phase() == Table.Phase.WAITING) {
+            Long at = LOBBY.get(pos);
+            if (at != null) {
+                remaining = (int) (at - now);
+            }
+        } else if (table.phase() == Table.Phase.SETTLING) {
+            Long at = CONFIRM.get(pos);
+            if (at != null && !table.allConfirmed()) {
+                remaining = (int) (at - now);
+            }
+        } else if (table.phase() == Table.Phase.RUNNING && waitSeat == seat) {
+            Turn turn = TURN.get(pos);
+            if (turn != null && turn.seat() == seat && turn.kind() == waiting) {
+                int limit = waiting == Table.Waiting.RESPONSE ? RESPONSE_TICKS : DISCARD_TICKS;
+                remaining = limit - (int) (now - turn.since());
+            }
+        }
+        java.util.List<GameState.Option> options = game == null
+                ? java.util.List.of() : new java.util.ArrayList<>(game.options());
+        return new ClientboundSeatState(pos, table.handNumber(), seat.index(), table.phase(),
+                game == null ? GameState.Phase.ENDED : game.phase(), table.mode(), table.isScoreLocked(),
+                table.player(seat).wallet, waitSeat == null ? -1 : waitSeat.index(), waiting,
+                remaining, table.isConfirmed(seat), table.allConfirmed(),
+                game == null ? 0 : game.wall().remaining(), options);
     }
 
     /**

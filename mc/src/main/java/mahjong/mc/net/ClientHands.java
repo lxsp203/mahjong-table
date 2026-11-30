@@ -1,5 +1,6 @@
 package mahjong.mc.net;
 
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,8 +27,25 @@ public final class ClientHands {
     }
 
     public static void put(ClientboundHand msg) {
-        HANDS.put(msg.table, new View(msg.seat, msg.kinds, msg.melds));
-        version++;
+        View old = HANDS.put(msg.table, new View(msg.seat, msg.kinds, msg.melds));
+        // 只有真的换了牌才 +1：服务端每个动作都会发一次手牌包，不能每次都让界面重建
+        if (old == null || old.seat() != msg.seat
+                || !Arrays.equals(old.kinds(), msg.kinds)
+                || !sameMelds(old.melds(), msg.melds)) {
+            version++;
+        }
+    }
+
+    private static boolean sameMelds(int[][] a, int[][] b) {
+        if (a.length != b.length) {
+            return false;
+        }
+        for (int i = 0; i < a.length; i++) {
+            if (!Arrays.equals(a[i], b[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static int version() {

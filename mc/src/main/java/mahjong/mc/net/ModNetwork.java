@@ -8,14 +8,18 @@ import net.minecraftforge.network.simple.SimpleChannel;
 import mahjong.mc.MahjongMod;
 
 /**
- * 网络通道：目前只有一条 **服务端 → 客户端** 的"你的手牌"。
+ * 网络通道（D0）：
+ * <ul>
+ *   <li>S2C：自己的手牌（{@link ClientboundHand}）+ 自己的 UI 状态（{@link ClientboundSeatState}）</li>
+ *   <li>C2S：牌桌动作（{@link ServerboundAction}）—— D1 界面点按钮走这条</li>
+ * </ul>
  *
  * <p>公开视图不走这里（它挂在方块实体的 update tag 上，原版帮你发），
- * 所以通道上只有必须"按人下发"的东西 —— 也就是牌面。</p>
+ * 所以通道上只有必须"按人下发 / 按人上行"的东西。</p>
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "1";
+    private static final String VERSION = "2";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))
@@ -40,6 +44,16 @@ public final class ModNetwork {
                 .encoder(ClientboundHand::encode)
                 .decoder(ClientboundHand::decode)
                 .consumerMainThread(ClientboundHand::handle)
+                .add();
+        CHANNEL.messageBuilder(ClientboundSeatState.class, id++)
+                .encoder(ClientboundSeatState::encode)
+                .decoder(ClientboundSeatState::decode)
+                .consumerMainThread(ClientboundSeatState::handle)
+                .add();
+        CHANNEL.messageBuilder(ServerboundAction.class, id++)
+                .encoder(ServerboundAction::encode)
+                .decoder(ServerboundAction::decode)
+                .consumerMainThread(ServerboundAction::handle)
                 .add();
     }
 }

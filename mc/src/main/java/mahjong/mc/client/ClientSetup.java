@@ -1,12 +1,16 @@
 package mahjong.mc.client;
 
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.gui.screens.MenuScreens;
 import net.minecraft.client.gui.screens.inventory.ContainerScreen;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+
+import org.lwjgl.glfw.GLFW;
 
 import mahjong.mc.MahjongMod;
 import mahjong.mc.registry.ModBlocks;
@@ -16,7 +20,16 @@ import mahjong.mc.registry.ModMenus;
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class ClientSetup {
 
+    /** D1：打开牌桌界面的快捷键。 */
+    public static final KeyMapping OPEN_TABLE = new KeyMapping(
+            "key.mahjong.open_table", GLFW.GLFW_KEY_M, "key.categories.mahjong");
+
     private ClientSetup() {
+    }
+
+    @SubscribeEvent
+    public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
+        event.register(OPEN_TABLE);
     }
 
     @SubscribeEvent

@@ -564,6 +564,11 @@ public final class Table {
         return true;
     }
 
+    /** 这个座位确认下一局了吗（D1 的确认按钮用）。 */
+    public boolean isConfirmed(Seat seat) {
+        return confirmed[seat.index()];
+    }
+
     /** 超时未确认 -> 视为离桌，补人机（规则 33b）。 */
     public void timeoutConfirm() {
         if (phase != Phase.SETTLING) {

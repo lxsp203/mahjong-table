@@ -1,5 +1,7 @@
 {
   "block.mahjong.table": "Mahjong Table",
   "item.mahjong.wallet": "Mahjong Wallet",
-  "itemGroup.mahjong": "Mahjong"
+  "itemGroup.mahjong": "Mahjong",
+  "key.mahjong.open_table": "Open Mahjong Table",
+  "key.categories.mahjong": "Mahjong"
 }
