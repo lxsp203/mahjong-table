@@ -30,8 +30,8 @@ mc/src/main/java/mahjong/
 - **牌局在服务端跑**：牌桌状态按主块坐标存在 `SavedData`，服务端每 0.3 秒一步；两张桌子各打各的，局中强制加载所在区块
 - **能坐下自己打**：右键入座（按你站的一侧认东南西北）、潜行右键离桌；`/mahjong d 1m` 出牌、`pong` / `kong` / `win` / `pass` / `confirm` / `start` / `reset` / `info`
 - **能看见自己那 13 张**：per-player 包只发给"坐在这个座位"的人，旁观者一张都收不到
-- **等人 / 排队**：坐下后 20 秒筹备期（`/mahjong start` 跳过）；一局打完 20 秒局间窗口；局中右键 = 排队，局末自动入座
-- **超时不会死锁**：响应 12 秒=过、出牌 60 秒（正式 15 秒）=判离桌、掉线 60 秒宽限；重连回原座位
+- **等人 / 排队**：坐下后 20 秒筹备期（`/mahjong start` 跳过，需 OP）；一局打完 20 秒局间窗口；局中右键 = 排队，局末自动入座
+- **超时不会死锁**：响应 12 秒=过、出牌 15 秒=判离桌、掉线 60 秒宽限；重连回原座位
 - **一局结束会摊牌**：赢家整手推倒、和牌张抬高一档；每人收到一条结算战报（谁胡、什么牌、多少倍、谁付谁收）
 - **钱能押上桌**：`mahjong:wallet` 只收钻石，入座时整包托管（钱包清零）、离桌退回
 
@@ -56,8 +56,8 @@ gradlew.bat runClient -PrunDir=run-client1 --args="--username Dev1 --server 127.
 gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.0.0.1 --port 25565"
 ```
 
-> `run-server/.autoplay` 存在时，登录的玩家会被**自动入座 + AI 代打**（开发用，人只要看）。
-> 想自己操作就删掉这个文件。
+> `run-server/.autoplay-dev` 存在时，登录的玩家会被**自动入座 + AI 代打**（开发用，人只要看）。
+> 想让新放下的桌子自己打一局给人看，再放一个 `run-server/.demo`。
 
 ---
 
@@ -85,6 +85,9 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.
 > **2026-11-30 P0**：托管退款落盘（`PendingStore`）——停机/退出世界不再丢钱；
 > 36b 余额不足、33b 确认超时被踢的人会退款并释放座位；局末 30 秒不确认判离桌；
 > 全员离线不再抢开下一局；`/mahjong start` 首局放行；临时 `[第一个动作]` 日志已删。
+> 同日续：`/mahjong info` 加托管/排队/倒计时；`/mahjong kong dark|add` 补暗杠/补杠；
+> 出牌超时改回 **15 秒**；演示局需 `.demo`、自动托管改名 `.autoplay-dev`；
+> `/mahjong start` / `reset` 需 OP。
 
 ---
 
@@ -134,11 +137,11 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.
 14. **先做接口面，再做网络。** A1/A2（动作记录 / 事件流）提前一天补上，B1.3 的包格式就只
     设计了一次；重放断言（同 seed + 同动作串）顺便证明了整个状态机没有藏在随机数里的状态。
 
-15. **规则里的"参数"要集中成一个数。** 出牌超时从 15 秒放宽到 60 秒只改了一个常量；
+15. **规则里的"参数"要集中成一个数。** 出牌超时从 60 秒调回 15 秒只改了一个常量；
     如果散落在三个文件里，这次就要改三遍、还容易漏。
 
 16. **单机测不了联机，要早点把台子搭出来。** `-PrunDir` 让服务器和每个客户端有独立工作目录，
-    `.autoplay` 让客户端自动入座、AI 代打 —— 人只需要看日志。没有这个台子，"第二个人
+    `.autoplay-dev` 让客户端自动入座、AI 代打 —— 人只需要看日志。没有这个台子，"第二个人
     进不来"这种问题只能靠想象。
 
 17. **日志是第二个测试台。** 那次"两个人坐下都被踢"和"Dev2 站了 39 秒没坐下"，全是日志
@@ -158,6 +161,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.
 | **A1–A10** | 事件流、动作记录、超时查询面、确认校验、提交快照、响应校验、counts 封装、空值设防、不崩主线程 —— 全部 ✅（A8 按物理不可能关闭） |
 | **W1–W3** | 麻将钱包（9 格只收钻石）、入座托管/离桌退回 —— ✅（Q20-a 按"物品 NBT + 入座清零"落地） |
 | **C3** | 和牌张亮出来：点炮那张从牌河移进赢家手里，摊牌整手推倒 ✅ |
+| **P0** | 托管落盘退款（`PendingStore`）/ 36b·33b 退款 / 30 秒确认超时 / 离线不开局 / `/mahjong info` / `kong dark\|add` / 15 秒 / 演示局与自动托管隔离 / `start`·`reset` 需 OP —— ✅（2026-11-30） |
 
 ### V · 联机验证（0.5 天，最该先做）
 
@@ -175,11 +179,13 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --server 127.
 | # | 事项 |
 |---|---|
 | N1 | **局中潜行右键不要直接离桌**（会作废整局）：改成提示或二次确认；补 `/mahjong sit` 一键坐回 |
-| N2 | 删掉 `[mahjong][diag]` 临时诊断日志（定位"重复入座"用的，已确认是测试者误触离桌） |
-| N3 | 出牌超时 60 秒 → 正式 **15 秒**（`DISCARD_SECONDS` 一个常量） |
-| N4 | `/mahjong info` 显示：排队第几位、筹备期/局间还剩几秒、这一局在等谁 |
-| N5 | `.autoplay` 自动托管钩子标成 dev-only 说明（或从公开构建里移除） |
-| N6 | `Table.enableDemo()` / `DEMO_PLAYER_ID` 在入座流程稳定后删掉（现在只在"放下桌子"时用一次） |
+| N2 | ✅ 已删 `[mahjong] 第一个动作` 临时诊断日志（2026-11-30） |
+| N3 | ✅ 出牌超时已改回 **15 秒**（`DISCARD_SECONDS` 一个常量，2026-11-30） |
+| N4 | ✅ `/mahjong info` 已显示：托管、排队第几位、筹备期/局间/确认还剩几秒、这一局在等谁 |
+| N5 | ✅ 自动托管改名 `.autoplay-dev`；演示局默认关，放 `.demo` 才开 |
+| N6 | 🔶 演示局仍保留（`.demo`），`Table.enableDemo()` / `DEMO_PLAYER_ID` 还没删 |
+| N7 | ✅ `/mahjong kong dark <牌>` / `kong add <牌>` 补暗杠/补杠（2026-11-30） |
+| N8 | ✅ `/mahjong start` / `reset` 需要 OP（权限等级 2） |
 
 ### D · UI（决定"能不能玩"，下一步主线）
 

@@ -91,12 +91,11 @@ public final class ServerTables {
     /** 响应窗口超时（规则 19：10–15 秒）。 */
     private static final int RESPONSE_TICKS = 12 * 20;
     /**
-     * 自己回合出牌超时（规则 19b 的「参数」）。
+     * 自己回合出牌超时（规则 19b：15 秒）。
      *
-     * <p>规则建议 15 秒，但第一次玩的人要边看手牌边敲命令，15 秒根本不够 ——
-     * 实机测试时两个人都是这么被踢的。测试期放宽到 60 秒；正式上线改回 15 只需改这一个数。</p>
+     * <p>2026-11-30 从测试期的 60 秒改回规则值。要临时放宽只改这一个数。</p>
      */
-    private static final int DISCARD_SECONDS = 60;
+    private static final int DISCARD_SECONDS = 15;
     private static final int DISCARD_TICKS = DISCARD_SECONDS * 20;
     /** 掉线宽限（规则 19b：60 秒）。 */
     private static final int OFFLINE_TICKS = 60 * 20;
@@ -115,11 +114,15 @@ public final class ServerTables {
     /** UUID → 在线玩家引用（发手牌用；离线的会被清掉）。 */
     private static final Map<UUID, ServerPlayer> SEATED_PLAYERS = new HashMap<>();
     /**
-     * 自动托管的人（开发用）：服务器工作目录放一个 {@code .autoplay} 文件，
+     * 自动托管的人（开发用）：服务器工作目录放一个 {@code .autoplay-dev} 文件，
      * 登录的人就会被自动安排座位、并由 AI 替他出牌 —— 人只需要看。
+     *
+     * <p>文件名带 {@code -dev}：生产服务器上误留一个旧的 {@code .autoplay} 不会生效。</p>
      */
     private static final java.util.Set<UUID> AUTO = new java.util.HashSet<>();
-    private static final java.nio.file.Path AUTOPLAY_FLAG = java.nio.file.Path.of(".autoplay");
+    private static final java.nio.file.Path AUTOPLAY_FLAG = java.nio.file.Path.of(".autoplay-dev");
+    /** 演示局开关（开发用）：放一个 {@code .demo} 文件，放下桌子才会自己打一局给人看。 */
+    private static final java.nio.file.Path DEMO_FLAG = java.nio.file.Path.of(".demo");
     /** 本局已经用聊天栏提示过的人（每条只发一次）。 */
     private static final java.util.Set<String> TOLD = new java.util.HashSet<>();
 
@@ -138,6 +141,11 @@ public final class ServerTables {
      */
     public static void register(ServerLevel level, BlockPos master) {
         TableStore.get(level).getOrCreate(master);
+    }
+
+    /** 放下桌子时要不要开演示局（默认关；开发时在工作目录放一个 {@code .demo}）。 */
+    public static boolean demoEnabled() {
+        return java.nio.file.Files.exists(DEMO_FLAG);
     }
 
     public static void unregister(ServerLevel level, BlockPos master) {
@@ -212,6 +220,99 @@ public final class ServerTables {
             return null;
         }
         return table(level, pos);
+    }
+
+    /** 托管余额（没坐 / 没桌返回 -1）。 */
+    public static int escrow(ServerPlayer player) {
+        Table table = seatedTable(player);
+        Seat seat = table == null ? null : table.seatOf(player.getUUID());
+        return table == null || seat == null ? -1 : table.player(seat).wallet;
+    }
+
+    /** 排队第几位（0 = 没排队；只对已经坐下的人有意义）。 */
+    public static int queuePosition(ServerPlayer player) {
+        BlockPos pos = SEATED.get(player.getUUID());
+        if (pos == null) {
+            return 0;
+        }
+        java.util.LinkedHashSet<UUID> line = QUEUE.get(pos);
+        if (line == null || !line.contains(player.getUUID())) {
+            return 0;
+        }
+        return position(line, player.getUUID());
+    }
+
+    /** 排队信息（不在任何队列里返回空串）。 */
+    public static String queueText(ServerPlayer player) {
+        for (Map.Entry<BlockPos, java.util.LinkedHashSet<UUID>> entry : QUEUE.entrySet()) {
+            if (entry.getValue().contains(player.getUUID())) {
+                return "排队第 " + position(entry.getValue(), player.getUUID())
+                        + " 位（这一局结束后入座）";
+            }
+        }
+        return "";
+    }
+
+    /**
+     * 给 /mahjong info 用的一行状态：筹备期 / 局间 / 确认 / 等谁出牌，带剩余秒数。
+     */
+    public static String statusText(ServerPlayer player) {
+        BlockPos pos = SEATED.get(player.getUUID());
+        if (pos == null || !(player.level() instanceof ServerLevel level)) {
+            return "";
+        }
+        Table table = table(level, pos);
+        if (table == null) {
+            return "";
+        }
+        long now = level.getGameTime();
+        if (table.phase() == Table.Phase.WAITING) {
+            Long at = LOBBY.get(pos);
+            return at == null ? "" : "开局倒计时：" + seconds(at - now) + " 秒（/mahjong start 跳过，需 OP）";
+        }
+        if (table.phase() == Table.Phase.SETTLING) {
+            StringBuilder sb = new StringBuilder();
+            Long at = NEXT_HAND.get(pos);
+            if (at != null) {
+                sb.append("下一局：").append(seconds(at - now)).append(" 秒");
+            }
+            Long confirm = CONFIRM.get(pos);
+            if (confirm != null && !table.allConfirmed()) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append("确认还剩 ").append(seconds(confirm - now)).append(" 秒");
+            }
+            if (sb.length() == 0) {
+                sb.append("等下一局");
+            }
+            return sb.toString();
+        }
+        if (table.phase() == Table.Phase.RUNNING) {
+            Table.Waiting waiting = table.waitingFor();
+            Seat seat = table.waitingSeat();
+            if (waiting == Table.Waiting.NONE || seat == null) {
+                return "";
+            }
+            Table.Player who = table.player(seat);
+            boolean mine = who != null && who.uuid != null && who.uuid.equals(player.getUUID());
+            String what = waiting == Table.Waiting.RESPONSE ? "响应" : "出牌";
+            String text = mine ? "轮到你了（" + what + "）"
+                    : "等 " + (who == null ? seat + " 家" : who.name) + " " + what;
+            Turn turn = TURN.get(pos);
+            if (turn != null && turn.seat() == seat && turn.kind() == waiting) {
+                int limit = waiting == Table.Waiting.RESPONSE ? RESPONSE_TICKS : DISCARD_TICKS;
+                long left = limit - (now - turn.since());
+                text += "，还剩 " + seconds(left) + " 秒";
+            }
+            return text;
+        }
+        return "";
+    }
+
+    /** tick → 秒（向上取整，负数按 0）。 */
+    private static long seconds(long ticks) {
+        return ticks <= 0 ? 0 : (ticks + 19) / 20;
     }
 
     /** 右键牌桌：普通右键入座，潜行右键离桌。 */

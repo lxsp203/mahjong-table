@@ -130,6 +130,9 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 想在无人值守的情况下看效果：`echo . > run/.shot` 再 `gradlew runClient --args="--quickPlaySingleplayer shotworld"`，
 会自动搭台、摆桌、三个机位截图（座位 / 俯视 / 骰子特写）然后退出。
 
+> 开发开关：`run/.demo` 让**新放下的桌子**自己打一局；`run-server/.autoplay-dev`
+> 让登录玩家自动入座 + AI 代打。两个文件都不在时，演示局和自动托管都不生效。
+
 ## 下一步
 
 - [x] 把 `Layout` 的 136 个盒子画出来（牌）
@@ -144,7 +147,9 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **B1.1**：服务端权威 —— `TableStore`（SavedData，键 = 主块坐标）+ `ServerTables`（tick/开局/强制加载）；方块实体只做渲染句柄
 - [x] **B1.2**：局中强制加载所在区块（最多 2×2），局间释放
 - [x] **B1.3**：per-player 手牌包（`ClientboundHand` + `ClientHands`）—— 自己 13 张可见、别家仍是牌背，摸到的那张单独隔在右边
-- [ ] **B1.4（下一步）**：入座 / 离座 / 锁桌 / 散桌（`Table.enableDemo()` 的演示座位届时删掉）
-- [ ] **W**（B1.4 前置）：`mahjong:wallet` 物品 + 右键 UI，**只收游戏内真实钻石**；余额接线到 `Table.Player.wallet`（§14 · 52）
-- [ ] **B1.5–B1.8**：命令动作 / 超时 / 局末确认 / 断线重连
-- [ ] 坐姿 / 相机 / 平面图 UI
+- [x] **B1.4**：入座 / 离座 / 锁桌 / 散桌
+- [x] **W**：`mahjong:wallet` 物品 + 右键 UI，**只收游戏内真实钻石**；入座托管 / 离桌退回
+- [x] **B1.5–B1.8**：命令动作 / 超时 / 局末确认 / 断线重连
+- [x] **P0**：托管落盘退款（`PendingStore`）/ 36b·33b 退款 / 30 秒确认超时 /
+  离线不开局 / `/mahjong info` 托管+队列+倒计时 / `kong dark|add` / 15 秒 / 演示局与自动托管隔离 / `start`·`reset` 需 OP
+- [ ] 坐姿 / 相机 / 平面图 UI（D 组）

@@ -43,18 +43,25 @@ public final class MahjongCommand {
     private static final DynamicCommandExceptionType BAD_TILE =
             new DynamicCommandExceptionType(o -> Component.literal("看不懂这张牌：" + o));
 
-    private static final SuggestionProvider<CommandSourceStack> DISCARDS = (ctx, builder) -> {
-        Table table = tableOf(ctx);
-        if (table == null || table.game() == null) {
-            return builder.buildFuture();
-        }
-        for (Option o : table.game().options()) {
-            if (o.type == ActionType.DISCARD) {
-                builder.suggest(name(o.kind));
+    private static final SuggestionProvider<CommandSourceStack> DISCARDS = suggesting(ActionType.DISCARD);
+    private static final SuggestionProvider<CommandSourceStack> KONG_DARK = suggesting(ActionType.KONG_CONCEALED);
+    private static final SuggestionProvider<CommandSourceStack> KONG_ADD = suggesting(ActionType.KONG_ADDED);
+
+    /** 按动作类型补全"现在能用的牌"（出牌 / 暗杠 / 补杠共用）。 */
+    private static SuggestionProvider<CommandSourceStack> suggesting(ActionType type) {
+        return (ctx, builder) -> {
+            Table table = tableOf(ctx);
+            if (table == null || table.game() == null) {
+                return builder.buildFuture();
             }
-        }
-        return builder.buildFuture();
-    };
+            for (Option o : table.game().options()) {
+                if (o.type == type) {
+                    builder.suggest(name(o.kind));
+                }
+            }
+            return builder.buildFuture();
+        };
+    }
 
     private MahjongCommand() {
     }
@@ -77,12 +84,24 @@ public final class MahjongCommand {
                 .then(Commands.literal("pong")
                         .executes(ctx -> act(ctx, ActionType.PONG, -1)))
                 .then(Commands.literal("kong")
-                        .executes(ctx -> act(ctx, ActionType.KONG_EXPOSED, -1)))
+                        .executes(ctx -> act(ctx, ActionType.KONG_EXPOSED, -1))
+                        .then(Commands.literal("dark")
+                                .then(Commands.argument("tile", StringArgumentType.word())
+                                        .suggests(KONG_DARK)
+                                        .executes(ctx -> kongSelf(ctx, ActionType.KONG_CONCEALED,
+                                                ctx.getArgument("tile", String.class)))))
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("tile", StringArgumentType.word())
+                                        .suggests(KONG_ADD)
+                                        .executes(ctx -> kongSelf(ctx, ActionType.KONG_ADDED,
+                                                ctx.getArgument("tile", String.class))))))
                 .then(Commands.literal("confirm")
                         .executes(MahjongCommand::confirm))
                 .then(Commands.literal("start")
+                        .requires(source -> source.hasPermission(2))
                         .executes(MahjongCommand::start))
                 .then(Commands.literal("reset")
+                        .requires(source -> source.hasPermission(2))
                         .executes(MahjongCommand::reset))
                 .then(Commands.literal("leave")
                         .executes(MahjongCommand::leave))
@@ -97,9 +116,11 @@ public final class MahjongCommand {
         ctx.getSource().sendSuccess(() -> Component.literal(
                 "/mahjong d 1m  出牌（Tab 补全；1m-9m 万 · 1p-9p 饼 · 1s-9s 条 · 1z-4z 东南西北 · 5z-7z 白中发）\n"
                         + "/mahjong pong | kong | win | pass   响应别人的牌\n"
-                        + "/mahjong confirm   确认下一局（局末）\n"
-                        + "/mahjong info   看手牌和现在该谁\n"
-                        + "/mahjong leave   离桌（潜行右键也行）"), false);
+                        + "/mahjong kong dark 1m / kong add 1m   自己回合暗杠 / 补杠\n"
+                        + "/mahjong confirm   确认下一局（局末，30 秒不确认判离桌）\n"
+                        + "/mahjong info   看手牌、托管、排队和倒计时\n"
+                        + "/mahjong leave   离桌（潜行右键也行）\n"
+                        + "/mahjong start | reset   开局 / 散桌（需要 OP）"), false);
         return 1;
     }
 
@@ -110,7 +131,7 @@ public final class MahjongCommand {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         Table table = ServerTables.seatedTable(player);
         if (table != null && table.game() != null) {
-            Seat seat = table.seatOf(player.getId());
+            Seat seat = table.seatOf(player.getUUID());
             GameState game = table.game();
             if (seat != null && game.phase() == GameState.Phase.SELF_ACTION
                     && game.actor() == seat && game.hand(seat).count(kind) == 0) {
@@ -122,11 +143,12 @@ public final class MahjongCommand {
         return act(ctx, ActionType.DISCARD, kind);
     }
 
-    /** 手里能打的牌，逗号分隔（给错误提示和 info 用）。 */
+    /** 手里能打的牌（按张数逐个列出，给错误提示和 info 用）。 */
     private static String handNames(GameState game, Seat seat) {
         StringBuilder sb = new StringBuilder();
         for (int k = 0; k < Tile.KIND_COUNT; k++) {
-            if (game.hand(seat).count(k) > 0) {
+            int n = game.hand(seat).count(k);
+            for (int i = 0; i < n; i++) {
                 if (sb.length() > 0) {
                     sb.append(' ');
                 }
@@ -144,7 +166,7 @@ public final class MahjongCommand {
             ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
             return 0;
         }
-        Seat seat = table.seatOf(player.getId());
+        Seat seat = table.seatOf(player.getUUID());
         if (seat == null) {
             ctx.getSource().sendFailure(Component.literal("没找到你的座位"));
             return 0;
@@ -153,6 +175,28 @@ public final class MahjongCommand {
         // 响应窗口只有一张牌可选（A6 会校验），所以这里用牌河顶上那张
         if (game != null && game.phase() == GameState.Phase.RESPONSE && type != ActionType.PASS) {
             kind = game.lastDiscardKind();
+        }
+        // 自己回合的杠：明杠不合法，暗杠/补杠要先确认是当前可选项
+        if (game != null && game.phase() == GameState.Phase.SELF_ACTION && game.actor() == seat) {
+            if (type == ActionType.KONG_EXPOSED) {
+                ctx.getSource().sendFailure(Component.literal(
+                        "自己回合请用 /mahjong kong dark <牌>（暗杠）或 /mahjong kong add <牌>（补杠）"));
+                return 0;
+            }
+            if (type == ActionType.KONG_CONCEALED || type == ActionType.KONG_ADDED) {
+                boolean allowed = false;
+                for (Option o : game.options()) {
+                    if (o.type == type && o.kind == kind) {
+                        allowed = true;
+                        break;
+                    }
+                }
+                if (!allowed) {
+                    ctx.getSource().sendFailure(Component.literal(
+                            "现在不能" + (type == ActionType.KONG_CONCEALED ? "暗杠 " : "补杠 ") + name(kind)));
+                    return 0;
+                }
+            }
         }
         try {
             table.act(seat, type, kind);
@@ -164,31 +208,61 @@ public final class MahjongCommand {
         return 1;
     }
 
+    private static int kongSelf(CommandContext<CommandSourceStack> ctx, ActionType type, String text)
+            throws CommandSyntaxException {
+        return act(ctx, type, parse(text));
+    }
+
     private static int info(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         Table table = ServerTables.seatedTable(player);
         if (table == null) {
+            String queue = ServerTables.queueText(player);
+            if (!queue.isEmpty()) {
+                ctx.getSource().sendSuccess(() -> Component.literal(queue), false);
+                return 1;
+            }
             ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
             return 0;
         }
-        Seat seat = table.seatOf(player.getId());
-        GameState game = table.game();
-        if (seat == null || game == null) {
-            ctx.getSource().sendFailure(Component.literal("还没开局"));
+        Seat seat = table.seatOf(player.getUUID());
+        if (seat == null) {
+            ctx.getSource().sendFailure(Component.literal("没找到你的座位"));
             return 0;
         }
+        GameState game = table.game();
         StringBuilder sb = new StringBuilder();
-        sb.append("第 ").append(table.handNumber()).append(" 局 · 你是 ").append(seat)
-                .append(" · 牌墙 ").append(game.wall().remaining()).append(" 张");
-        sb.append("\n手牌：").append(handNames(game, seat));
-        sb.append("\n现在该：").append(game.actor() == null ? "无（本局结束）" : game.actor());
-        if (game.actor() == seat) {
-            sb.append("\n可做：");
-            for (Option o : game.options()) {
-                sb.append(o).append(' ');
+        if (table.handNumber() > 0) {
+            sb.append("第 ").append(table.handNumber()).append(" 局 · ");
+        } else {
+            sb.append("还没开局 · ");
+        }
+        sb.append("你是 ").append(seat)
+                .append(" · 模式 ").append(table.mode())
+                .append(table.isScoreLocked() ? "（锁只记分）" : "")
+                .append(" · 托管 ").append(ServerTables.escrow(player)).append(" 钻");
+        if (game != null) {
+            sb.append(" · 牌墙 ").append(game.wall().remaining()).append(" 张");
+            sb.append("\n手牌：").append(handNames(game, seat));
+            sb.append("\n现在该：").append(game.actor() == null ? "无（本局结束）" : game.actor());
+            if (game.actor() == seat) {
+                sb.append("\n可做：");
+                for (Option o : game.options()) {
+                    sb.append(o).append(' ');
+                }
+            } else if (game.phase() == GameState.Phase.ENDED) {
+                sb.append("\n本局已结束 —— /mahjong confirm 确认下一局");
             }
-        } else if (game.phase() == GameState.Phase.ENDED) {
-            sb.append("\n本局已结束 —— /mahjong confirm 确认下一局");
+        } else {
+            sb.append("\n还没开局（20 秒筹备期，或 /mahjong start）");
+        }
+        int queue = ServerTables.queuePosition(player);
+        if (queue > 0) {
+            sb.append("\n排队第 ").append(queue).append(" 位（这一局结束后入座）");
+        }
+        String status = ServerTables.statusText(player);
+        if (!status.isEmpty()) {
+            sb.append("\n").append(status);
         }
         ctx.getSource().sendSuccess(() -> Component.literal(sb.toString()), false);
         return 1;
@@ -202,13 +276,13 @@ public final class MahjongCommand {
             ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
             return 0;
         }
-        table.confirm(player.getId());
+        table.confirm(player.getUUID());
         ctx.getSource().sendSuccess(() -> Component.literal(
                 table.allConfirmed() ? "已确认，马上开下一局" : "已确认，等其他人"), false);
         return 1;
     }
 
-    /** /mahjong start：跳过 20 秒筹备期 / 局间窗口，立刻开局。 */
+    /** /mahjong start：跳过 20 秒筹备期 / 局间窗口，立刻开局（OP）。 */
     private static int start(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         Table table = ServerTables.seatedTable(player);
@@ -216,13 +290,10 @@ public final class MahjongCommand {
             ctx.getSource().sendFailure(Component.literal("你没坐在麻将桌上"));
             return 0;
         }
-        java.util.UUID uuid = player.getUUID();
-        java.util.List<ServerTables.SeatedEntry> seated = java.util.List.of();
-        boolean ok = ServerTables.startNowByPlayer(player, table);
-        return ok ? 1 : 0;
+        return ServerTables.startNowByPlayer(player, table) ? 1 : 0;
     }
 
-    /** /mahjong reset：散桌（只记分桌可以重新变成真钱桌）。 */
+    /** /mahjong reset：散桌（只记分桌可以重新变成真钱桌，OP）。 */
     private static int reset(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         Table table = ServerTables.seatedTable(player);
