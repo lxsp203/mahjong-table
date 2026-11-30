@@ -57,6 +57,12 @@ public final class TableHud {
         int sw = window.getGuiScaledWidth();
         int sh = window.getGuiScaledHeight();
 
+        if (state.presenting) {
+            // 发牌动画还没放完：只提示，不显示可点的手牌/动作
+            g.drawCenteredString(font, "发牌中…", sw / 2, sh - 40, 0xFFFFFF80);
+            return;
+        }
+
         List<GameState.Option> actions = new ArrayList<>();
         for (GameState.Option o : state.options) {
             if (o.type != GameState.ActionType.DISCARD) {

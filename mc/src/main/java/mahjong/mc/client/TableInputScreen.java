@@ -49,7 +49,7 @@ public final class TableInputScreen extends Screen {
 
     /** 现在是不是需要这个玩家动作（出牌/响应/确认）。 */
     public static boolean needsInput(ClientboundSeatState state) {
-        if (state == null) {
+        if (state == null || state.presenting) {
             return false;
         }
         if (state.tablePhase == Table.Phase.SETTLING) {
@@ -202,6 +202,9 @@ public final class TableInputScreen extends Screen {
     }
 
     private static String statusText(ClientboundSeatState state) {
+        if (state.presenting) {
+            return "发牌中…";
+        }
         String seconds = state.remainingTicks >= 0
                 ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
         if (state.tablePhase == Table.Phase.SETTLING) {

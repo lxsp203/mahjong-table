@@ -96,6 +96,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 > 同日续：`/mahjong info` 加托管/排队/倒计时；`/mahjong kong dark|add` 补暗杠/补杠；
 > 出牌超时改回 **15 秒**；演示局需 `.demo`、自动托管改名 `.autoplay-dev`；
 > `/mahjong start` / `reset` 需 OP。
+> **开牌阶段（骰子+发牌）服务端禁止任何动作**：命令/界面包都提示“还在发牌”，
+> 15 秒出牌计时从动画放完才开始；HUD 阶段只显示“发牌中…”。
 
 ---
 

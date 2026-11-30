@@ -67,6 +67,8 @@ public final class ServerTables {
 
     /** 每张桌子的下一次推进时刻。 */
     private static final Map<BlockPos, Long> NEXT_STEP = new HashMap<>();
+    /** 开牌动画放完之前不许人类动作（骰子 + 发牌 + 余量）。 */
+    private static final Map<BlockPos, Long> PRESENT_UNTIL = new HashMap<>();
     /** 每张桌子当前的强制加载状态（避免每 tick 重复下/撤 ticket）。 */
     private static final Map<BlockPos, Boolean> FORCED = new HashMap<>();
     /** 局间等待：什么时候开下一局。 */
@@ -158,6 +160,7 @@ public final class ServerTables {
         force(level, master, false);
         FORCED.remove(master);
         NEXT_STEP.remove(master);
+        PRESENT_UNTIL.remove(master);
         NEXT_HAND.remove(master);
         LOBBY.remove(master);
         QUEUE.remove(master);
@@ -228,6 +231,31 @@ public final class ServerTables {
     /** 玩家坐的桌子的主块坐标（没坐返回 null）。 */
     public static BlockPos tablePosOf(ServerPlayer player) {
         return SEATED.get(player.getUUID());
+    }
+
+    /**
+     * 还要等几 tick 才能动作；{@code <= 0} = 可以。
+     *
+     * <p>开牌阶段（骰子 + 飞牌）牌局在服务端已经 RUNNING 了，但表现层还没放完；
+     * 人类动作（命令 / 输入层包）必须在这里等，否则"发牌还没放完就能出牌"。</p>
+     */
+    public static int readyIn(ServerPlayer player) {
+        BlockPos pos = SEATED.get(player.getUUID());
+        if (pos == null) {
+            return 0;
+        }
+        Long until = PRESENT_UNTIL.get(pos);
+        if (until == null) {
+            return 0;
+        }
+        long now = player.level().getGameTime();
+        return (int) Math.max(0, until - now);
+    }
+
+    /** 这张桌子还在放骰子/发牌动画吗。 */
+    private static boolean presenting(BlockPos pos, long now) {
+        Long until = PRESENT_UNTIL.get(pos);
+        return until != null && now < until;
     }
 
     /** 托管余额（没坐 / 没桌返回 -1）。 */
@@ -642,10 +670,13 @@ public final class ServerTables {
         }
         GameState game = table.game();
         long now = level.getGameTime();
-        Table.Waiting waiting = table.waitingFor();
-        Seat waitSeat = table.waitingSeat();
+        boolean presenting = table.phase() == Table.Phase.RUNNING && presenting(pos, now);
+        Table.Waiting waiting = presenting ? Table.Waiting.NONE : table.waitingFor();
+        Seat waitSeat = presenting ? null : table.waitingSeat();
         int remaining = -1;
-        if (table.phase() == Table.Phase.WAITING) {
+        if (presenting) {
+            // 发牌动画没放完：不给动作、不给倒计时
+        } else if (table.phase() == Table.Phase.WAITING) {
             Long at = LOBBY.get(pos);
             if (at != null) {
                 remaining = (int) (at - now);
@@ -662,10 +693,11 @@ public final class ServerTables {
                 remaining = limit - (int) (now - turn.since());
             }
         }
-        java.util.List<GameState.Option> options = game == null
+        java.util.List<GameState.Option> options = game == null || presenting
                 ? java.util.List.of() : new java.util.ArrayList<>(game.options());
         return new ClientboundSeatState(pos, table.handNumber(), seat.index(), table.phase(),
-                game == null ? GameState.Phase.ENDED : game.phase(), table.mode(), table.isScoreLocked(),
+                presenting, game == null ? GameState.Phase.ENDED : game.phase(),
+                table.mode(), table.isScoreLocked(),
                 table.player(seat).wallet, waitSeat == null ? -1 : waitSeat.index(), waiting,
                 remaining, table.isConfirmed(seat), table.allConfirmed(),
                 game == null ? 0 : game.wall().remaining(), options);
@@ -785,6 +817,10 @@ public final class ServerTables {
      * </ul>
      */
     private static void tickTurnTimeout(ServerLevel level, Table table, BlockPos pos, long now) {
+        if (presenting(pos, now)) {
+            TURN.remove(pos);             // 发牌动画期间不计时，放完再从头算 15 秒
+            return;
+        }
         Table.Waiting kind = table.waitingFor();
         Seat seat = table.waitingSeat();
         if (kind == Table.Waiting.NONE || seat == null) {
@@ -875,6 +911,7 @@ public final class ServerTables {
                 settleKicked(level, table, "余额不足 " + Table.STAKE + " 钻，已自动离座");
                 // 骰子 + 发牌放完之前不许有任何动作，否则动画没放完牌河就多了一张
                 NEXT_STEP.put(pos, now + DEAL_PAUSE);
+                PRESENT_UNTIL.put(pos, now + DEAL_PAUSE);
                 MahjongMod.LOG.info("[mahjong] {} 第 {} 局开始，庄家 {}", pos.toShortString(),
                         table.handNumber(), table.dealer());
             } catch (IllegalStateException ex) {
@@ -1195,6 +1232,9 @@ public final class ServerTables {
      * 轮到你时在动作条上提示一句（D1 的雏形；B1.6 会换成带倒计时的提醒）。
      */
     private static void hintTurn(ServerLevel level, Table table, BlockPos pos) {
+        if (presenting(pos, level.getGameTime())) {
+            return;                       // 发牌还没放完，先别喊"你出牌"
+        }
         GameState game = table.game();
         if (game == null) {
             return;
@@ -1279,6 +1319,7 @@ public final class ServerTables {
         LOBBY.clear();
         NEXT_HAND.clear();
         NEXT_STEP.clear();
+        PRESENT_UNTIL.clear();
         FORCED.clear();
         SETTLED.clear();
         LAST_HINT.clear();

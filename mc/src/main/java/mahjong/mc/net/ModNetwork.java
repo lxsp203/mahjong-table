@@ -19,7 +19,7 @@ import mahjong.mc.MahjongMod;
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "2";
+    private static final String VERSION = "3";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))

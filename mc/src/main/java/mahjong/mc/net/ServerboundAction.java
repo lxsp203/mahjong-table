@@ -98,6 +98,12 @@ public final class ServerboundAction {
         if (msg.type == null) {
             return;
         }
+        int wait = ServerTables.readyIn(player);
+        if (wait > 0) {
+            player.displayClientMessage(Component.literal(
+                    "还在发牌，等 " + ((wait + 19) / 20) + " 秒"), false);
+            return;
+        }
         GameState game = table.game();
         int kind = msg.kind;
         // 响应窗口只有一张牌可选，和 /mahjong 命令一致

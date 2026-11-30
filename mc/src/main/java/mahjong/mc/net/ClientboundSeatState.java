@@ -24,6 +24,8 @@ public final class ClientboundSeatState {
     public final int handNumber;
     public final int seat;
     public final Table.Phase tablePhase;
+    /** 发牌动画还没放完：客户端不要弹输入层，也不显示可点的手牌。 */
+    public final boolean presenting;
     public final GameState.Phase gamePhase;
     public final Table.Mode mode;
     public final boolean scoreLocked;
@@ -37,14 +39,15 @@ public final class ClientboundSeatState {
     public final List<GameState.Option> options;
 
     public ClientboundSeatState(BlockPos table, int handNumber, int seat, Table.Phase tablePhase,
-                                GameState.Phase gamePhase, Table.Mode mode, boolean scoreLocked,
-                                int escrow, int waitingSeat, Table.Waiting waitingKind,
-                                int remainingTicks, boolean confirmed, boolean allConfirmed,
-                                int wall, List<GameState.Option> options) {
+                                boolean presenting, GameState.Phase gamePhase, Table.Mode mode,
+                                boolean scoreLocked, int escrow, int waitingSeat,
+                                Table.Waiting waitingKind, int remainingTicks, boolean confirmed,
+                                boolean allConfirmed, int wall, List<GameState.Option> options) {
         this.table = table;
         this.handNumber = handNumber;
         this.seat = seat;
         this.tablePhase = tablePhase;
+        this.presenting = presenting;
         this.gamePhase = gamePhase;
         this.mode = mode;
         this.scoreLocked = scoreLocked;
@@ -72,6 +75,7 @@ public final class ClientboundSeatState {
         return o.handNumber != handNumber
                 || o.seat != seat
                 || o.tablePhase != tablePhase
+                || o.presenting != presenting
                 || o.gamePhase != gamePhase
                 || o.waitingSeat != waitingSeat
                 || o.waitingKind != waitingKind
@@ -85,6 +89,7 @@ public final class ClientboundSeatState {
         buf.writeVarInt(m.handNumber);
         buf.writeVarInt(m.seat);
         buf.writeVarInt(m.tablePhase.ordinal());
+        buf.writeBoolean(m.presenting);
         buf.writeVarInt(m.gamePhase.ordinal());
         buf.writeVarInt(m.mode.ordinal());
         buf.writeBoolean(m.scoreLocked);
@@ -112,6 +117,7 @@ public final class ClientboundSeatState {
         Table.Waiting[] waitings = Table.Waiting.values();
         GameState.ActionType[] types = GameState.ActionType.values();
         Table.Phase tablePhase = tablePhases[Math.floorMod(buf.readVarInt(), tablePhases.length)];
+        boolean presenting = buf.readBoolean();
         GameState.Phase gamePhase = gamePhases[Math.floorMod(buf.readVarInt(), gamePhases.length)];
         Table.Mode mode = modes[Math.floorMod(buf.readVarInt(), modes.length)];
         boolean scoreLocked = buf.readBoolean();
@@ -128,9 +134,9 @@ public final class ClientboundSeatState {
             GameState.ActionType type = types[Math.floorMod(buf.readVarInt(), types.length)];
             options.add(new GameState.Option(type, buf.readVarInt()));
         }
-        return new ClientboundSeatState(table, handNumber, seat, tablePhase, gamePhase, mode,
-                scoreLocked, escrow, waitingSeat, waitingKind, remaining, confirmed, allConfirmed,
-                wall, options);
+        return new ClientboundSeatState(table, handNumber, seat, tablePhase, presenting, gamePhase,
+                mode, scoreLocked, escrow, waitingSeat, waitingKind, remaining, confirmed,
+                allConfirmed, wall, options);
     }
 
     public static void handle(ClientboundSeatState m, Supplier<NetworkEvent.Context> ctx) {

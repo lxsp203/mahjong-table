@@ -74,6 +74,9 @@ public final class TableScreen extends Screen {
     }
 
     private static String turnText(ClientboundSeatState state) {
+        if (state.presenting) {
+            return "发牌中…";
+        }
         String seconds = state.remainingTicks >= 0
                 ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
         if (state.tablePhase == Table.Phase.WAITING) {

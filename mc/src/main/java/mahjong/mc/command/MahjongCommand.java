@@ -171,6 +171,12 @@ public final class MahjongCommand {
             ctx.getSource().sendFailure(Component.literal("没找到你的座位"));
             return 0;
         }
+        int wait = ServerTables.readyIn(player);
+        if (wait > 0) {
+            ctx.getSource().sendFailure(Component.literal(
+                    "还在发牌，等 " + ((wait + 19) / 20) + " 秒"));
+            return 0;
+        }
         GameState game = table.game();
         // 响应窗口只有一张牌可选（A6 会校验），所以这里用牌河顶上那张
         if (game != null && game.phase() == GameState.Phase.RESPONSE && type != ActionType.PASS) {
