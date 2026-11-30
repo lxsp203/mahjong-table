@@ -9,6 +9,7 @@ import net.minecraft.core.BlockPos;
 public final class ClientSeatStates {
 
     private static final Map<BlockPos, ClientboundSeatState> STATES = new HashMap<>();
+    private static final Map<BlockPos, Long> UPDATED = new HashMap<>();
     private static BlockPos last;
     private static int version;
 
@@ -17,11 +18,18 @@ public final class ClientSeatStates {
 
     public static void put(ClientboundSeatState state) {
         ClientboundSeatState old = STATES.put(state.table, state);
+        UPDATED.put(state.table, System.currentTimeMillis());
         last = state.table;
         // 倒计时每 0.5 秒都在变，但按钮不变；只让"控制面"变化触发界面重建
         if (old == null || old.controlsDiffer(state)) {
             version++;
         }
+    }
+
+    /** 状态是不是还在更新（离桌后服务端不再发，HUD 要自己消失）。 */
+    public static boolean fresh(BlockPos table, long millis) {
+        Long at = UPDATED.get(table);
+        return at != null && System.currentTimeMillis() - at <= millis;
     }
 
     public static ClientboundSeatState get(BlockPos table) {
@@ -39,6 +47,7 @@ public final class ClientSeatStates {
 
     public static void clear() {
         STATES.clear();
+        UPDATED.clear();
         last = null;
     }
 }
