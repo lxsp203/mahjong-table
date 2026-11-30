@@ -1,0 +1,220 @@
+package mahjong.mc.client;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+
+import mahjong.core.Seat;
+import mahjong.core.Tile;
+import mahjong.game.GameState;
+import mahjong.game.Table;
+import mahjong.mc.net.ClientHands;
+import mahjong.mc.net.ClientSeatStates;
+import mahjong.mc.net.ClientboundSeatState;
+import mahjong.mc.net.ServerboundAction;
+
+/**
+ * D1 的**带光标的输入层**：轮到你时自动弹出，按钮就画在物品栏上方。
+ *
+ * <p>为什么必须有这一层：Minecraft 在没有 Screen 的时候鼠标是被锁住的（用来转视角），
+ * HUD 上的按钮看得见却点不到。这个 Screen 背景透明、不暂停游戏，只负责把鼠标放出来，
+ * 让玩家点手牌/碰杠胡过；点完/超时/不需要你操作时自动关掉。</p>
+ */
+public final class TableInputScreen extends Screen {
+
+    private final BlockPos table;
+    private int lastHandVersion = -1;
+    private int lastStateVersion = -1;
+
+    // 布局（render 用）
+    private int handX;
+    private int handY;
+    private int handW;
+    private int handH = 20;
+    private int actionX;
+    private int actionY;
+    private int actionW;
+    private int actionH = 20;
+    private int panelTop;
+
+    public TableInputScreen(BlockPos table) {
+        super(Component.literal("选牌"));
+        this.table = table;
+    }
+
+    /** 现在是不是需要这个玩家动作（出牌/响应/确认）。 */
+    public static boolean needsInput(ClientboundSeatState state) {
+        if (state == null) {
+            return false;
+        }
+        if (state.tablePhase == Table.Phase.SETTLING) {
+            return !state.confirmed;
+        }
+        return state.waitingSeat == state.seat;
+    }
+
+    /** 同一次"该你动"的签名：状态没变时不重复自动弹。 */
+    public static String signature(ClientboundSeatState state, BlockPos table) {
+        return table.toShortString() + ":" + state.handNumber + ":" + state.seat + ":"
+                + state.tablePhase + ":" + state.waitingSeat + ":" + state.waitingKind + ":"
+                + state.confirmed + ":" + state.options.hashCode();
+    }
+
+    @Override
+    protected void init() {
+        ClientboundSeatState state = ClientSeatStates.get(table);
+        ClientHands.View hand = ClientHands.get(table);
+        lastHandVersion = ClientHands.version();
+        lastStateVersion = ClientSeatStates.version();
+        if (state == null) {
+            return;
+        }
+
+        int n = hand == null ? 0 : hand.kinds().length;
+        int bw = n == 0 ? 18 : Math.max(16, Math.min(40, (this.width - 30) / n - 2));
+        int gap = 2;
+        handW = n * bw + Math.max(0, n - 1) * gap;
+        handX = (this.width - handW) / 2;
+        handY = this.height - 46;
+        boolean canDiscard = state.gamePhase == GameState.Phase.SELF_ACTION
+                && state.hasOption(GameState.ActionType.DISCARD);
+        if (hand != null) {
+            for (int i = 0; i < n; i++) {
+                int kind = hand.kinds()[i];
+                Button b = Button.builder(Component.literal(Tile.name(kind)), btn ->
+                                ServerboundAction.send(table, ServerboundAction.INTENT_GAME,
+                                        GameState.ActionType.DISCARD, kind))
+                        .bounds(handX + i * (bw + gap), handY, bw, handH)
+                        .build();
+                b.active = canDiscard;
+                addRenderableWidget(b);
+            }
+        }
+
+        List<Act> actions = new ArrayList<>();
+        for (GameState.Option o : state.options) {
+            if (o.type != GameState.ActionType.DISCARD) {
+                actions.add(new Act(ServerboundAction.INTENT_GAME, o.type, o.kind, actionLabel(o)));
+            }
+        }
+        if (state.tablePhase == Table.Phase.SETTLING && !state.confirmed) {
+            actions.add(new Act(ServerboundAction.INTENT_CONFIRM, null, -1, "确认下一局"));
+        }
+
+        int aw = 68;
+        int agap = 4;
+        actionW = actions.size() * aw + Math.max(0, actions.size() - 1) * agap;
+        if (actionW > this.width - 24 && !actions.isEmpty()) {
+            aw = Math.max(40, (this.width - 24 - Math.max(0, actions.size() - 1) * agap) / actions.size());
+            actionW = actions.size() * aw + Math.max(0, actions.size() - 1) * agap;
+        }
+        actionX = (this.width - actionW) / 2;
+        actionY = handY - 26;
+        panelTop = actionY - 16;
+
+        int x = actionX;
+        for (Act a : actions) {
+            Button b = Button.builder(Component.literal(a.label), btn ->
+                            ServerboundAction.send(table, a.intent, a.type, a.kind))
+                    .bounds(x, actionY, aw, actionH)
+                    .build();
+            addRenderableWidget(b);
+            x += aw + agap;
+        }
+    }
+
+    @Override
+    public void tick() {
+        ClientboundSeatState state = ClientSeatStates.get(table);
+        if (state == null || !ClientSeatStates.fresh(table, 1500) || !needsInput(state)) {
+            this.onClose();
+            return;
+        }
+        if (ClientHands.version() != lastHandVersion || ClientSeatStates.version() != lastStateVersion) {
+            lastHandVersion = ClientHands.version();
+            lastStateVersion = ClientSeatStates.version();
+            this.clearWidgets();
+            this.init();
+        }
+    }
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        // 故意不画全屏背景：只盖住物品栏上方这一条
+        ClientboundSeatState state = ClientSeatStates.get(table);
+        if (state != null) {
+            int left = Math.min(handX, actionX) - 6;
+            int right = Math.max(handX + handW, actionX + actionW) + 6;
+            g.fill(left, panelTop, right, handY + handH + 4, 0x90000000);
+            g.fill(left, panelTop, right, panelTop + 1, 0x60FFFFFF);
+            String status = statusText(state);
+            if (!status.isEmpty()) {
+                g.drawCenteredString(this.font, status, this.width / 2, panelTop + 2, 0xFFFFFF80);
+            }
+        }
+        super.render(g, mouseX, mouseY, partialTick);
+        g.drawCenteredString(this.font, "Esc 取消（本轮不再自动弹出）", this.width / 2, panelTop - 12, 0x808080);
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics g) {
+        // 透明：3D 牌桌保持可见
+    }
+
+    @Override
+    public void onClose() {
+        ClientboundSeatState state = ClientSeatStates.get(table);
+        if (state != null) {
+            ClientEvents.dismissAuto(signature(state, table));
+        }
+        super.onClose();
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+
+    private record Act(int intent, GameState.ActionType type, int kind, String label) {
+    }
+
+    private static String actionLabel(GameState.Option o) {
+        return switch (o.type) {
+            case WIN -> "胡 " + tileName(o.kind);
+            case PONG -> "碰 " + tileName(o.kind);
+            case KONG_EXPOSED -> "明杠 " + tileName(o.kind);
+            case KONG_CONCEALED -> "暗杠 " + tileName(o.kind);
+            case KONG_ADDED -> "补杠 " + tileName(o.kind);
+            case PASS -> "过";
+            case DISCARD -> "打 " + tileName(o.kind);
+        };
+    }
+
+    private static String tileName(int kind) {
+        return kind < 0 ? "?" : Tile.name(kind);
+    }
+
+    private static String statusText(ClientboundSeatState state) {
+        String seconds = state.remainingTicks >= 0
+                ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
+        if (state.tablePhase == Table.Phase.SETTLING) {
+            return "请确认下一局" + seconds;
+        }
+        if (state.waitingSeat == state.seat) {
+            String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
+            return "轮到你（" + what + "）" + seconds;
+        }
+        if (state.waitingSeat >= 0) {
+            String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
+            return "等 " + Seat.of(state.waitingSeat).label() + " 家 " + what;
+        }
+        return "";
+    }
+}
