@@ -180,6 +180,19 @@ public final class ServerTables {
     private static final java.nio.file.Path MOCK_FLAG = java.nio.file.Path.of(".mock-dev");
     /** 自动补假人（配合 .autoplay-dev 做无人值守验证）：放 .mock-auto 时，登录玩家坐下来后自动补 3 个假人。 */
     private static final java.nio.file.Path MOCK_AUTO_FLAG = java.nio.file.Path.of(".mock-auto");
+    /**
+     * V2 断线重连测试（开发用）：放 {@code .v2-kick} 时，{@code /mahjong vkick} 会把调用者踢下线。
+     *
+     * <p>踢的是**服务端连接**（和掉线一样），客户端会走真正的"连接丢失 → 重连"路径；
+     * 正式服没有这个文件，命令只会报"没开"。</p>
+     */
+    private static final java.nio.file.Path V2_KICK_FLAG = java.nio.file.Path.of(".v2-kick");
+    /** 放 {@code .v2-stop}：服务器每 20 tick 看一次，看到就停服（给自动验收收尾用）。 */
+    private static final java.nio.file.Path V2_STOP_FLAG = java.nio.file.Path.of(".v2-stop");
+    /**
+     * 放 {@code .v2-table}：开服时在 (16,100,16) 放一张 5×5 牌桌（V2 的专用服务器没有"摆桌"的客户端）。
+     */
+    private static final java.nio.file.Path V2_TABLE_FLAG = java.nio.file.Path.of(".v2-table");
     private static int mockSeq;
     private static boolean autoMockDone;
 
@@ -827,6 +840,38 @@ public final class ServerTables {
         return uuid != null && SEATED.containsKey(uuid);
     }
 
+    /** V2 测试开关：服务器工作目录有 {@code .v2-kick} 才允许 {@code /mahjong vkick}。 */
+    public static boolean v2KickEnabled() {
+        return java.nio.file.Files.exists(V2_KICK_FLAG);
+    }
+
+    /**
+     * 开发自测用（V2）：在服务器世界里摆一张 5×5 牌桌。
+     *
+     * <p>专用服务器没有"客户端摆桌"这条路，而 V2 要验的是"坐下 → 被踢 → 重连"，
+     * 所以脚本用 {@code .v2-table} 让服务端自己放一张。</p>
+     */
+    private static void devPlaceTable(ServerLevel level, BlockPos master) {
+        if (TableStore.get(level).get(master) != null) {
+            unregister(level, master);
+        }
+        for (int dx = 0; dx < 5; dx++) {
+            for (int dz = 0; dz < 5; dz++) {
+                level.setBlockAndUpdate(master.offset(dx, 0, dz),
+                        mahjong.mc.registry.ModBlocks.TABLE.get().defaultBlockState()
+                                .setValue(mahjong.mc.block.TableBlock.PART, dx + 5 * dz));
+            }
+        }
+        register(level, master);
+        MahjongMod.LOG.info("[mahjong] .v2-table：在 {} 摆了一张牌桌", master.toShortString());
+    }
+
+    /** V2：把调用者**从服务端踢下线**（和掉线同一条路），客户端会走"连接丢失 → 重连"。 */
+    public static void devVkick(ServerPlayer player) {
+        MahjongMod.LOG.info("[mahjong] V2：主动断开 {}（测试）", player.getName().getString());
+        player.connection.disconnect(Component.literal("V2 测试：服务器主动断开"));
+    }
+
     /** 清掉我这张桌子上的假人（局中不允许）。 */
     public static int mockClear(ServerPlayer caller) {
         TableRef key = SEATED.get(caller.getUUID());
@@ -926,6 +971,9 @@ public final class ServerTables {
     @SubscribeEvent
     public static void onServerStarted(net.minecraftforge.event.server.ServerStartedEvent event) {
         restoreSeats(event.getServer());
+        if (java.nio.file.Files.exists(V2_TABLE_FLAG)) {
+            devPlaceTable(event.getServer().overworld(), new BlockPos(16, 100, 16));
+        }
         if (!java.nio.file.Files.exists(java.nio.file.Path.of(".recipe-check"))) {
             return;
         }
@@ -1048,6 +1096,11 @@ public final class ServerTables {
             return;
         }
         long now = level.getGameTime();
+        if (now % 20 == 0 && java.nio.file.Files.exists(V2_STOP_FLAG)) {
+            MahjongMod.LOG.info("[mahjong] 收到 .v2-stop，停服");
+            level.getServer().halt(false);
+            return;
+        }
         autoSeatAll(level);
         maybeAutoMock(level, now);
         for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {

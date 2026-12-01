@@ -3,6 +3,9 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.8（2026-12-01）**：**V2 真断线重连** —— `autotest-v2.bat`（专用服务端 + 1 客户端）：
+> 坐下 → 第 1 局 RUNNING → `/mahjong vkick` 服务端踢线 → 客户端 4 秒后重连 → 回到东座、牌局还在。
+> 开发钩子 `.v2-kick`（踢线命令开关）/ `.v2-table`（服务端自己摆桌）/ `.v2-stop`（停服）。
 > **v0.5.7（2026-12-01）**：**V3 / V4 真客户端脚本** —— `autotest-v.bat afk|late`：
 > 坐下不动 → 15 秒判离桌 → 退款（PASS）；演示局中坐下 → 排队 → 局末上桌 → 下一局开打（PASS）。
 > 报告 `run\vtest-report.txt`；顺带修掉"窗口失焦时单机世界暂停"导致自动验收卡住的问题。
@@ -100,7 +103,8 @@ autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位
 autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
 autotest-v.bat afk      :: V4：坐下不动 -> 15 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.7.jar）
+autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.8.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -114,6 +118,7 @@ gradlew.bat runClient   :: 起开发客户端
 | `autotest-client.bat` | 显卡 + `run\saves\shotworld` | 自动入座 → 输入层自动弹 → **代码替玩家点按钮**（`AbstractWidget.onClick`，不是发包绕界面）打完一局 |
 | `autotest-v.bat afk` | 同上（真窗口） | **V4**：坐下不动 → 15 秒判离桌 → 钱包退回 → 桌子关闭，报告 `run\vtest-report.txt` |
 | `autotest-v.bat late` | 同上（真窗口） | **V3**：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局真的开打 |
+| `autotest-v2.bat` | 真窗口 + 端口 25565 | **V2**：专用服务端自己摆桌 → 客户端坐下打到第 1 局 → 服务端踢线 → 4 秒后重连 → 回到原座位、牌局还在 |
 
 开发开关（工作目录放文件才生效，正式服不会触发）：
 
@@ -122,7 +127,8 @@ gradlew.bat runClient   :: 起开发客户端
 | `.autotest-dev` | 服务端自动验收剧本（`mc/dev/ServerAutoTest`） |
 | `.click` | 输入层弹出时由代码点第一个可点按钮（`ClientEvents` + `TableInputScreen.devClickFirstActive`） |
 | `.shot` / `.sit` / `.idle` / `.map` | 客户端自动摆桌 / 入座 / 挂机检查 / 平面图截图（`DevAutoShot`） |
-| `.vtest-afk` / `.vtest-late` | V4 / V3 场景（配合 `.shot`；`autotest-v.bat` 自动放） |
+| `.vtest-afk` / `.vtest-late` / `.vtest-reconnect` | V4 / V3 / V2 场景（配合 `.shot`；`autotest-v*.bat` 自动放） |
+| `.v2-kick` / `.v2-table` / `.v2-stop` | V2 专用：允许 `/mahjong vkick` / 开服自己摆桌 / 看到就停服 |
 | `.demo` / `.autoplay-dev` / `.mock-dev` / `.mock-auto` | 演示局 / 自动托管 / 假座位 / 自动补假座位 |
 
 > 依赖缓存复用了 `D:\...mod\gradle-home`（有 1.20.1 的 client.jar 和 mappings）。
@@ -226,4 +232,5 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **D3（v0.5.6）**：座位面板 —— `J` / `M` 入口；入座（`INTENT_SIT`，服务端验桌子 + 8 格）、
   离桌（局中两次点击）；排队仍走局中右键 + `/mahjong info`
 - [x] **V3 / V4（v0.5.7）**：`autotest-v.bat afk|late` 真客户端脚本 —— 超时踢人退款 / 局中排队上桌
-- [ ] V1 四人真钱 / V2 断线重连（需多人服）/ D5 相机 / C1·C4 动画音效
+- [x] **V2（v0.5.8）**：`autotest-v2.bat` —— 专用服务端 + 真客户端，服务端踢线后 4 秒重连回原座位
+- [ ] V1 四人真钱 / D5 相机 / C1·C4 动画音效

@@ -5,7 +5,12 @@ import java.nio.file.Path;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.screens.ConnectScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,12 +22,15 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.item.WalletItem;
+import mahjong.mc.net.ClientSeatStates;
+import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.registry.ModBlocks;
 import mahjong.mc.registry.ModItems;
 import mahjong.mc.server.ServerTables;
@@ -54,14 +62,26 @@ public final class DevAutoShot {
     private static final Path VTEST_AFK = Path.of(".vtest-afk");
     /** V3：演示局打到一半再坐 → 排队 → 局末入座 → 下一局打起来。 */
     private static final Path VTEST_LATE = Path.of(".vtest-late");
+    /** V2：断线重连（**需要专用服务器**，单机退出会重启服务器，走的是 E1）。 */
+    private static final Path VTEST_RECONNECT = Path.of(".vtest-reconnect");
+    /** V2 的重连地址：和 autotest-v.bat 里的服务端端口一致。 */
+    private static final String RECONNECT_ADDR = "127.0.0.1:25565";
     /** V 组的报告（和客户端自动验收的报告分开）。 */
     private static final Path VREPORT = Path.of("vtest-report.txt");
     private static int tick = -1;
-    /** "" = 不是 V 测试；"afk" / "late"。 */
+    /** "" = 不是 V 测试；"afk" / "late" / "reconnect"。 */
     private static String vtest = "";
     /** late 场景：什么时候坐下的（排队起点）。 */
     private static int vtestSatAt = -1;
     private static boolean vtestSat;
+    /** reconnect 场景的状态机。 */
+    private static int reconnectPhase;
+    private static int reconnectAt;
+    private static int disconnectedAt = -1;
+    private static int handBefore;
+    private static String seatBefore = "?";
+    /** 报告只写一次（mc.stop() 之后还会再跑几拍）。 */
+    private static boolean vtestDone;
     /** 入座之后等发牌放完再替你出一张牌（验证 B1.5 的命令链）。 */
     private static int discardAt = -1;
     /** 看到 SETTLING（一局结束）的那一刻；-1 = 还没等到。 */
@@ -80,9 +100,6 @@ public final class DevAutoShot {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            return;
-        }
         if (tick < 0) {
             if (!Files.exists(FLAG)) {
                 return;
@@ -92,13 +109,24 @@ public final class DevAutoShot {
             // 自动验收就永远等不到开局 —— 所以开发钩子打开时强制关掉。
             mc.options.pauseOnLostFocus = false;
             // V 组：一次只跑一个场景（flag 文件的名字就是场景名）
-            vtest = Files.exists(VTEST_AFK) ? "afk" : Files.exists(VTEST_LATE) ? "late" : "";
+            vtest = Files.exists(VTEST_AFK) ? "afk"
+                    : Files.exists(VTEST_LATE) ? "late"
+                    : Files.exists(VTEST_RECONNECT) ? "reconnect" : "";
             if (!vtest.isEmpty()) {
                 MahjongMod.LOG.info("[mahjong] V 测试场景：{}", vtest);
             }
             tick = 0;
         }
         tick++;
+        // V2 断线重连在**专用服务器**上跑：断线期间 level/player 都是 null，
+        // 所以它必须放在下面的 null 检查之前。
+        if ("reconnect".equals(vtest)) {
+            stepReconnect(mc);
+            return;
+        }
+        if (mc.level == null || mc.player == null) {
+            return;
+        }
 
         MinecraftServer server = mc.getSingleplayerServer();
         if (server == null || server.getPlayerList().getPlayers().isEmpty()) {
@@ -239,6 +267,88 @@ public final class DevAutoShot {
     // ------------------------------------------------------------------
 
     /**
+     * V2：真断线重连（专用服务器）。
+     *
+     * <p>流程：坐下 → {@code /mahjong vkick}（服务端真踢）→ 客户端看到连接丢失 →
+     * 3 秒后 {@link ConnectScreen#startConnecting} 重连 → 回到原座位。</p>
+     *
+     * <p><b>为什么必须专用服务器</b>：单机"退出/丢连接"会把 integrated server 一起停掉，
+     * 重连走的是 E1 存档恢复，验不到"60 秒宽限 + 回原座位"这条规则。</p>
+     */
+    private static void stepReconnect(Minecraft mc) {
+        switch (reconnectPhase) {
+            case 0 -> {
+                BlockPos table = ClientSeatStates.latest();
+                ClientboundSeatState st = table == null ? null : ClientSeatStates.get(table);
+                // 要等**牌局真的在打**再踢：卡在筹备期（第 0 局）踢，验的只是"座位还在"，
+                // 验不到 V2 真正的那句"牌局还在"。
+                if (st != null && ClientSeatStates.fresh(table, 2000)
+                        && st.tablePhase == Table.Phase.RUNNING) {
+                    handBefore = st.handNumber;
+                    seatBefore = Seat.of(st.seat).label();
+                    reconnectAt = tick + 100;
+                    reconnectPhase = 1;
+                    MahjongMod.LOG.info("[mahjong] V-reconnect：已坐下（{} 座，第 {} 局在打），5 秒后请求踢线",
+                            seatBefore, handBefore);
+                } else if (tick > 2400) {
+                    writeVReport(mc, "reconnect", false, "2400 tick 还没进牌局（服务端要 .autoplay-dev）");
+                }
+            }
+            case 1 -> {
+                if (tick >= reconnectAt) {
+                    if (mc.getConnection() == null) {
+                        writeVReport(mc, "reconnect", false, "还没坐下就被断开");
+                        return;
+                    }
+                    MahjongMod.LOG.info("[mahjong] V-reconnect：/mahjong vkick");
+                    mc.getConnection().sendCommand("mahjong vkick");
+                    reconnectAt = tick + 200;
+                    reconnectPhase = 2;
+                }
+            }
+            case 2 -> {
+                boolean gone = mc.level == null && mc.getConnection() == null;
+                if (!gone) {
+                    if (tick > reconnectAt) {
+                        writeVReport(mc, "reconnect", false, "踢了 10 秒客户端还没断开");
+                    }
+                    return;
+                }
+                if (disconnectedAt < 0) {
+                    disconnectedAt = tick;
+                    MahjongMod.LOG.info("[mahjong] V-reconnect：客户端已断开，3 秒后重连");
+                }
+                if (tick - disconnectedAt >= 60) {
+                    MahjongMod.LOG.info("[mahjong] V-reconnect：重连 {}", RECONNECT_ADDR);
+                    ServerAddress address = ServerAddress.parseString(RECONNECT_ADDR);
+                    ServerData data = new ServerData("mahjong-v2", RECONNECT_ADDR, false);
+                    ConnectScreen.startConnecting(new TitleScreen(), mc, address, data, false);
+                    reconnectAt = tick + 1200;
+                    reconnectPhase = 3;
+                }
+            }
+            case 3 -> {
+                BlockPos table = ClientSeatStates.latest();
+                ClientboundSeatState st = table == null ? null : ClientSeatStates.get(table);
+                if (st != null && ClientSeatStates.fresh(table, 2000)) {
+                    int waited = Math.max(0, tick - (disconnectedAt < 0 ? tick : disconnectedAt));
+                    boolean sameSeat = Seat.of(st.seat).label().equals(seatBefore);
+                    boolean stillPlaying = st.tablePhase == Table.Phase.RUNNING
+                            && st.handNumber >= handBefore;
+                    writeVReport(mc, "reconnect", sameSeat && stillPlaying,
+                            "断线 " + (waited / 20) + " 秒后重连：回到 " + Seat.of(st.seat).label()
+                                    + " 座，第 " + st.handNumber + " 局（阶段 " + st.tablePhase + "）；"
+                                    + "断线前 " + seatBefore + " 座 / 第 " + handBefore + " 局");
+                } else if (tick > reconnectAt) {
+                    writeVReport(mc, "reconnect", false, "重连后 60 秒还没回到座位");
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    /**
      * V4：坐下之后**什么都不做** → 15 秒出牌超时 → 判离桌 → 托管退回。
      *
      * <p>这是一条只有真客户端才能走的链：超时判定的输入是"人没动作"，
@@ -298,6 +408,10 @@ public final class DevAutoShot {
     }
 
     private static void writeVReport(Minecraft mc, String scenario, boolean ok, String detail) {
+        if (vtestDone) {
+            return;
+        }
+        vtestDone = true;
         String text = "mahjong V 测试（" + scenario + "）\n\n"
                 + detail + "\n"
                 + "RESULT: " + (ok ? "PASS" : "FAIL") + "\n";

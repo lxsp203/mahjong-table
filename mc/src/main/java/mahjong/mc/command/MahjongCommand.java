@@ -117,7 +117,9 @@ public final class MahjongCommand {
                                                 ctx.getArgument("count", Integer.class),
                                                 ctx.getArgument("diamonds", Integer.class))))))
                 .then(Commands.literal("info")
-                        .executes(MahjongCommand::info)));
+                        .executes(MahjongCommand::info))
+                .then(Commands.literal("vkick")
+                        .executes(MahjongCommand::vkick)));
     }
 
     // ------------------------------------------------------------------
@@ -345,6 +347,22 @@ public final class MahjongCommand {
     private static int mockClear(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         return ServerTables.mockClear(player) > 0 ? 1 : 0;
+    }
+
+    /**
+     * 开发用（V2）：把自己**从服务端踢下线**，模拟一次掉线。
+     *
+     * <p>服务器工作目录放 {@code .v2-kick} 才生效；正式服这条命令只会回一句"没开"。
+     * 踢的是真实连接，所以客户端会走"连接丢失 → 重连 → 回原座位"那条完整路径。</p>
+     */
+    private static int vkick(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        if (!ServerTables.v2KickEnabled()) {
+            ctx.getSource().sendFailure(Component.literal("vkick 没开（服务器工作目录放 .v2-kick）"));
+            return 0;
+        }
+        ServerTables.devVkick(player);
+        return 1;
     }
 
     private static Table tableOf(CommandContext<CommandSourceStack> ctx) {
