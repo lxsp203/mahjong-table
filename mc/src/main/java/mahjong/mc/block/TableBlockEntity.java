@@ -21,6 +21,7 @@ import net.minecraftforge.network.PacketDistributor;
 import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
+import mahjong.mc.MahjongMod;
 import mahjong.mc.anim.Animator;
 import mahjong.mc.anim.Frame;
 import mahjong.mc.layout.DealPlan;
@@ -63,6 +64,11 @@ public class TableBlockEntity extends BlockEntity {
     private static final float ROLL_TICKS = DealPlan.ROLL_TICKS;
     /** 手牌包发给多远以内的玩家。 */
     private static final int HAND_RADIUS = 64;
+
+    /** 开发钩子：工作目录放一个 {@code .anim-log}，每秒在日志里打一行动画状态。 */
+    private static final java.nio.file.Path ANIM_LOG =
+            java.nio.file.Path.of(".anim-log");
+    private static long animLogAt;
 
     /** 客户端缓存：**按主块坐标分开**，所以两张桌子互不干扰。 */
     private static final Map<BlockPos, View> VIEWS = new HashMap<>();
@@ -298,6 +304,13 @@ public class TableBlockEntity extends BlockEntity {
             return view.frame;
         }
         view.frame = new Frame(now, view.animator.motions(now), view.animator.hidden(now));
+        if (now - animLogAt >= 1000 && java.nio.file.Files.exists(ANIM_LOG)) {
+            animLogAt = now;
+            MahjongMod.LOG.info("[mahjong] anim：seq={} 飞行中={} 位移建过={} snap={} 牌位={}",
+                    view.animator.lastSeq(), view.frame.motions().size(),
+                    view.animator.built(), view.animator.snaps(),
+                    view.tiles == null ? -1 : view.tiles.size());
+        }
         return view.frame;
     }
 
