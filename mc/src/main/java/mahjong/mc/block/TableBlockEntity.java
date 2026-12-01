@@ -268,16 +268,25 @@ public class TableBlockEntity extends BlockEntity {
             return List.of();
         }
         TableSnapshot snap = snapshotFor();
-        // 每收到一份公开视图，applyView 都会把 tiles 置空 —— 所以"别人打牌（牌河变长）"也会重算。
-        if (view.tiles == null || view.tilesHand != ClientHands.version()) {
+        // 发牌期间墙上的张数每帧都在变（牌一张张飞出去），必须每帧重算；否则整段发牌画的是
+        // "发牌开始那一帧"的牌位 —— 缺口要么一开始就是满的，要么到打第一张才突然出现。
+        boolean dealing = dealTicksOf(view) < DealPlan.TOTAL_TICKS;
+        if (view.tiles == null || dealing || view.tilesHand != ClientHands.version()) {
             view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
-            view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
-                    view.table.dealer().index());
+            if (view.flights == null) {
+                view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
+                        view.table.dealer().index());
+            }
             view.tilesWall = snap.wallRemaining();
             view.tilesSeat = snap.viewerSeat();
             view.tilesHand = ClientHands.version();
-            // C1：牌位重算之后喂给动画器 —— 它拿"上一条带事件的视图的牌位"和这一份做 diff
-            view.animator.update(view.tiles, view.table.animSeq(), view.table.animEvents(), nowMs());
+            if (dealing) {
+                view.animator.rebase(view.tiles);      // 发牌期间的墙变化不算"事件"
+            } else {
+                // C1：牌位重算之后喂给动画器 —— 它拿"上一条带事件的视图的牌位"和这一份做 diff
+                view.animator.update(view.tiles, view.table.animSeq(), view.table.animEvents(),
+                        nowMs());
+            }
         }
         return view.tiles;
     }

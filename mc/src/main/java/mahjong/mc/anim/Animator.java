@@ -56,6 +56,22 @@ public final class Animator {
     }
 
     /**
+     * 把 diff 基准挪到这一份牌位上，<b>不动事件序号</b>。
+     *
+     * <p>发牌动画期间墙上的牌一张张少（每帧都在变），但那是发牌动画自己的事：
+     * 既不播局中动画，也不该让这几十张"墙少掉的牌"混进第一张摸牌的 diff 里 ——
+     * 否则摸牌会从牌墙上一个随便挑的位置起飞。所以发牌期间只把基准跟上。</p>
+     */
+    public void rebase(List<PlacedTile> next) {
+        if (next == null) {
+            return;
+        }
+        tiles = next;
+        baseline = next;
+        active.clear();
+    }
+
+    /**
      * 收到一份新视图。
      *
      * @param next   这一帧的静态布局（{@code Layout.layout(...)} 的结果）
@@ -108,8 +124,10 @@ public final class Animator {
                 continue;
             }
             if (e.type() == GameEvent.Type.HAND_START) {
-                active.clear();                      // 新的一局：把上一局的残余丢掉
-                return;
+                // 新的一局：把上一局的残余丢掉。注意是 continue 不是 return —— 同一条视图里
+                // 事件可能既带 HAND_START 又带"开局第一打"，return 会把后者一起吞掉。
+                active.clear();
+                continue;
             }
             int before = active.size();
             plan(gone, born, e, nowMs);
