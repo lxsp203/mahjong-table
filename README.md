@@ -24,8 +24,11 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.8）
+## 现在能做什么（v0.5.9）
 
+- **牌会飞了（v0.5.9，C1 第一版）**：摸 / 打 / 碰 / 杠不再瞬移 —— 牌从牌墙、手牌带、牌河之间
+  按距离定速飞过去（220–260 ms，落在服务端 6 tick 的一步之内）；坐下之后人钉在座位锚点上，
+  打牌时不会边走边打。手臂和音效还没做
 - 放下 5×5 的牌桌，136 张牌按 §13 的方位摆好，掷骰定开牌墩，发牌动画按真实打法飞
 - **牌局在服务端跑**：牌桌状态按主块坐标存在 `SavedData`，服务端每 0.3 秒一步；两张桌子各打各的，局中强制加载所在区块
 - **能坐下自己打**：右键入座（按你站的一侧认东南西北）、潜行右键离桌；`/mahjong d 1m` 出牌、`pong` / `kong` / `win` / `pass` / `confirm` / `start` / `reset` / `info`
@@ -87,7 +90,7 @@ mc/src/main/java/mahjong/
 cd mc
 test-logic.bat      :: 逻辑层 856 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-driver.bat     :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat       :: 布局 127 + 接缝 3038 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
+test-link.bat       :: 布局 127 + 接缝 3038 + 动画 24 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
 test-layout.bat     :: 只有布局 127 项
 autotest-server.bat :: 服务端自动验收：放桌 + 4 个假座位打三局（含 33b 踢人退款 + E1 往返/重启），~3 分钟，不开窗口
 autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
@@ -169,6 +172,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.9** | 2026-12-01 | **C1 牌动画第一版**：`Table` 事件环 + `animSeq` 随公开视图下发；新纯 Java 包 `mc/anim`（`Animator` 用前后牌位 diff + 事件语义造 `Motion`，背压走 snap）；摸/打/碰/杠有位移；**坐下锁定位置**（`seatAnchor` + 服务端 0.3 格容差 + 客户端清输入）；`AnimTest` 24 项。手臂与音效未做 |
 | **v0.5.8** | 2026-12-01 | **V2 真断线重连**：新增 `autotest-v2.bat`（专用服务端 + 1 客户端）+ `/mahjong vkick`（服务端踢线，`.v2-kick` 才开）+ `.v2-table` / `.v2-stop` 开发钩子。客户端坐下 → 等到第 1 局 RUNNING → 请求踢线 → 3 秒后 `ConnectScreen.startConnecting` 重连 → **回到东座、牌局还在（断线 4 秒）**。V 组只剩 V1（4 个真人） |
 | **v0.5.7** | 2026-12-01 | **V3 / V4 真客户端脚本**：新增 `autotest-v.bat afk\|late` + `DevAutoShot` 的 V 场景 + `run/vtest-report.txt`。`afk`：坐下不动 → 15 秒判离桌 → 钱包退回 576 → 桌子关闭（PASS）；`late`：演示局打到一半坐下 → 排队 400 tick → 局末上桌 → 第 1 局开打（PASS）。顺手修 `.shot` 钩子在窗口失焦时被单机暂停卡住的问题 |
 | **v0.5.6** | 2026-12-01 | **D3 座位面板**：`J` 键（或 `M` 详情「座位」）—— 没坐下有「入座」，坐下显示座位/托管/阶段/在等谁；**局中离桌要点两次**（第二次才发包）。新增 `ServerboundAction.INTENT_SIT`，服务端验"这是桌子 + 8 格以内"；排队仍走右键 + `/mahjong info`。客户端自动验收 20 次点击 PASS（回归） |
@@ -325,7 +329,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | # | 事项 |
 |---|---|
-| C1 | 事件驱动的摸牌 / 打牌 / 碰 / 杠 / 胡 动画（`GameEvent` 已经就绪，替掉现在的快照跳变） |
+| C1 | ✅ **第一版（v0.5.9）**：摸/打/碰/杠有位移（事件驱动、按距离定时长），和牌推倒与流局淡出未做 |
 | C2 | 杠补牌时"另一端让出一张"（`Layout` 要知道补了几个杠） |
 | C4 | 声音（摸打碰杠胡、骰子） |
 
