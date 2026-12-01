@@ -56,19 +56,23 @@ public final class Animator {
     }
 
     /**
-     * 把 diff 基准挪到这一份牌位上，<b>不动事件序号</b>。
+     * 把 diff 基准挪到这一份牌位上，<b>并把事件序号一起吃掉</b>。
      *
      * <p>发牌动画期间墙上的牌一张张少（每帧都在变），但那是发牌动画自己的事：
      * 既不播局中动画，也不该让这几十张"墙少掉的牌"混进第一张摸牌的 diff 里 ——
-     * 否则摸牌会从牌墙上一个随便挑的位置起飞。所以发牌期间只把基准跟上。</p>
+     * 否则摸牌会从牌墙上一个随便挑的位置起飞。</p>
+     *
+     * <p>同时把 {@code seq} 记下来：否则发牌结束后第一条视图会一次带好几条新事件，
+     * 触发 {@link AnimTuning#MAX_NEW_EVENTS} 的 snap —— 发完牌的第一打就被吞掉了。</p>
      */
-    public void rebase(List<PlacedTile> next) {
+    public void rebase(List<PlacedTile> next, long seq) {
         if (next == null) {
             return;
         }
         tiles = next;
         baseline = next;
         active.clear();
+        lastSeq = seq;
     }
 
     /**

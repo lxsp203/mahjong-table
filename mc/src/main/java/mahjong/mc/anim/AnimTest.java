@@ -25,6 +25,7 @@ public final class AnimTest {
         discard();
         pong();
         splitPackets();
+        rebaseConsumesSeq();
         backpressure();
         dealWall();
         System.out.println("动画自检项：" + total + "，失败：" + failed);
@@ -201,6 +202,29 @@ public final class AnimTest {
         an.update(Layout.layout(fullNew), 2, packed(GameEvent.Type.DRAW, 0, 13), 32);
         check(an.motions(33).size() == 1,
                 "另一半到齐后照常播一条（实际 " + an.motions(33).size() + "）");
+    }
+
+    /**
+     * 发牌期间的 rebase：墙一张张少不算事件，但**必须把序号吃掉**，
+     * 否则发完牌的第一打会因为"一次来好几条"被 snap 吞掉。
+     */
+    private static void rebaseConsumesSeq() {
+        System.out.println("[A7] 发牌期间 rebase 要吃掉序号");
+        TableSnapshot beforeDeal = snap(13, 83, hand(13));
+        TableSnapshot afterDeal = snap(14, 82, hand(14));     // 发完牌：手多一张、墙少一张
+        TableSnapshot afterDraw = snap(15, 81, hand(15));     // 发完牌后的第一条事件：又摸一张
+
+        Animator an = new Animator();
+        an.update(Layout.layout(beforeDeal), 1, new int[0], 0);   // 进世界：基线
+        // 发牌：墙每帧在变，序号停在 1（HAND_START）
+        an.rebase(Layout.layout(beforeDeal), 1);
+        an.rebase(Layout.layout(afterDeal), 1);
+
+        // 发牌结束后的第一条事件：序号 2，应该正常播
+        an.update(Layout.layout(afterDraw), 2, packed(GameEvent.Type.DRAW, 0, 14), 100);
+        check(an.motions(101).size() == 1, "发完牌的第一条事件照常播（实际 "
+                + an.motions(101).size() + "）");
+        check(an.snaps() == 0, "没有触发 snap（实际 " + an.snaps() + "）");
     }
 
     /** 背压：首包不播、漏包 snap、一次来太多条 snap。 */

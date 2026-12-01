@@ -281,7 +281,8 @@ public class TableBlockEntity extends BlockEntity {
             view.tilesSeat = snap.viewerSeat();
             view.tilesHand = ClientHands.version();
             if (dealing) {
-                view.animator.rebase(view.tiles);      // 发牌期间的墙变化不算"事件"
+                // 发牌期间的墙变化不算"事件"：只跟基准，并把此刻的事件序号吃掉
+                view.animator.rebase(view.tiles, view.table.animSeq());
             } else {
                 // C1：牌位重算之后喂给动画器 —— 它拿"上一条带事件的视图的牌位"和这一份做 diff
                 view.animator.update(view.tiles, view.table.animSeq(), view.table.animEvents(),
@@ -352,6 +353,23 @@ public class TableBlockEntity extends BlockEntity {
     public float dealTicks(float partialTick) {
         View view = VIEWS.get(masterPos());
         lastDealTicks = view == null ? DealPlan.TOTAL_TICKS : dealTicksOf(view);
+        // 发牌期间 frame() 不会被调用（那一段由发牌动画负责），所以探针也得在这儿打一行，
+        // 否则"墙有没有一张张少"恰恰没有数据。
+        if (view != null && lastDealTicks < DealPlan.TOTAL_TICKS && java.nio.file.Files.exists(ANIM_LOG)) {
+            long now = nowMs();
+            if (now - animLogAt >= 500) {
+                animLogAt = now;
+                int wallTiles = 0;
+                for (PlacedTile t : tilesFor()) {
+                    if (t.zone() == PlacedTile.Zone.WALL) {
+                        wallTiles++;
+                    }
+                }
+                MahjongMod.LOG.info("[mahjong] anim 桌={} 发牌=中 tick={} 墙服务端={} 墙画出={}",
+                        masterPos().toShortString(), String.format("%.1f", lastDealTicks),
+                        view.table.wall(), wallTiles);
+            }
+        }
         return lastDealTicks;
     }
 
