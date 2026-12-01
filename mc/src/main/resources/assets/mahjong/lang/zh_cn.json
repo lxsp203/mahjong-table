@@ -1,7 +1,9 @@
 {
   "block.mahjong.table": "麻将桌",
   "item.mahjong.wallet": "麻将钱包",
+  "item.mahjong.dice": "骰子",
   "itemGroup.mahjong": "麻将",
   "key.mahjong.open_table": "打开麻将桌",
+  "key.mahjong.open_map": "打开平面图",
   "key.categories.mahjong": "麻将"
 }

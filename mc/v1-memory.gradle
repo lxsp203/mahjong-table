@@ -1,11 +1,17 @@
 // V1 联机测试用：把所有 run 任务的堆压小，5 个 JVM 才能塞进这台 16G 的机器。
+// 用法：gradlew runServer -PrunDir=run-server -I v1-memory.gradle --args="--nogui"
+//
+// 这里同时把"人不够、手速不够"的几个时限放宽 —— 规则值不变，只是测试档。
+// 一个人守 4 个客户端时，15 秒的出牌时限根本来不及切窗口。
 allprojects {
     tasks.withType(JavaExec).configureEach {
         maxHeapSize = '512m'
         minHeapSize = '256m'
     }
-    // V1 需要按顺序把 4 个客户端接进来，把筹备期拉长到 180 秒。
     tasks.matching { it.name == 'runServer' }.configureEach {
-        jvmArgs '-Dmahjong.lobbySeconds=180'
+        jvmArgs '-Dmahjong.lobbySeconds=180',      // 筹备期/局间 20s -> 180s（四个人慢慢坐）
+                '-Dmahjong.discardSeconds=120',    // 出牌 15s -> 120s
+                '-Dmahjong.responseSeconds=60',    // 响应 12s -> 60s
+                '-Dmahjong.confirmSeconds=300'     // 局末确认 30s -> 300s
     }
 }

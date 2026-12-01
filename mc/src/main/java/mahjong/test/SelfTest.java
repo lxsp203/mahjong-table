@@ -16,11 +16,13 @@ import mahjong.core.Wall;
 import mahjong.core.WinChecker;
 import mahjong.game.Action;
 import mahjong.game.GameEvent;
+import mahjong.game.DealGate;
 import mahjong.game.GameState;
 import mahjong.game.GameState.ActionType;
 import mahjong.game.GameState.EndReason;
 import mahjong.game.GameState.Option;
 import mahjong.game.GameState.Phase;
+import mahjong.game.SeatView;
 
 /**
  * 离线自检。不依赖 MC / 网络 / UI。
@@ -62,6 +64,8 @@ public final class SelfTest {
         testEarthlyWin();
         testActionReplay();
         testEventStream();
+        testActionValidation();
+        testDealGate();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -90,6 +94,40 @@ public final class SelfTest {
         if (expected != actual) {
             failed++;
             System.out.println("  [X] " + msg + "（期望 " + expected + "，实际 " + actual + "）");
+        }
+    }
+
+    /**
+     * 断言某个调用抛指定类型的异常。
+     *
+     * <p>为什么不只 catch {@code Exception}：畸形输入被拒时的**类型**本身就是约定
+     * （{@code IllegalArgumentException} = 输入不合法，{@code IllegalStateException} = 状态不对）。
+     * 类型错了，上层（命令层 / 网络层）就没法区分"客户端发错了"和"服务器状态坏了"。</p>
+     */
+    private static void expectThrow(Class<? extends RuntimeException> type, Runnable body, String msg) {
+        checks++;
+        try {
+            body.run();
+            failed++;
+            System.out.println("  [X] " + msg + "（没有抛异常）");
+        } catch (RuntimeException ex) {
+            if (!type.isInstance(ex)) {
+                failed++;
+                System.out.println("  [X] " + msg + "（抛的是 " + ex.getClass().getSimpleName()
+                        + "：" + ex.getMessage() + "）");
+            }
+        }
+    }
+
+    /** 断言某个调用**不**抛异常（用于"被拒之后状态仍然自洽"这类）。 */
+    private static void expectNoThrow(Runnable body, String msg) {
+        checks++;
+        try {
+            body.run();
+        } catch (RuntimeException ex) {
+            failed++;
+            System.out.println("  [X] " + msg + "（抛了 " + ex.getClass().getSimpleName()
+                    + "：" + ex.getMessage() + "）");
         }
     }
 
@@ -723,6 +761,22 @@ public final class SelfTest {
             throw new IllegalArgumentException("张数不对");
         }
         return wallWithDraws(new int[][]{east, south, west, north}, new int[0]);
+    }
+
+    /**
+     * 只关心东家起手牌时的夹具：另外三家用一组固定的填充牌。
+     *
+     * <p>填充牌与 {@link #testActionValidation()} 用到的牌叠起来不超过 4 张/种，
+     * 否则 {@code buildWall} 会当场报"牌超额"。</p>
+     */
+    private static GameState gameWithEastHand(int[] east) {
+        if (east.length != 14) {
+            throw new IllegalArgumentException("东家要给 14 张，实际 " + east.length);
+        }
+        int[] south = {12, 13, 14, 21, 22, 23, 29, 30, 31, 32, 33, 3, 5};
+        int[] west = {6, 7, 8, 15, 16, 17, 24, 25, 26, 27, 28, 4, 9};
+        int[] north = {0, 1, 2, 9, 10, 11, 18, 19, 20, 29, 30, 31, 32};
+        return new GameState(Seat.EAST, wallFor(east, south, west, north), false);
     }
 
     // ==================================================================
@@ -1476,5 +1530,150 @@ public final class SelfTest {
             n += g.hand(s).kongCount();
         }
         return n;
+    }
+
+    // ==================================================================
+    // 24. 动作校验：畸形动作不能改坏牌局（P0-A）
+    // ==================================================================
+
+    /**
+     * 背景：{@code ServerboundAction} 把客户端给的 {@code (type, kind)} 直接交给
+     * {@link GameState#act}，而 act 只校验"轮到谁"，不校验这个动作在不在 {@code options()} 里。
+     *
+     * <p>于是暗杠 / 补杠的"先删牌、后抛异常"会把一手牌删残，下一拍 {@code debugCheck()} 发现
+     * 总数不是 136 → 本局作废。**一条畸形包 = 一个"弃局"按钮**（规则 §12 风险 1 的即时版），
+     * 而且还能绕过规则 14 的"放弃补杠"照样收杠款。</p>
+     *
+     * <p>这里钉住的是：<b>非法动作要被拒在"改状态之前"，并且用 IllegalArgumentException。</b></p>
+     */
+    private static void testActionValidation() {
+        System.out.println("[24] 动作校验：畸形动作不能改坏牌局（P0-A）");
+
+        final int five = Tile.of(0, 4);                 // 5万
+        final int[] tail11 = {0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 28};
+        final int[] oneFive = concat(new int[]{five}, new int[]{
+                0, 1, 2, 9, 10, 11, 18, 19, 20, 27, 28, 29, 30});
+
+        // ---- 24.a 手里只有 3 张就暗杠：现在会先删掉 3 张再抛 ----
+        GameState a = gameWithEastHand(concat(new int[]{five, five, five}, tail11));
+        a.start();
+        expectThrow(IllegalArgumentException.class,
+                () -> a.act(Seat.EAST, ActionType.KONG_CONCEALED, five),
+                "24.a 3 张就暗杠 -> IllegalArgumentException");
+        eq(3, a.hand(Seat.EAST).count(five), "24.a 被拒后 5万 还是 3 张");
+        eq(14, a.hand(Seat.EAST).concealedTiles(), "24.a 被拒后手牌仍是 14 张");
+        expectNoThrow(a::debugCheck, "24.a 被拒后不变量仍然成立（总数 136）");
+        check(a.phase() == Phase.SELF_ACTION && a.actor() == Seat.EAST, "24.a 被拒后还轮着东家");
+        eq(0, a.actions().size(), "24.a 被拒的动作不记进 actions");
+
+        // ---- 24.b 手里 1 张、没碰过，却补杠：现在会先删 1 张再抛 ----
+        GameState b = gameWithEastHand(oneFive);
+        b.start();
+        expectThrow(IllegalArgumentException.class,
+                () -> b.act(Seat.EAST, ActionType.KONG_ADDED, five),
+                "24.b 没碰过就补杠 -> IllegalArgumentException");
+        eq(1, b.hand(Seat.EAST).count(five), "24.b 被拒后 5万 还是 1 张");
+        eq(14, b.hand(Seat.EAST).concealedTiles(), "24.b 被拒后手牌仍是 14 张");
+        expectNoThrow(b::debugCheck, "24.b 被拒后不变量仍然成立");
+
+        // ---- 24.c 牌面越界：现在直接 AIOOBE（未捕获） ----
+        GameState c = gameWithEastHand(oneFive);
+        c.start();
+        expectThrow(IllegalArgumentException.class,
+                () -> c.act(Seat.EAST, ActionType.DISCARD, -1),
+                "24.c 出牌 kind = -1 -> IllegalArgumentException");
+        expectThrow(IllegalArgumentException.class,
+                () -> c.act(Seat.EAST, ActionType.DISCARD, 999),
+                "24.c 出牌 kind = 999 -> IllegalArgumentException");
+        eq(14, c.hand(Seat.EAST).concealedTiles(), "24.c 越界出牌后手牌不变");
+
+        // ---- 24.d 已经放弃补杠（规则 14），直接发包还能补 + 收杠款 ----
+        GameState d = gameWithEastHand(oneFive);
+        d.start();
+        Hand dh = d.hand(Seat.EAST);
+        dh.addMeld(Meld.pong(five, Seat.SOUTH));         // 伪造"已经碰过"
+        dh.declineAddedKong(five);                        // 规则 14：永久放弃
+        int before = dh.concealedTiles();
+        expectThrow(IllegalArgumentException.class,
+                () -> d.act(Seat.EAST, ActionType.KONG_ADDED, five),
+                "24.d 放弃过补杠再补 -> IllegalArgumentException");
+        eq(before, dh.concealedTiles(), "24.d 被拒后手牌没少");
+        check(dh.melds().size() == 1 && dh.melds().get(0).type() == Meld.Type.PONG,
+                "24.d 碰没被升级成杠（杠款也不会发生）");
+
+        // ---- 24.e 合法动作不能误伤 ----
+        GameState e = gameWithEastHand(oneFive);
+        e.start();
+        e.act(Seat.EAST, ActionType.DISCARD, Tile.of(2, 0));
+        eq(13, e.hand(Seat.EAST).concealedTiles(), "24.e 合法出牌照旧生效");
+        eq(1, e.actions().size(), "24.e 合法动作记进 actions");
+
+        // ---- 24.g 状态包只给行动者发选项（P0-C） ----
+        GameState gv = gameWithEastHand(oneFive);
+        gv.start();
+        check(SeatView.optionsFor(Seat.EAST.index(), gv).size() > 0, "24.g 行动者拿得到选项");
+        check(SeatView.optionsFor(Seat.SOUTH.index(), gv).isEmpty(), "24.g 非行动者拿不到选项");
+        check(SeatView.optionsFor(Seat.WEST.index(), gv).isEmpty(), "24.g 非行动者拿不到选项（西）");
+        check(SeatView.optionsFor(-1, gv).isEmpty(), "24.g 旁观者拿不到选项");
+        check(SeatView.optionsFor(Seat.EAST.index(), null).isEmpty(), "24.g 没有牌局时为空");
+
+        // ---- 24.f 真出了坏状态，debugCheck 仍然兜得住（这条是护栏，改前改后都该绿） ----
+        GameState f = gameWithEastHand(concat(new int[]{five, five, five}, tail11));
+        f.start();
+        f.setFailFast(false);
+        Hand fh = f.hand(Seat.EAST);
+        fh.remove(five);
+        fh.remove(five);
+        fh.remove(five);                                  // 手工制造"旧 bug 的后果"
+        f.act(Seat.EAST, ActionType.DISCARD, Tile.of(0, 0));
+        check(f.endReason() == EndReason.ABORTED, "24.f 坏状态 -> 本局作废，不是裸奔");
+        check(f.checkFailure() != null, "24.f 作废原因记进了 checkFailure");
+    }
+
+    // ==================================================================
+    // 25. 开牌门：每一局开局都要压住人类动作（P0-D）
+    // ==================================================================
+
+    /**
+     * 背景：发牌门以前是 {@code ServerTables} 里的一行 {@code PRESENT_UNTIL.put(...)}，
+     * 只挂在三条开局路径中的一条（筹备期）上。于是第 2 局、以及 {@code /mahjong start}
+     * 都没有门：HUD 立刻显示"轮到你"，输入层立刻弹出，15 秒计时从发牌开始算。
+     *
+     * <p>这条钉住的是"门"本身：没开局不许说是发牌中；每次开局都重新压满；
+     * 压完立刻放行；<b>连续两局各压一次</b>（旧实现第二局会漏）。</p>
+     */
+    private static void testDealGate() {
+        System.out.println("[25] 开牌门：每一局开局都压住人类动作（P0-D）");
+
+        DealGate gate = new DealGate(126);
+        check(!gate.presenting(0), "25.a 还没开局 -> 不算发牌中");
+        eq(0, gate.remaining(0), "25.a 没开局时不用等");
+
+        gate.onHandStart(1000);
+        check(gate.presenting(1000), "25.b 开局那一刻就在发牌");
+        check(gate.presenting(1125), "25.b 差 1 tick 还在发牌");
+        check(!gate.presenting(1126), "25.b 满了 126 tick 就放行");
+        eq(0, gate.remaining(1126), "25.b 放行后不用等");
+
+        // 第二局：这是旧实现漏掉的那条
+        gate.onHandStart(2000);
+        check(gate.presenting(2001), "25.c 第 2 局开局同样压住");
+        check(!gate.presenting(2126), "25.c 第 2 局也会放行");
+
+        // 计时从门外开始：门外 + 15 秒才是出牌超时（这里只验"门外还在压"）
+        gate.onHandStart(3000);
+        eq(126, gate.remaining(3000), "25.d 一整段都在等");
+        eq(1, gate.remaining(3125), "25.d 剩 1 tick");
+        eq(0, gate.remaining(3126), "25.d 到点");
+
+        // pause = 0 等于关掉这个特性
+        DealGate off = new DealGate(0);
+        off.onHandStart(500);
+        check(!off.presenting(500), "25.e pause=0 -> 不压");
+
+        // 散桌 -> 门复位
+        gate.reset();
+        check(!gate.presenting(3000), "25.f 复位后不再发牌");
+        check(!gate.isArmed(), "25.f 复位后没有开过局");
     }
 }

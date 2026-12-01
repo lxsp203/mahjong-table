@@ -29,7 +29,16 @@ public final class TableScreen extends Screen {
 
     @Override
     protected void init() {
-        // 详情面板没有按钮：操作在 TableHud
+        // 详情的"操作"在 TableHud；这里只放一个入口去 D2 平面图。
+        // （不靠 N 键：Screen 打开时按键不会触发 KeyMapping。）
+        this.addRenderableWidget(net.minecraft.client.gui.components.Button
+                .builder(Component.literal("平面图"), b -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.setScreen(new TableMapScreen(this.table));
+                    }
+                })
+                .bounds(this.width - 76, 8, 68, 18)
+                .build());
     }
 
     @Override
@@ -80,6 +89,9 @@ public final class TableScreen extends Screen {
         String seconds = state.remainingTicks >= 0
                 ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
         if (state.tablePhase == Table.Phase.WAITING) {
+            if (TableInputScreen.needsConfirm(state)) {
+                return "请确认下一局" + seconds;
+            }
             return "筹备中/等人" + seconds;
         }
         if (state.tablePhase == Table.Phase.SETTLING) {

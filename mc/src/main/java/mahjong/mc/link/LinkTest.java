@@ -13,6 +13,7 @@ import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.game.GameState;
 import mahjong.game.GameState.Option;
+import mahjong.game.SeatView;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
@@ -48,6 +49,9 @@ public final class LinkTest {
 
     private static int checks;
     private static int failed;
+    /** [L3]：按座位下发的选项，每步 × 4 个座位。 */
+    private static int viewChecks;
+    private static int viewFailed;
     /** 覆盖率计数：证明"脱敏"那些断言不是空转的。 */
     private static int meldSeen;
     private static int konngSeen;
@@ -70,6 +74,12 @@ public final class LinkTest {
         System.out.println();
         System.out.println("    副露样本：" + meldSeen + " 组（杠 " + konngSeen
                 + " 组，其中藏起来给别人看的 " + hiddenSeen + " 组）");
+        System.out.printf("[L3] 每步 × 4 座位：非行动者不拿选项 —— %d 次检查，失败 %d%n",
+                viewChecks, viewFailed);
+
+        checks += viewChecks;
+        failed += viewFailed;
+
         System.out.println("自检项：" + checks + "，失败：" + failed
                 + "（" + HANDS + " 局 / " + totalSteps + " 步 + 60 局结构统计）");
 
@@ -222,6 +232,7 @@ public final class LinkTest {
 
         g.start();
         report(verifyAll(g), "种子 " + seed + " 开局");
+        verifySeatViews(g, "种子 " + seed + " 开局");
 
         int steps = 0;
         while (g.phase() != GameState.Phase.ENDED) {
@@ -236,6 +247,7 @@ public final class LinkTest {
                 throw new IllegalStateException("一局超过 " + MAX_STEPS + " 步，卡住了：" + g);
             }
             report(verifyAll(g), "种子 " + seed + " 第 " + steps + " 步");
+            verifySeatViews(g, "种子 " + seed + " 第 " + steps + " 步");
         }
 
         String end = g.endReason() == GameState.EndReason.WIN
@@ -251,6 +263,42 @@ public final class LinkTest {
         if (bad != null) {
             failed++;
             System.out.println("  [X] " + tag + "：" + bad);
+        }
+    }
+
+    // ==================================================================
+    // [L3] 按座位下发：非行动者拿不到任何选项
+    // ==================================================================
+
+    /**
+     * D0 的 {@code ClientboundSeatState} 是**按人**下发的，服务端每 0.5 秒给桌上每个人各构造
+     * 一份。如果直接把 {@code game.options()} 塞进去，当前行动者的**整手牌**（SELF_ACTION 时
+     * {@code DISCARD} 选项逐个列出他手里每一种牌）就会发给全桌。
+     *
+     * <p>这条断言在一整局每一步 × 4 个座位上跑：非行动者必须拿到空表，行动者必须拿到非空表。
+     * 它守的是"看不见"，和 {@code GameState.allowsSelfAction} 守的"做不出"是两道独立的闸。</p>
+     */
+    private static void verifySeatViews(GameState g, String tag) {
+        Seat actor = g.actor();
+        for (Seat v : Seat.values()) {
+            viewChecks++;
+            List<Option> got = SeatView.optionsFor(v.index(), g);
+            if (v == actor) {
+                if (got.isEmpty()) {
+                    viewFailed++;
+                    System.out.println("  [X] " + tag + "：行动者 " + v + " 收到空选项");
+                }
+            } else if (!got.isEmpty()) {
+                viewFailed++;
+                System.out.println("  [X] " + tag + "：非行动者 " + v + " 收到了 " + got.size()
+                        + " 个选项（" + got + "）← 手牌泄漏");
+            }
+        }
+        // 旁观者永远什么都没有
+        viewChecks++;
+        if (!SeatView.optionsFor(-1, g).isEmpty()) {
+            viewFailed++;
+            System.out.println("  [X] " + tag + "：旁观者收到了选项");
         }
     }
 

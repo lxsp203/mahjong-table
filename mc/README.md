@@ -3,6 +3,8 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.1（2026-11-30 夜）**：P0-a 五条 —— 动作校验 / options 只发当事人 / 局间入座重新确认 /
+> 钱包写直达 / 发牌门收敛到 `beginHand()`；自检 369→643、接缝 508→3038。
 > **v0.5.0（2026-11-30）**：P0 资金/桌子安全 + D0/D1（HUD + 透明输入层 + `M` 详情）；
 > 开牌阶段（骰子+发牌）服务端禁止动作。V1 四人真钱未通过（16G 内存）。
 > **v0.3.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
@@ -14,7 +16,7 @@ mc/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
 │   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 三套自检（369 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 四套自检（643 项，test-logic.bat 跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -60,13 +62,13 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 369 项，零 MC 依赖（故意不带 Forge classpath）
-test-link.bat           :: 接缝自检：布局 111 项 + 一整局 498 步 × 8 条不变量 + 60 局结构统计（508 项）
+test-logic.bat          :: 逻辑层自检 643 项，零 MC 依赖（故意不带 Forge classpath）
+test-link.bat           :: 接缝自检：布局 111 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）
 test-layout.bat         :: 只有布局 111 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.0.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.1.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -154,4 +156,9 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
   离线不开局 / `/mahjong info` 托管+队列+倒计时 / `kong dark|add` / 15 秒 / 演示局与自动托管隔离 / `start`·`reset` 需 OP
 - [x] **D0/D1**：`ServerboundAction` + `ClientboundSeatState`；手牌/动作常驻 HUD；
   轮到你时自动弹透明输入层（露出鼠标）；`M` 详情；发牌动画放完前禁止人类动作
-- [ ] 验证输入层点击 / V1 四人真钱 / D2 平面图 / E1 持久化
+- [x] **P0-a（v0.5.1）**：动作校验（`allowsSelfAction`）/ options 只发当事人（`SeatView`）/
+  局间入座重新确认 / 钱包写直达 + `economy.Wallet` 模型 / 发牌门收敛到 `beginHand()`（`DealGate`）
+- [x] **D2（2026-12-01）**：`N` 键平面图 —— 四家张数/牌河/副露/牌墙/骰子/轮次，
+  自己那侧永远在下方；牌面直接 blit 图集，不新增网络包（[截图](docs/ui-d2-map.png)）
+- [x] **入口（2026-12-01）**：骰子物品 + 石匠交易（2 绿宝石）+ 桌子配方（1 骰子 + 4 木板）+ 钱包配方（4 皮革）
+- [ ] 验证输入层点击 / V1 四人真钱 / D4 结算面板 / E1 持久化

@@ -22,6 +22,7 @@ public final class ModCreativeTabs {
                     .displayItems((params, output) -> {
                         output.accept(ModBlocks.TABLE_ITEM.get());
                         output.accept(ModItems.WALLET.get());
+                        output.accept(ModItems.DICE.get());
                     })
                     .build());
 

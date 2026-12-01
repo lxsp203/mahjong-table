@@ -395,6 +395,13 @@ public final class GameState {
         if (seat != turn) {
             throw new IllegalStateException("还没轮到 " + seat + "，当前是 " + turn);
         }
+        // 客户端给的 (type, kind) 是不可信的：越界、或者不在 options() 里，就在这里拒掉。
+        // 以前没有这一道，doKongConcealed / doKongAdded 会"先删牌、后抛异常"，把一手牌删残，
+        // 下一拍 debugCheck 发现总数不对就把本局作废 —— 一条畸形包等于一个"弃局"按钮。
+        if (!allowsSelfAction(type, kind)) {
+            throw new IllegalArgumentException("现在不能执行 " + type
+                    + (kind >= 0 && kind < Tile.KIND_COUNT ? "：" + Tile.name(kind) : ""));
+        }
         switch (type) {
             case DISCARD:
                 doDiscard(seat, kind);
@@ -412,6 +419,38 @@ public final class GameState {
                 throw new IllegalArgumentException("自己回合不能执行 " + type);
         }
         checkAfterAction();
+    }
+
+    /**
+     * 这个座位现在能不能做这个动作 —— 与 {@link #options()} **同一份语义**，但便宜得多。
+     *
+     * <p>两条必须同时成立：一是"规则允许"（有这张牌、听牌、能杠、没放弃过），二是"界面上
+     * 会给你这个选项"。{@link #act} 在改任何状态之前先问这一句，非法动作就只抛异常、
+     * 不留下半成品状态。</p>
+     *
+     * <p>注意 {@code WIN} 不校验 {@code kind}：自摸的牌面由服务端自己从
+     * {@code lastDrawnKind} 取，命令层传的是 -1。</p>
+     */
+    public boolean allowsSelfAction(ActionType type, int kind) {
+        if (type == null || phase != Phase.SELF_ACTION) {
+            return false;
+        }
+        Hand h = hands[turn.index()];
+        switch (type) {
+            case DISCARD:
+                return kind >= 0 && kind < Tile.KIND_COUNT && h.count(kind) > 0;
+            case WIN:
+                return !mustDiscardOnly && WinChecker.isWinning(h);
+            case KONG_CONCEALED:
+                return !mustDiscardOnly && kind >= 0 && kind < Tile.KIND_COUNT
+                        && h.canKongConcealed(kind);
+            case KONG_ADDED:
+                return !mustDiscardOnly && kind >= 0 && kind < Tile.KIND_COUNT
+                        && h.canKongAdded(kind);
+            default:
+                // PONG / KONG_EXPOSED / PASS 只在响应窗口里发生，走 respond()。
+                return false;
+        }
     }
 
     /** 响应窗口：过。 */

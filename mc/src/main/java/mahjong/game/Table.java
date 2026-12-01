@@ -152,6 +152,9 @@ public final class Table {
             throw new IllegalStateException(seat + " 已有人");
         }
         seats[seat.index()] = player;
+        // 新坐下的人一律"未确认下一局"（规则 31）。这一行以前没有，于是局间顶掉人机 / 坐进
+        // 空座的人会继承上一位的 confirmed=true，下一局在他没点确认的情况下就开了（33d）。
+        confirmed[seat.index()] = false;
         // 只把「已关闭」的桌子重新打开。不要无条件打回 WAITING ——
         // 那会让 SETTLING（等全员确认）被一个入座动作跳过（A4，违反规则 31）。
         if (phase == Phase.CLOSED) {
@@ -569,9 +572,15 @@ public final class Table {
         return confirmed[seat.index()];
     }
 
-    /** 超时未确认 -> 视为离桌，补人机（规则 33b）。 */
+    /**
+     * 超时未确认 -> 视为离桌，补人机（规则 33b）。
+     *
+     * <p><b>SETTLING 和 WAITING 都要能用</b>：一次超时被判离桌之后，剩下的全是人机，
+     * 桌子会短暂进入 {@code WAITING}；这时重新坐进来的人同样是"未确认"，也要能被 33b 兜住，
+     * 否则那 20 秒筹备期会一直重试、永远开不了局（2026-12-01 实机踩到）。</p>
+     */
     public void timeoutConfirm() {
-        if (phase != Phase.SETTLING) {
+        if (phase != Phase.SETTLING && phase != Phase.WAITING) {
             return;
         }
         List<Seat> leaving = new ArrayList<>();
@@ -769,7 +778,11 @@ public final class Table {
         }
         scoreLocked = false;
         checkFailure = null;
-        // 演示局不算"上一局"：真人没打过这局，不该被要求点确认（规则 31）
+        // 演示局不算"上一局"：真人没打过这局，不该被要求点确认（规则 31）。
+        // 所以局号和庄家一起退回"刚放下来"的状态 —— 否则真人桌会从"演示的第 N 局"接着数，
+        // 而且 handNumber > 0 会让第一局卡在"还有真人没确认"上。
+        handNumber = 0;
+        dealer = Seat.EAST;
         for (int i = 0; i < 4; i++) {
             confirmed[i] = true;
         }

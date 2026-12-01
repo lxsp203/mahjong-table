@@ -1,6 +1,7 @@
 package mahjong.mc.command;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -105,6 +106,16 @@ public final class MahjongCommand {
                         .executes(MahjongCommand::reset))
                 .then(Commands.literal("leave")
                         .executes(MahjongCommand::leave))
+                .then(Commands.literal("mock")
+                        .requires(source -> source.hasPermission(2))
+                        .executes(ctx -> mock(ctx, 3, 100))
+                        .then(Commands.literal("clear").executes(MahjongCommand::mockClear))
+                        .then(Commands.argument("count", IntegerArgumentType.integer(0, 3))
+                                .executes(ctx -> mock(ctx, ctx.getArgument("count", Integer.class), 100))
+                                .then(Commands.argument("diamonds", IntegerArgumentType.integer(4, 576))
+                                        .executes(ctx -> mock(ctx,
+                                                ctx.getArgument("count", Integer.class),
+                                                ctx.getArgument("diamonds", Integer.class))))))
                 .then(Commands.literal("info")
                         .executes(MahjongCommand::info)));
     }
@@ -315,6 +326,25 @@ public final class MahjongCommand {
         ServerPlayer player = ctx.getSource().getPlayerOrException();
         ServerTables.leaveByCommand(player);
         return 1;
+    }
+
+    /**
+     * `/mahjong mock [count] [diamonds]`：给自己这张桌子补假座位（**只在开发者服务器生效**）。
+     *
+     * <p>为什么要它：真钱桌要求 4 个真人（规则 41），但"真人"只是
+     * {@code human=true} + 余额 ≥ 4 —— 不要求真有连接。一台机器也能把真钱桌跑通：
+     * 自己坐一家，另外三家由假座位补上、AI 代打，押注/结算/退款走的是同一段代码。</p>
+     */
+    private static int mock(CommandContext<CommandSourceStack> ctx, int count, int diamonds)
+            throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        return ServerTables.mockSeat(player, count, diamonds) > 0 ? 1 : 0;
+    }
+
+    /** `/mahjong mock clear`：清掉自己这张桌子上的假座位。 */
+    private static int mockClear(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        ServerPlayer player = ctx.getSource().getPlayerOrException();
+        return ServerTables.mockClear(player) > 0 ? 1 : 0;
     }
 
     private static Table tableOf(CommandContext<CommandSourceStack> ctx) {

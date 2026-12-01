@@ -73,6 +73,16 @@ public final class ClientEvents {
             return;
         }
 
+        // N：平面图（D2）。任何时候都能看 —— 它只读公开视图 + 自己那份手牌，不需要"该你动"
+        while (ClientSetup.OPEN_MAP.consumeClick()) {
+            BlockPos mapTable = ClientSeatStates.latest();
+            if (mapTable != null) {
+                mc.setScreen(new TableMapScreen(mapTable));
+            }
+        }
+        if (mc.screen != null) {
+            return;
+        }
         // 轮到你时自动弹输入层（每次"该你动"只弹一次）
         BlockPos table = ClientSeatStates.latest();
         if (table == null || !ClientSeatStates.fresh(table, 1500)) {

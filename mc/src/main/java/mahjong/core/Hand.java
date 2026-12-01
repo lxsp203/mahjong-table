@@ -43,6 +43,9 @@ public final class Hand {
     }
 
     public void add(int kind) {
+        if (kind < 0 || kind >= Tile.KIND_COUNT) {
+            throw new IllegalArgumentException("牌面越界：" + kind);
+        }
         if (counts[kind] >= 4) {
             throw new IllegalStateException("同一张牌超过 4 张：" + Tile.name(kind));
         }
@@ -50,6 +53,9 @@ public final class Hand {
     }
 
     public void remove(int kind) {
+        if (kind < 0 || kind >= Tile.KIND_COUNT) {
+            throw new IllegalArgumentException("牌面越界：" + kind);
+        }
         if (counts[kind] <= 0) {
             throw new IllegalStateException("手里没有这张牌：" + Tile.name(kind));
         }
@@ -144,12 +150,24 @@ public final class Hand {
         List<Integer> out = new ArrayList<>();
         for (Meld m : melds) {
             int kind = m.tileKind();
-            if (m.type() == Meld.Type.PONG && counts[kind] >= 1
-                    && !declinedAddedKongs.contains(kind)) {
+            if (m.type() == Meld.Type.PONG && canKongAdded(kind)) {
                 out.add(kind);
             }
         }
         return out;
+    }
+
+    /**
+     * 这一种牌现在能不能补杠：已碰过 + 手里还有第 4 张 + 没在规则 14 下放弃过。
+     *
+     * <p>{@link #addedKongCandidates()} 与 {@code GameState} 的动作校验共用这一份判断 ——
+     * "界面上不给你点"和"服务端拒绝你"必须是同一条规则。</p>
+     */
+    public boolean canKongAdded(int kind) {
+        return kind >= 0 && kind < Tile.KIND_COUNT
+                && counts[kind] >= 1
+                && hasPong(kind)
+                && !declinedAddedKongs.contains(kind);
     }
 
     /** 规则 14：本回合放弃了这张碰的补杠，之后永久不再提供。 */

@@ -24,12 +24,17 @@ public final class ClientSetup {
     public static final KeyMapping OPEN_TABLE = new KeyMapping(
             "key.mahjong.open_table", GLFW.GLFW_KEY_M, "key.categories.mahjong");
 
+    /** D2：打开平面图（俯视图）的快捷键。 */
+    public static final KeyMapping OPEN_MAP = new KeyMapping(
+            "key.mahjong.open_map", GLFW.GLFW_KEY_N, "key.categories.mahjong");
+
     private ClientSetup() {
     }
 
     @SubscribeEvent
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(OPEN_TABLE);
+        event.register(OPEN_MAP);
     }
 
     @SubscribeEvent

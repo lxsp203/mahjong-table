@@ -44,6 +44,8 @@ public final class TableTest {
         testTimeouts();
         testRebind();
         testAutoAct();
+        testSitNeedsConfirm();
+        testWaitingNeedsConfirm();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -298,6 +300,9 @@ public final class TableTest {
         eq(target.ordinal(), t.seatOf(leaving.id).ordinal(), "坐回原座位");
         eq(4, t.humanCount(), "又满 4 真人");
 
+        // 33d 的"坐回"也属于"新坐下"：规则 31 要求他自己确认一次（P0-B）
+        check(!t.isConfirmed(target), "坐回后未确认");
+        t.confirm(leaving.id);
         t.startHand();
         eq(Table.Mode.SCORE.ordinal(), t.mode().ordinal(), "仍然是无货币（单向锁定）");
         check(!t.isMoneyHand(), "不再收真钱");
@@ -675,5 +680,124 @@ public final class TableTest {
 
         java.util.UUID other = java.util.UUID.randomUUID();
         check(t.seatOf(other) == null, "别人的 UUID 认不到座位");
+    }
+
+    // ==================================================================
+    // 19. 局间入座必须重新确认（规则 31 / 33d）
+    // ==================================================================
+
+    /**
+     * 背景：{@code afterHand()} 把**人机座位**的 confirmed 置为 true；{@code leave()} 又会把
+     * 空出来的座位置 true。局间坐进这两种座位的人如果继承了这个 true，
+     * {@code allConfirmed()} 立刻成立 —— 下一局在他没点确认的情况下就开了。
+     *
+     * <p>规则 31 说"下一局需手动确认"，33d 说"局间坐回"，两者合起来的含义是：
+     * <b>只要你是新坐下的，就得自己点一下确认。</b></p>
+     */
+    private static void testSitNeedsConfirm() {
+        System.out.println("[T19] 局间入座必须重新确认（规则 31 / 33d）");
+
+        java.util.UUID ua = java.util.UUID.randomUUID();
+        java.util.UUID ub = java.util.UUID.randomUUID();
+        java.util.UUID uc = java.util.UUID.randomUUID();
+        java.util.UUID ud = java.util.UUID.randomUUID();      // 顶掉人机的
+        java.util.UUID ue = java.util.UUID.randomUUID();      // 坐进空座的
+
+        Table t = new Table(9090L);
+        t.sit(new Table.Player(1, ua, "A", true, 100), Seat.EAST);
+        t.sit(new Table.Player(2, ub, "B", true, 100), Seat.SOUTH);
+        t.sit(new Table.Player(3, uc, "C", true, 100), Seat.WEST);
+        t.startHand();                                        // 北家补人机
+        playOut(t);
+        check(t.phase() == Table.Phase.SETTLING, "一局打完进入局末（" + t.phase() + "）");
+        check(!t.allConfirmed(), "刚打完时真人还没确认");
+
+        t.leave(ua);                                          // 东家空出来
+        // 其余两位先确认 —— 这样"能不能开局"就只取决于新坐下的那两位
+        t.confirm(ub);
+        t.confirm(uc);
+        check(t.allConfirmed(), "只剩人机和空座时，allConfirmed 成立（局间状态的起点）");
+
+        // ---- T19.a 坐进空座 ----
+        t.sit(new Table.Player(4, ue, "E", true, 100), Seat.EAST);
+        check(!t.isConfirmed(Seat.EAST), "T19.a 坐进空座 -> 未确认");
+
+        // ---- T19.d 顶掉人机 ----
+        t.sit(new Table.Player(5, ud, "D", true, 100), Seat.NORTH);
+        check(!t.isConfirmed(Seat.NORTH), "T19.d 顶掉人机坐下 -> 未确认");
+
+        // ---- T19.b 有人没确认 -> 不能开局（改前：新人继承 true，这里会直接开） ----
+        boolean threw = false;
+        try {
+            t.startHand();
+        } catch (IllegalStateException ex) {
+            threw = true;
+        }
+        check(threw, "T19.b 有人没确认 -> startHand 拒绝（规则 31）");
+
+        // ---- T19.c 全员确认后能开，而且新坐下的两个人真的在局里 ----
+        t.confirm(ue);
+        t.confirm(ud);
+        check(t.allConfirmed(), "T19.c 四人都确认了");
+
+        boolean started = false;
+        try {
+            t.startHand();
+            started = true;
+        } catch (IllegalStateException ex) {
+            // 走到这里说明 T19.b 那一步已经错误地开过局了
+        }
+        check(started, "T19.c 全员确认后能开下一局");
+        check(t.phase() == Table.Phase.RUNNING, "T19.c 牌局跑起来了");
+        check(t.player(Seat.EAST) != null && ue.equals(t.player(Seat.EAST).uuid),
+                "T19.c 坐进空座的那位在局里");
+        check(t.player(Seat.NORTH) != null && ud.equals(t.player(Seat.NORTH).uuid),
+                "T19.c 顶掉人机的那位在局里");
+    }
+
+    // ==================================================================
+    // 20. 局末重坐：WAITING 阶段也要确认，且 33b 兜得住
+    // ==================================================================
+
+    /**
+     * 实机场景（2026-12-01）：1 真人 + 3 人机，被出牌超时踢掉 → 桌子没人了 → 关闭；
+     * 重新坐下 → 桌子回到 {@code WAITING}，但局号还是 1、本人未确认。
+     * 这时 {@code startHand()} 会拒绝，而驱动层每 20 秒重试一次 —— **永远是 20 秒倒计时，
+     * 永远开不了局**。表现就是"输入 /mahjong start 之后一直让我等 20 秒"。
+     *
+     * <p>这里钉两件事：① 未确认就不能开局；② {@link Table#timeoutConfirm()} 在 WAITING
+     * 阶段同样有效（否则那 20 秒会无限重试）。</p>
+     */
+    private static void testWaitingNeedsConfirm() {
+        System.out.println("[T20] 局末重坐：WAITING 阶段也要确认（33b 兜底）");
+
+        java.util.UUID ua = java.util.UUID.randomUUID();
+        Table t = new Table(777L);
+        t.sit(new Table.Player(1, ua, "A", true, 128), Seat.EAST);
+        t.startHand();                                        // 3 个人机
+        playOut(t);
+        check(t.phase() == Table.Phase.SETTLING, "一局打完进入局末（" + t.phase() + "）");
+        eq(1, t.handNumber(), "局号 1");
+
+        t.leave(ua);                                          // 唯一的真人走了
+        eq(Table.Phase.CLOSED.ordinal(), t.phase().ordinal(), "没有真人了，桌子关闭");
+
+        t.sit(new Table.Player(2, ua, "A", true, 128), Seat.EAST);
+        eq(Table.Phase.WAITING.ordinal(), t.phase().ordinal(), "重坐后回到等待开局");
+        check(!t.isConfirmed(Seat.EAST), "重坐的人未确认");
+
+        boolean threw = false;
+        try {
+            t.startHand();
+        } catch (IllegalStateException ex) {
+            threw = true;
+        }
+        check(threw, "未确认 -> startHand 拒绝（这就是 20 秒循环的根）");
+
+        t.timeoutConfirm();                                   // 33b：WAITING 阶段也兜得住
+        java.util.List<Table.Player> kicked = t.takeKicked();
+        eq(1, kicked.size(), "超时未确认 -> 判离桌");
+        eq(128, kicked.get(0).wallet, "托管额度跟着人走，交给驱动方退款");
+        eq(Table.Phase.CLOSED.ordinal(), t.phase().ordinal(), "人都走了，桌子关闭");
     }
 }

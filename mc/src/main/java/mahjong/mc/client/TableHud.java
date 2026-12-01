@@ -69,7 +69,7 @@ public final class TableHud {
                 actions.add(o);
             }
         }
-        boolean confirm = state.tablePhase == Table.Phase.SETTLING && !state.confirmed;
+        boolean confirm = TableInputScreen.needsConfirm(state);
 
         int handH = 18;
         int handY = sh - 44;
@@ -160,6 +160,9 @@ public final class TableHud {
         String seconds = state.remainingTicks >= 0
                 ? " " + ((state.remainingTicks + 19) / 20) + "s" : "";
         if (state.tablePhase == Table.Phase.WAITING) {
+            if (TableInputScreen.needsConfirm(state)) {
+                return "请确认下一局（M 操作）" + seconds;
+            }
             return "筹备中" + seconds;
         }
         if (state.tablePhase == Table.Phase.SETTLING) {
@@ -167,7 +170,7 @@ public final class TableHud {
         }
         if (state.waitingSeat == state.seat) {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
-            return "轮到你（" + what + "）" + seconds + " · M 操作";
+            return "轮到你（" + what + "）" + seconds + " · M 操作 · N 平面图";
         }
         if (state.waitingSeat >= 0) {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";

@@ -44,6 +44,8 @@ public final class DevAutoShot {
     private static final Path SIT_FLAG = Path.of(".sit");
     /** run/.idle：入座后什么都不做，验证 B1.6 的出牌超时（15 秒判离桌 + 退钱）。 */
     private static final Path IDLE_FLAG = Path.of(".idle");
+    /** run/.map：D2 平面图截图（配合 .shot）。 */
+    private static final Path MAP_FLAG = Path.of(".map");
     private static int tick = -1;
     /** 入座之后等发牌放完再替你出一张牌（验证 B1.5 的命令链）。 */
     private static int discardAt = -1;
@@ -82,7 +84,7 @@ public final class DevAutoShot {
             // 开发钩子：给玩家一个装了 100 钻的钱包，然后"右键"桌子入座一次
             devSit(server);
             if (Files.exists(SIT_FLAG)) {
-                discardAt = tick + 170;
+                discardAt = 600;
             }
         } else if (tick == 600 && Files.exists(IDLE_FLAG)) {
             devIdleCheck(server);
@@ -98,6 +100,12 @@ public final class DevAutoShot {
         } else if (tick == 200) {
             // 牌局刚走了几步
             shot(mc, "seat");
+        } else if (tick == 780 && Files.exists(MAP_FLAG)) {
+            // D2：平面图截图（需要 .shot + .map）。等牌局真打起来再拍，否则全是牌背。
+            mc.setScreen(new TableMapScreen(new BlockPos(-2, 100, -2)));
+        } else if (tick == 792 && Files.exists(MAP_FLAG)) {
+            shot(mc, "map");
+            mc.setScreen(null);
         } else if (tick == 330) {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");

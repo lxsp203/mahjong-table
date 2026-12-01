@@ -52,10 +52,25 @@ public final class TableInputScreen extends Screen {
         if (state == null || state.presenting) {
             return false;
         }
-        if (state.tablePhase == Table.Phase.SETTLING) {
-            return !state.confirmed;
+        if (needsConfirm(state)) {
+            return true;
         }
         return state.waitingSeat == state.seat;
+    }
+
+    /**
+     * 是不是在等他点「确认下一局」。
+     *
+     * <p>两种时候会发生：局末结算（SETTLING），以及<b>局末之后重新坐下</b>（WAITING 且局号 > 0）。
+     * 后者以前不给按钮，于是那个人只能干等，驱动层每 20 秒重试一次、永远开不了局
+     * （2026-12-01 实机踩到的"输入 start 一直等 20 秒"）。</p>
+     */
+    public static boolean needsConfirm(ClientboundSeatState state) {
+        if (state == null || state.confirmed) {
+            return false;
+        }
+        return state.tablePhase == Table.Phase.SETTLING
+                || (state.tablePhase == Table.Phase.WAITING && state.handNumber > 0);
     }
 
     /** 同一次"该你动"的签名：状态没变时不重复自动弹。 */
@@ -102,7 +117,7 @@ public final class TableInputScreen extends Screen {
                 actions.add(new Act(ServerboundAction.INTENT_GAME, o.type, o.kind, actionLabel(o)));
             }
         }
-        if (state.tablePhase == Table.Phase.SETTLING && !state.confirmed) {
+        if (needsConfirm(state)) {
             actions.add(new Act(ServerboundAction.INTENT_CONFIRM, null, -1, "确认下一局"));
         }
 
@@ -207,8 +222,13 @@ public final class TableInputScreen extends Screen {
         }
         String seconds = state.remainingTicks >= 0
                 ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
-        if (state.tablePhase == Table.Phase.SETTLING) {
-            return "请确认下一局" + seconds;
+        if (Table.Phase.SETTLING == state.tablePhase || Table.Phase.WAITING == state.tablePhase) {
+            if (needsConfirm(state)) {
+                return "请确认下一局" + seconds;
+            }
+        }
+        if (state.tablePhase == Table.Phase.WAITING) {
+            return "筹备中" + seconds;
         }
         if (state.waitingSeat == state.seat) {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
