@@ -306,10 +306,23 @@ public class TableBlockEntity extends BlockEntity {
         view.frame = new Frame(now, view.animator.motions(now), view.animator.hidden(now));
         if (now - animLogAt >= 1000 && java.nio.file.Files.exists(ANIM_LOG)) {
             animLogAt = now;
-            MahjongMod.LOG.info("[mahjong] anim：seq={} 飞行中={} 位移建过={} snap={} 牌位={}",
-                    view.animator.lastSeq(), view.frame.motions().size(),
-                    view.animator.built(), view.animator.snaps(),
-                    view.tiles == null ? -1 : view.tiles.size());
+            int wallTiles = 0;
+            int handTiles = 0;
+            for (PlacedTile t : view.tiles) {
+                if (t.zone() == PlacedTile.Zone.WALL) {
+                    wallTiles++;
+                } else if (t.zone() == PlacedTile.Zone.HAND) {
+                    handTiles++;
+                }
+            }
+            float dt = dealTicksOf(view);
+            MahjongMod.LOG.info(
+                    "[mahjong] anim 桌={} 发牌={} tick={} 墙服务端={} 墙画出={} 手画出={} 牌位={}"
+                            + " seq={} 飞行={} 建过={} snap={}",
+                    masterPos().toShortString(), dt < DealPlan.TOTAL_TICKS ? "中" : "完",
+                    String.format("%.1f", dt), view.table.wall(), wallTiles, handTiles,
+                    view.tiles.size(), view.animator.lastSeq(), view.frame.motions().size(),
+                    view.animator.built(), view.animator.snaps());
         }
         return view.frame;
     }
