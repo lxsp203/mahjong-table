@@ -10,6 +10,8 @@ import net.minecraftforge.network.NetworkEvent;
 
 import mahjong.game.GameState;
 import mahjong.game.Table;
+import mahjong.mc.block.TableBlock;
+import mahjong.mc.registry.ModBlocks;
 import mahjong.mc.server.ServerTables;
 
 /**
@@ -23,6 +25,8 @@ public final class ServerboundAction {
     public static final int INTENT_GAME = 0;
     public static final int INTENT_CONFIRM = 1;
     public static final int INTENT_LEAVE = 2;
+    /** D3：界面点「入座」。 */
+    public static final int INTENT_SIT = 3;
 
     public final BlockPos table;
     public final int intent;
@@ -69,8 +73,36 @@ public final class ServerboundAction {
         context.setPacketHandled(true);
     }
 
+    /**
+     * D3：界面点「入座」。
+     *
+     * <p>不走右键那条路（{@code ServerTables.interact} 会看潜行状态），所以这里自己补两道闸：
+     * 目标必须真的是一张桌子（顺手把非主块坐标归一化成主块）、而且人在 8 格以内 ——
+     * 否则一个改包的客户端能坐到任意坐标去。</p>
+     */
+    private static void handleSit(ServerboundAction msg, ServerPlayer player) {
+        if (!(player.level() instanceof ServerLevel level)) {
+            return;
+        }
+        var state = level.getBlockState(msg.table);
+        if (!state.is(ModBlocks.TABLE.get())) {
+            return;
+        }
+        BlockPos master = TableBlock.masterPos(msg.table, state);
+        double dx = player.getX() - (master.getX() + 2.5);
+        double dz = player.getZ() - (master.getZ() + 2.5);
+        if (dx * dx + dz * dz > 64.0) {
+            return;                          // 8 格之外：不是"站在桌边入座"
+        }
+        ServerTables.sitFromUi(player, level, master);
+    }
+
     private static void handleServer(ServerboundAction msg, ServerPlayer player) {
         ServerTables.TableRef seated = ServerTables.tableRefOf(player);
+        if (msg.intent == INTENT_SIT) {
+            handleSit(msg, player);
+            return;
+        }
         if (seated == null || !seated.pos().equals(msg.table)) {
             return;
         }

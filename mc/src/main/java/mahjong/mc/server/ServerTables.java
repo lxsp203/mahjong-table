@@ -501,6 +501,16 @@ public final class ServerTables {
     }
 
     /**
+     * D3：界面点「入座」。
+     *
+     * <p>不走 {@link #interact} —— 那个会看潜行状态（潜行 = 离桌），而界面按钮和按键状态无关。
+     * 距离与"这是不是桌子"由 {@code ServerboundAction} 先验过。</p>
+     */
+    public static void sitFromUi(ServerPlayer player, ServerLevel level, BlockPos master) {
+        sit(player, level, master);
+    }
+
+    /**
      * 潜行右键离桌（N1：局中不直接走）。
      *
      * <p>局中离桌会让本局作废（规则 33c），而且会把整桌永久打成只记分（Q18=B）。

@@ -3,6 +3,9 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.6（2026-12-01）**：**D3 座位面板** —— `J` 键 / `M` 详情「座位」；没坐下是「入座」，
+> 坐下了是「离桌」（**局中两次点击**，第二次才发包）；新增 `INTENT_SIT`，服务端验
+> "真的是桌子 + 8 格以内"；排队仍走局中右键 + `/mahjong info`。
 > **v0.5.5（2026-12-01）**：**D6 理牌** —— `HandOrder` 纯函数在「按牌种 / 字牌优先 / 按张数」
 > 之间切换，摸牌位（最后一张）永远不动；`R` 键 / `M` 面板按钮切换；顺序统一在 `ClientHands`
 > 入口应用，HUD / 输入层 / 平面图 / 3D 手牌共用一份。布局自检 111 → **127**。
@@ -41,6 +44,7 @@ mc/
 │   │   │   ├── TableRenderer.java  牌桌 + 牌 + 骰子渲染器（按块分摊、按列画）
 │   │   │   ├── GradientFont.java   给游戏字体刷纵向渐变
 │   │   │   ├── TableSettlementScreen.java  D4：局末结算面板（番种明细 / 收付 / 余额）
+│   │   │   ├── TableSeatScreen.java  D3：座位面板（入座 / 离桌，局中两次确认）
 │   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   │   └── ClientSetup.java    客户端注册
 │   │   ├── registry/               方块 / 物品 / 菜单 / 创造栏
@@ -91,7 +95,7 @@ preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
 autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位打三局（含 33b），~3 分钟，不开窗口
 autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.5.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.6.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -211,4 +215,6 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **N1 / S4 / S5 / S7（v0.5.4）**：局中潜行右键先确认；任意一块被拆都清整桌；`RIM` 反推；AI 不守死听
 - [x] **D6（v0.5.5）**：理牌 —— `HandOrder`（按牌种 / 字牌优先 / 按张数）+ `R` 键 + `M` 面板按钮；
   顺序在 `ClientHands` 入口统一应用，摸牌位永远在最后
-- [ ] V1 四人真钱 / V2–V4 真机联机 / D3 座位界面 / D5 相机 / C1·C4 动画音效
+- [x] **D3（v0.5.6）**：座位面板 —— `J` / `M` 入口；入座（`INTENT_SIT`，服务端验桌子 + 8 格）、
+  离桌（局中两次点击）；排队仍走局中右键 + `/mahjong info`
+- [ ] V1 四人真钱 / V2–V4 真机联机 / D5 相机 / C1·C4 动画音效

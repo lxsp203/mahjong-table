@@ -46,6 +46,15 @@ public final class TableScreen extends Screen {
                 })
                 .bounds(this.width - 76, 8, 68, 18)
                 .build());
+        // D3：座位面板（入座 / 离桌）也放一个入口，别让玩家记 J
+        this.addRenderableWidget(net.minecraft.client.gui.components.Button
+                .builder(Component.literal("座位"), b -> {
+                    if (this.minecraft != null) {
+                        this.minecraft.setScreen(new TableSeatScreen(this.table));
+                    }
+                })
+                .bounds(8, this.height - 28, 60, 18)
+                .build());
     }
 
     @Override

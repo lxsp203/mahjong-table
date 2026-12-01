@@ -3,6 +3,7 @@ package mahjong.mc.client;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.event.TickEvent;
@@ -12,6 +13,7 @@ import net.minecraftforge.fml.common.Mod;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
@@ -121,6 +123,16 @@ public final class ClientEvents {
         if (mc.screen != null) {
             return;
         }
+        // J：座位面板（D3）—— 坐着就对自己这张，没坐就看准星对着的桌子
+        while (ClientSetup.SEAT_PANEL.consumeClick()) {
+            BlockPos target = seatPanelTarget(mc);
+            if (target != null) {
+                mc.setScreen(new TableSeatScreen(target));
+            }
+        }
+        if (mc.screen != null) {
+            return;
+        }
         // 轮到你时自动弹输入层（每次"该你动"只弹一次）；局末先弹结算（每局一次）
         BlockPos table = ClientSeatStates.latest();
         if (table == null || !ClientSeatStates.fresh(table, 1500)) {
@@ -159,9 +171,29 @@ public final class ClientEvents {
         mc.setScreen(new TableInputScreen(table));
     }
 
+    /**
+     * J 的目标桌：**坐着的优先**；没坐就看准星对着的那张桌子（D3 的"入座"路径）。
+     *
+     * <p>只看"最近一次状态包"不够 —— 人离开座位之后旧状态还会在缓存里留一会儿，
+     * 所以必须同时要求它还是新鲜的（{@code fresh}）。</p>
+     */
+    private static BlockPos seatPanelTarget(Minecraft mc) {
+        BlockPos latest = ClientSeatStates.latest();
+        if (latest != null && ClientSeatStates.get(latest) != null
+                && ClientSeatStates.fresh(latest, 1500)) {
+            return latest;
+        }
+        if (mc.level != null && mc.hitResult instanceof BlockHitResult hit) {
+            var state = mc.level.getBlockState(hit.getBlockPos());
+            if (state.getBlock() instanceof TableBlock) {
+                return TableBlock.masterPos(hit.getBlockPos(), state);
+            }
+        }
+        return null;
+    }
+
     /** 这张桌子现在有没有"摊开的结算"（D4）。 */
-    private static boolean hasSettlement(BlockPos table) {
-        PublicTable view = TableBlockEntity.view(table);
+    private static boolean hasSettlement(BlockPos table) {        PublicTable view = TableBlockEntity.view(table);
         return view != null && view.settlement() != null
                 && view.phase() == GameState.Phase.ENDED;
     }

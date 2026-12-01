@@ -32,6 +32,10 @@ public final class ClientSetup {
     public static final KeyMapping SORT_HAND = new KeyMapping(
             "key.mahjong.sort_hand", GLFW.GLFW_KEY_R, "key.categories.mahjong");
 
+    /** D3：座位面板（入座 / 离桌）。 */
+    public static final KeyMapping SEAT_PANEL = new KeyMapping(
+            "key.mahjong.seat_panel", GLFW.GLFW_KEY_J, "key.categories.mahjong");
+
     private ClientSetup() {
     }
 
@@ -40,6 +44,7 @@ public final class ClientSetup {
         event.register(OPEN_TABLE);
         event.register(OPEN_MAP);
         event.register(SORT_HAND);
+        event.register(SEAT_PANEL);
     }
 
     @SubscribeEvent
