@@ -5,6 +5,7 @@ import java.util.List;
 
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
@@ -193,6 +194,48 @@ public final class TableInputScreen extends Screen {
     @Override
     public boolean isPauseScreen() {
         return false;
+    }
+
+    /**
+     * 开发自测用：**替玩家点一下**当前第一个可点的按钮（手牌优先，其次是动作按钮）。
+     *
+     * <p>走的是 {@code AbstractWidget.onClick} —— 和真鼠标点下去是同一条路，包含
+     * {@code active} 判断和按钮自己的回调，所以它验的是"输入层到网络包"这条链，
+     * 不是绕过界面直接发包。</p>
+     *
+     * @return 点到的那颗按钮的文案；没有可点的返回 null
+     */
+    public String devClickFirstActive() {
+        for (GuiEventListener child : this.children()) {
+            if (child instanceof Button button && button.active) {
+                String label = button.getMessage().getString();
+                button.onClick(button.getX() + button.getWidth() / 2.0,
+                        button.getY() + button.getHeight() / 2.0);
+                return label;
+            }
+        }
+        return null;
+    }
+
+    /** 开发自测用：界面上现在有没有"可点"的按钮（判"输入层真的弹出来了"）。 */
+    public boolean devHasActiveButton() {
+        for (GuiEventListener child : this.children()) {
+            if (child instanceof Button button && button.active) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 开发自测用：这个界面现在挂着几个按钮（手牌 + 动作）。 */
+    public int devButtonCount() {
+        int n = 0;
+        for (GuiEventListener child : this.children()) {
+            if (child instanceof Button) {
+                n++;
+            }
+        }
+        return n;
     }
 
     // ------------------------------------------------------------------

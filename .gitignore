@@ -4,6 +4,7 @@ out-layout/
 out-tiles/
 out-logic/
 out-link/
+out-driver/
 build/
 bin/
 target/
@@ -36,7 +37,7 @@ runs/
 logs/
 crash-reports/
 
-# ---- 系统 ----
+# ---- 朜���?----
 Thumbs.db
 desktop.ini
 .DS_Store
@@ -49,7 +50,11 @@ mc/run/screenshots/
 
 # ---- 联机自测目录（各自独�?gameDir�?---
 run-server/
+run-autotest/
 run-client*/
 
 # ---- V1 test dirs ----
 run-v1-*/
+
+# ---- local artifact: DSH sandbox ACL recovery report, never commit ----
+.acl-recovery/

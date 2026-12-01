@@ -147,8 +147,7 @@ public class TableBlockEntity extends BlockEntity {
         if (game == null || !(level instanceof ServerLevel server)) {
             return;
         }
-        for (ServerTables.SeatedEntry entry : ServerTables.seatedAt(worldPosition)) {
-            ServerPlayer player = entry.player();
+        for (ServerPlayer player : ServerTables.seatedAt(server, worldPosition)) {
             Seat seat = table.seatOf(player.getUUID());
             if (seat == null) {
                 continue;

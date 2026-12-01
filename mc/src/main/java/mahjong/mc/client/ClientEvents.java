@@ -8,11 +8,14 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
+import mahjong.game.GameState;
+import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
+import mahjong.mc.wire.PublicTable;
 
 /**
  * 客户端杂项事件。
@@ -29,6 +32,24 @@ public final class ClientEvents {
     /** 已经自动弹过 / 被玩家取消的那个"该你动"状态签名。 */
     private static String lastAuto = "";
 
+    /**
+     * 开发自测：工作目录放一个 {@code .click}，输入层弹出时由代码替玩家点第一个可点的按钮。
+     *
+     * <p>它走的是 {@link TableInputScreen#devClickFirstActive()} → {@code AbstractWidget.onClick}
+     * → 按钮回调 → {@code ServerboundAction}，所以验的是"界面 → 网络包 → 服务端"整条链，
+     * 不是绕过界面直接发包。</p>
+     */
+    private static final java.nio.file.Path CLICK_FLAG = java.nio.file.Path.of(".click");
+    private static int lastClickTick;
+    private static int clicks;
+    /** 已经自动弹过结算面板的局号（D4：每局只弹一次）。 */
+    private static int settlementShown = -1;
+
+    /** 开发自测：到现在为止"代码点击"了几次（`DevAutoShot` 写报告用）。 */
+    public static int devClicks() {
+        return clicks;
+    }
+
     private ClientEvents() {
     }
 
@@ -38,6 +59,8 @@ public final class ClientEvents {
         ClientHands.clear();
         ClientSeatStates.clear();
         lastAuto = "";
+        settlementShown = -1;
+        clicks = 0;
     }
 
     /** 玩家 Esc 关掉输入层后，同一次"该你动"不再自动弹。 */
@@ -51,18 +74,26 @@ public final class ClientEvents {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != null) {
+        if (mc.player == null) {
+            return;
+        }
+        if (java.nio.file.Files.exists(CLICK_FLAG)) {
+            maybeAutoClick(mc);
+        }
+        if (mc.screen != null) {
             return;
         }
 
-        // M：需要操作就直接开输入层（带光标）；否则开详情
+        // M：局末先看结算（D4）；轮到你操作就开输入层；否则开详情
         while (ClientSetup.OPEN_TABLE.consumeClick()) {
             BlockPos table = ClientSeatStates.latest();
             if (table == null) {
                 continue;
             }
             ClientboundSeatState state = ClientSeatStates.get(table);
-            if (state != null && ClientSeatStates.fresh(table, 1500)
+            if (hasSettlement(table)) {
+                mc.setScreen(new TableSettlementScreen(table));
+            } else if (state != null && ClientSeatStates.fresh(table, 1500)
                     && TableInputScreen.needsInput(state)) {
                 mc.setScreen(new TableInputScreen(table));
             } else {
@@ -83,12 +114,33 @@ public final class ClientEvents {
         if (mc.screen != null) {
             return;
         }
-        // 轮到你时自动弹输入层（每次"该你动"只弹一次）
+        // 轮到你时自动弹输入层（每次"该你动"只弹一次）；局末先弹结算（每局一次）
         BlockPos table = ClientSeatStates.latest();
         if (table == null || !ClientSeatStates.fresh(table, 1500)) {
             return;
         }
+        if (hasSettlement(table)) {
+            // 等"这一局"的状态包到齐再弹：公开视图（结算）比状态包早几拍，
+            // 太早弹面板会读到上一拍的 confirmed，于是"确认下一局"按钮根本不出现。
+            int hand = TableBlockEntity.view(table).handNumber();
+            ClientboundSeatState fresh = ClientSeatStates.get(table);
+            boolean ready = fresh != null && fresh.handNumber == hand
+                    && (fresh.tablePhase == Table.Phase.SETTLING
+                    || (fresh.tablePhase == Table.Phase.WAITING && fresh.handNumber > 0));
+            if (ready && settlementShown != hand) {
+                settlementShown = hand;
+                mc.setScreen(new TableSettlementScreen(table));
+                // 给自动截图留时间：面板上第一次点击至少等 10 tick
+                lastClickTick = mc.player.tickCount;
+            }
+            return;
+        }
         ClientboundSeatState state = ClientSeatStates.get(table);
+        if (state != null && state.tablePhase == Table.Phase.SETTLING) {
+            // 局末：公开视图（结算）比状态包晚几拍，这几拍里先别抢着弹输入层 ——
+            // 否则玩家会在输入层点掉"确认"，结算面板再弹出来时就只剩"关闭"了。
+            return;
+        }
         if (state == null || !TableInputScreen.needsInput(state)) {
             return;
         }
@@ -98,5 +150,46 @@ public final class ClientEvents {
         }
         lastAuto = sig;
         mc.setScreen(new TableInputScreen(table));
+    }
+
+    /** 这张桌子现在有没有"摊开的结算"（D4）。 */
+    private static boolean hasSettlement(BlockPos table) {
+        PublicTable view = TableBlockEntity.view(table);
+        return view != null && view.settlement() != null
+                && view.phase() == GameState.Phase.ENDED;
+    }
+
+    /** 开发自测：轮到你 / 局末结算时，由代码点一下第一个可点的按钮（每 10 tick 最多一次）。 */
+    private static void maybeAutoClick(Minecraft mc) {
+        int now = mc.player.tickCount;
+        if (now - lastClickTick < 10) {
+            return;
+        }
+        String label;
+        String screenName;
+        int buttons;
+        if (mc.screen instanceof TableInputScreen input) {
+            if (!input.devHasActiveButton()) {
+                return;
+            }
+            label = input.devClickFirstActive();
+            screenName = "输入层";
+            buttons = input.devButtonCount();
+        } else if (mc.screen instanceof TableSettlementScreen settle) {
+            if (!settle.devHasActiveButton()) {
+                return;
+            }
+            label = settle.devClickFirstActive();
+            screenName = "结算面板";
+            buttons = settle.devButtonCount();
+        } else {
+            return;
+        }
+        if (label != null) {
+            lastClickTick = now;
+            clicks++;
+            MahjongMod.LOG.info("[mahjong client] 自动点击{} #{}：{}（界面共 {} 个按钮）",
+                    screenName, clicks, label, buttons);
+        }
     }
 }

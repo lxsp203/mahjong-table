@@ -216,13 +216,13 @@ public final class MahjongCommand {
             }
         }
         try {
-            table.act(seat, type, kind);
+            // 走驱动层：发牌门、响应窗口修正、错误提示都在那一处（和输入层包是同一条路）
+            return ServerTables.act(player, type, kind) ? 1 : 0;
         } catch (IllegalStateException | IllegalArgumentException ex) {
             ctx.getSource().sendFailure(Component.literal(
                     ex.getMessage() == null ? "这个动作现在不合法" : ex.getMessage()));
             return 0;
         }
-        return 1;
     }
 
     private static int kongSelf(CommandContext<CommandSourceStack> ctx, ActionType type, String text)

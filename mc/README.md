@@ -3,8 +3,14 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.3（2026-12-01）**：**D4 结算面板** —— 结算（收/付/应付/番种明细/截断说明）进公开视图
+> NBT，`TableSettlementScreen` 局末自动摊开；真钱桌三列「收/付/净」，记分桌显示本局得分。
+> **v0.5.2（2026-12-01）**：驱动层搬出 `ServerTables` —— 座位 / 筹备期 / 36b / 33b / 队列 /
+> 三种超时 / 退款事件进纯 Java `game/TableDriver`（注入时钟与 `Players`），`ServerTables`
+> 1,627 → 1,217 行；座位键改成「维度 + 坐标」；新 `test-driver.bat` 123 项。
+> 自动验收：`autotest-server.bat`（44 项，不开窗口）+ `autotest-client.bat`（真窗口，代码替玩家点按钮）。
 > **v0.5.1（2026-11-30 夜）**：P0-a 五条 —— 动作校验 / options 只发当事人 / 局间入座重新确认 /
-> 钱包写直达 / 发牌门收敛到 `beginHand()`；自检 369→643、接缝 508→3038。
+> 钱包写直达 / 发牌门收敛到 `beginHand()`；自检 369→652、接缝 508→3038。
 > **v0.5.0（2026-11-30）**：P0 资金/桌子安全 + D0/D1（HUD + 透明输入层 + `M` 详情）；
 > 开牌阶段（骰子+发牌）服务端禁止动作。V1 四人真钱未通过（16G 内存）。
 > **v0.3.0（2026-11-26）**：牌桌 + 136 张牌 + 掷骰开牌 + 发牌动画（视觉层）。
@@ -15,14 +21,18 @@ mc/
 ├── src/main/java/mahjong/
 │   ├── core/                   ⭐ 规则内核（纯 Java，零 MC 依赖）
 │   ├── ai/                     ⭐ 人机决策（只吃 AiView，偷看不到别人的牌）
-│   ├── game/                   ⭐ 单局状态机 + 多局层
-│   ├── test/                   ⭐ 四套自检（643 项，test-logic.bat 跑）
+│   ├── game/                   ⭐ 单局状态机 + 多局层 + 驱动层
+│   │   ├── TableDriver.java       ⭐ 座位 / 计时 / 队列 / 退款事件（纯 Java，注入时钟）
+│   │   └── DealGate.java          开牌门（开局后压住人类动作）
+│   ├── test/                   ⭐ 五套自检（775 项，test-logic.bat 跑）
+│   │   └── TableDriverTest.java   驱动层 123 项（test-driver.bat 单独跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
 │   │   ├── client/
 │   │   │   ├── TableRenderer.java  牌桌 + 牌 + 骰子渲染器（按块分摊、按列画）
 │   │   │   ├── GradientFont.java   给游戏字体刷纵向渐变
+│   │   │   ├── TableSettlementScreen.java  D4：局末结算面板（番种明细 / 收付 / 余额）
 │   │   │   ├── DevAutoShot.java    开发用自动摆桌截图（run/.shot 才生效）
 │   │   │   └── ClientSetup.java    客户端注册
 │   │   ├── registry/               方块 / 物品 / 菜单 / 创造栏
@@ -32,11 +42,11 @@ mc/
 │   │   ├── command/                ⭐ B1.5：/mahjong 命令（出牌/碰/杠/胡/过/信息）
 │   │   ├── server/                 ⭐ B1.1：牌局住在哪
 │   │   │   ├── TableStore.java       SavedData：Map<主块坐标, Table>，一个维度一份
-│   │   │   └── ServerTables.java     每 tick 一步、局中强制加载、演示模式开局/连局
+│   │   │   └── ServerTables.java     驱动层的 MC 适配器：事件→聊天/钱包/包/区块（座位键=维度+坐标）
 │   │   ├── wire/                   ⭐ 服务端 → 客户端的公开视图（NBT）
 │   │   │   └── PublicTable.java      牌墙/牌河/副露/骰子；不含任何手牌面
 │   │   ├── net/                    ⭐ B1.3：网络通道（只发"按人"的东西）
-│   │   │   ├── ModNetwork.java        SimpleChannel（版本 1）
+│   │   │   ├── ModNetwork.java        SimpleChannel（协议版本 3）
 │   │   │   ├── ClientboundHand.java   S2C：只发"你这个座位"的牌面
 │   │   │   └── ClientHands.java       客户端缓存，每个主块坐标一份
 │   │   ├── link/                   ⭐ 逻辑层 → 快照的翻译器 + 接缝自检（LinkTest）
@@ -62,15 +72,36 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 643 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 775 项，零 MC 依赖（故意不带 Forge classpath）
+test-driver.bat         :: 只跑驱动层 123 项（座位/计时/队列/退款事件），比 test-logic 更快
 test-link.bat           :: 接缝自检：布局 111 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）
 test-layout.bat         :: 只有布局 111 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.1.jar）
+autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位打三局（含 33b），~3 分钟，不开窗口
+autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.2.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
+
+## 自动验收（不用人点）
+
+两条脚本，都是"启动 → 自己打 → 自己退出 → 留报告"：
+
+| 脚本 | 需要什么 | 验什么 |
+|---|---|---|
+| `autotest-server.bat` | 只要 Java（专用服务端，**不开窗口**） | 程序放桌 → 4 个假座位各 100 钻 → 三局真钱 + 33b 踢人退款，报告在 `run-autotest\autotest-report.txt` |
+| `autotest-client.bat` | 显卡 + `run\saves\shotworld` | 自动入座 → 输入层自动弹 → **代码替玩家点按钮**（`AbstractWidget.onClick`，不是发包绕界面）打完一局 |
+
+开发开关（工作目录放文件才生效，正式服不会触发）：
+
+| 文件 | 作用 |
+|---|---|
+| `.autotest-dev` | 服务端自动验收剧本（`mc/dev/ServerAutoTest`） |
+| `.click` | 输入层弹出时由代码点第一个可点按钮（`ClientEvents` + `TableInputScreen.devClickFirstActive`） |
+| `.shot` / `.sit` / `.idle` / `.map` | 客户端自动摆桌 / 入座 / 挂机检查 / 平面图截图（`DevAutoShot`） |
+| `.demo` / `.autoplay-dev` / `.mock-dev` / `.mock-auto` | 演示局 / 自动托管 / 假座位 / 自动补假座位 |
 
 > 依赖缓存复用了 `D:\...mod\gradle-home`（有 1.20.1 的 client.jar 和 mappings）。
 > 如果那目录不在，去掉 `-g` 参数即可，Gradle 会自己下到默认位置。
@@ -161,4 +192,8 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **D2（2026-12-01）**：`N` 键平面图 —— 四家张数/牌河/副露/牌墙/骰子/轮次，
   自己那侧永远在下方；牌面直接 blit 图集，不新增网络包（[截图](docs/ui-d2-map.png)）
 - [x] **入口（2026-12-01）**：骰子物品 + 石匠交易（2 绿宝石）+ 桌子配方（1 骰子 + 4 木板）+ 钱包配方（4 皮革）
-- [ ] 验证输入层点击 / V1 四人真钱 / D4 结算面板 / E1 持久化
+- [x] **P0-b（v0.5.2）**：`game/TableDriver` —— 座位/筹备期/36b/33b/队列/三种超时/退款事件
+  搬出 `ServerTables`（1,627 → 1,217 行），注入时钟与 `Players` 接口；新 `test-driver.bat` 123 项；
+  座位键改成「维度 + 坐标」（跨维度 `leave`、两维度同坐标串桌）
+- [x] **D4（v0.5.3）**：局末结算面板 —— 番种明细 / 四家收付净 / 自己的余额 / 截断说明；`TableSettlementScreen`，数据走公开视图 NBT（[截图](docs/ui-d4-settlement.png)）
+- [ ] V1 四人真钱 / D5 相机 / D6 理牌 / E1 持久化

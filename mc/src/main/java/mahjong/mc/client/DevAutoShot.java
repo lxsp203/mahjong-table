@@ -51,6 +51,10 @@ public final class DevAutoShot {
     private static int discardAt = -1;
     /** 看到 SETTLING（一局结束）的那一刻；-1 = 还没等到。 */
     private static int endShot = -1;
+    /** D4 结算面板拍过没有（点确认就关，只能抢一张）。 */
+    private static boolean settlementShot;
+    /** 面板刚 set 上时这一帧还没画出来，隔几拍再截。 */
+    private static int settlementShotAt = -1;
 
     private DevAutoShot() {
     }
@@ -110,6 +114,16 @@ public final class DevAutoShot {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");
         } else if (tick > 330) {
+            // D4：结算面板一出现就排一张 —— 它比"一局结束"晚几拍，而且点一下确认就关。
+            // 屏幕 set 上之后的这一帧还没画 GUI，所以隔 3 tick 再截。
+            if (endShot >= 0 && !settlementShot && mc.screen instanceof TableSettlementScreen) {
+                settlementShot = true;
+                settlementShotAt = tick + 3;
+            }
+            if (settlementShotAt > 0 && tick >= settlementShotAt) {
+                settlementShotAt = -1;
+                shot(mc, "settlement");
+            }
             // B1.1：牌局在服务端，客户端只能从公开视图里看到阶段。
             // 等它变成 SETTLING（一局结束）再拍，别撞上下一局的发牌动画。
             if (endShot < 0) {
@@ -119,14 +133,44 @@ public final class DevAutoShot {
                     MahjongMod.LOG.info("[mahjong] 拍到一局结束：第 {} 局，庄家 {}", view.handNumber(), view.dealer());
                 } else if (tick > 1600) {
                     MahjongMod.LOG.info("[mahjong] 等不到本局结束，直接停（tick {}）", tick);
-                    mc.stop();
+                    finish(mc, "等不到本局结束");
                 }
-            } else if (tick == endShot + 10) {
+            } else if (tick == endShot + 20) {
                 shot(mc, "hand-over");
+            } else if (tick == endShot + 60) {
                 MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
-                mc.stop();
+                finish(mc, "一局打完");
             }
         }
+    }
+
+    /**
+     * 收尾：如果这次是"自动点击"验收（{@code .click}），写一份报告再退出。
+     *
+     * <p>判据只有两条：<b>真的点到了按钮</b>（≥ 5 次），以及<b>这一局真的打完了</b>。
+     * 光看到界面弹出不算 —— 那可能只是画出来了、点下去没反应。</p>
+     */
+    private static void finish(Minecraft mc, String why) {
+        if (!Files.exists(Path.of(".click"))) {
+            mc.stop();
+            return;
+        }
+        int clicks = ClientEvents.devClicks();
+        boolean ok = clicks >= 5 && endShot >= 0;
+        String text = "mahjong 客户端自动验收（.click）\n\n"
+                + "为什么停：" + why + "\n"
+                + "输入层点击次数：" + clicks + "\n"
+                + "看到一局结束：" + (endShot >= 0) + "\n"
+                + "RESULT: " + (ok ? "PASS" : "FAIL") + "\n";
+        try {
+            Files.writeString(Path.of("autotest-client-report.txt"),
+                    text, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException ex) {
+            MahjongMod.LOG.warn("[mahjong] 写客户端报告失败：{}", ex.toString());
+        }
+        MahjongMod.LOG.info("[mahjong] 客户端自动验收 RESULT: {}（点击 {} 次，看到结束={}）",
+                ok ? "PASS" : "FAIL", clicks, endShot >= 0);
+        mc.stop();
     }
 
     /** 挂机检查：15 秒没出牌，应该已经被判离桌、托管退回。 */

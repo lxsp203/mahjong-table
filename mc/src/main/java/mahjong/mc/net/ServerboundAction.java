@@ -4,12 +4,10 @@ import java.util.function.Supplier;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.network.NetworkEvent;
 
-import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.server.ServerTables;
@@ -72,50 +70,30 @@ public final class ServerboundAction {
     }
 
     private static void handleServer(ServerboundAction msg, ServerPlayer player) {
-        if (!(player.level() instanceof ServerLevel level)) {
+        ServerTables.TableRef seated = ServerTables.tableRefOf(player);
+        if (seated == null || !seated.pos().equals(msg.table)) {
             return;
         }
-        BlockPos seated = ServerTables.tablePosOf(player);
-        if (seated == null || !seated.equals(msg.table)) {
+        if (msg.intent == INTENT_LEAVE) {
+            // 离桌不看维度：人传送到别的维度之后，也该能把自己那张桌子退掉
+            ServerTables.leaveByCommand(player);
             return;
         }
-        Table table = ServerTables.table(level, seated);
-        if (table == null) {
-            return;
+        if (!(player.level() instanceof ServerLevel level)
+                || !level.dimension().equals(seated.dimension())) {
+            return;                          // 跨维度不能直接动牌
         }
-        Seat seat = table.seatOf(player.getUUID());
-        if (seat == null) {
+        Table table = ServerTables.table(level, seated.pos());
+        if (table == null || table.seatOf(player.getUUID()) == null) {
             return;
         }
         if (msg.intent == INTENT_CONFIRM) {
             table.confirm(player.getUUID());
             return;
         }
-        if (msg.intent == INTENT_LEAVE) {
-            ServerTables.leaveByCommand(player);
-            return;
-        }
         if (msg.type == null) {
             return;
         }
-        int wait = ServerTables.readyIn(player);
-        if (wait > 0) {
-            player.displayClientMessage(Component.literal(
-                    "还在发牌，等 " + ((wait + 19) / 20) + " 秒"), false);
-            return;
-        }
-        GameState game = table.game();
-        int kind = msg.kind;
-        // 响应窗口只有一张牌可选，和 /mahjong 命令一致
-        if (game != null && game.phase() == GameState.Phase.RESPONSE
-                && msg.type != GameState.ActionType.PASS) {
-            kind = game.lastDiscardKind();
-        }
-        try {
-            table.act(seat, msg.type, kind);
-        } catch (IllegalStateException | IllegalArgumentException ex) {
-            player.displayClientMessage(Component.literal(
-                    ex.getMessage() == null ? "这个动作现在不合法" : ex.getMessage()), false);
-        }
+        ServerTables.act(player, msg.type, msg.kind);
     }
 }

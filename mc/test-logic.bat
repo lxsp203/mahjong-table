@@ -37,3 +37,8 @@ echo ===== wallet =====
 java -Dstdout.encoding=UTF-8 -cp out-logic mahjong.test.WalletTest
 if errorlevel 1 exit /b 1
 
+echo.
+echo ===== driver =====
+java -Dstdout.encoding=UTF-8 -cp out-logic mahjong.test.TableDriverTest
+if errorlevel 1 exit /b 1
+
