@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import mahjong.game.GameEvent;
+import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableSnapshot;
@@ -25,10 +26,44 @@ public final class AnimTest {
         pong();
         splitPackets();
         backpressure();
+        dealWall();
         System.out.println("动画自检项：" + total + "，失败：" + failed);
         if (failed > 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * 发牌动画期间墙上的张数（缺口）：掷骰时满环、发牌时一张张减、发完等于服务端给的数。
+     *
+     * <p>2026-12-01 实机报的 bug：掷骰那两秒缺口就已经是满的。根因是 {@code ticks <= 0}
+     * 被当成"发完了"，直接返回最终张数。</p>
+     */
+    private static void dealWall() {
+        System.out.println("[A6] 发牌期间墙上的张数（缺口）");
+        int fin = 83;
+        check(DealPlan.wallDuringDeal(fin, -45f) == 136, "掷骰时是满环 136（实际 "
+                + DealPlan.wallDuringDeal(fin, -45f) + "）");
+        check(DealPlan.wallDuringDeal(fin, -0.01f) == 136, "发牌第 0 帧仍是 136");
+        check(DealPlan.wallDuringDeal(fin, 0.01f) == 135, "飞出第一张 → 135");
+        check(DealPlan.wallDuringDeal(fin, 26f) == 136 - 27, "飞到一半 → 109（缺口 27）");
+        check(DealPlan.wallDuringDeal(fin, DealPlan.TOTAL_TICKS) == fin,
+                "发完 → 83（缺口 53）");
+
+        // 单调不增，而且正好少 53 张
+        int prev = Integer.MAX_VALUE;
+        boolean monotone = true;
+        for (float t = -DealPlan.ROLL_TICKS; t <= DealPlan.TOTAL_TICKS + 2; t += 0.25f) {
+            int n = DealPlan.wallDuringDeal(fin, t);
+            if (n > prev) {
+                monotone = false;
+            }
+            prev = n;
+        }
+        check(monotone, "整段时间里张数单调不增（不会跳回满环）");
+        check(DealPlan.wallDuringDeal(fin, -DealPlan.ROLL_TICKS)
+                        - DealPlan.wallDuringDeal(fin, DealPlan.TOTAL_TICKS) == DealPlan.DEALT,
+                "一共正好少 53 张");
     }
 
     // ------------------------------------------------------------------

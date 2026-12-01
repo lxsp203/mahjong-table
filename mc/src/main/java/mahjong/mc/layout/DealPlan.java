@@ -38,6 +38,31 @@ public final class DealPlan {
     }
 
     /**
+     * 发牌动画进行到 {@code ticks} 时，墙上**还剩几张**。
+     *
+     * <p>这是发牌动画的另一半：每飞出一张，墙上就得少一张 —— 否则飞出去的那张会在原地留个
+     * <b>分身</b>（飞行牌就是从那一墩起飞的）。所以缺口不是"发完才出现"，而是跟着一张张长出来。</p>
+     *
+     * <p><b>时间线</b>：掷骰（{@code ticks < 0}，约 45 tick）满环 {@code final + 53}；
+     * 发牌期间一张张减；{@code ticks >= TOTAL_TICKS} 之后等于服务端给的最终张数。
+     * 早先 {@code ticks <= 0} 被直接当成"发完了"，于是掷骰那两秒就画成满缺口、发牌一开始又跳回满环
+     * —— 2026-12-01 实机看不出是"长出来的"，只看到"一开始就有"。</p>
+     *
+     * @param finalCount 服务端视图里的最终剩余张数（正常是 83）
+     * @param ticks      发牌动画进度（tick，可为负）
+     */
+    public static int wallDuringDeal(int finalCount, float ticks) {
+        if (ticks >= TOTAL_TICKS) {
+            return finalCount;
+        }
+        if (ticks <= 0f) {
+            return finalCount + DEALT;          // 还没开始飞：满环，一张都没少
+        }
+        int started = Math.min(DEALT, (int) ticks + 1);
+        return finalCount + (DEALT - started);
+    }
+
+    /**
      * 生成发牌动画。
      *
      * @param dealer 庄家座位

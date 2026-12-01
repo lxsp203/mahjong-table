@@ -372,17 +372,11 @@ public class TableBlockEntity extends BlockEntity {
     /**
      * 现在墙上还剩几张。
      *
-     * <p>发牌动画每飞出一张，墙上就该少一张 —— 否则缺口不会跟着长出来。飞完 53 张之后
-     * 就等于服务端视图里的真实剩余张数。</p>
+     * <p>发牌动画每飞出一张，墙上就该少一张 —— 否则缺口不会跟着长出来，而且飞出去的牌会在
+     * 原地留个分身。算法在 {@link DealPlan#wallDuringDeal}（纯函数，有离线断言）。</p>
      */
     private static int wallCountNow(View view) {
-        int finalCount = view.table.wall();
-        float ticks = dealTicksOf(view);
-        if (ticks <= 0f || ticks >= DealPlan.TOTAL_TICKS) {
-            return finalCount;
-        }
-        int off = Math.min(DealPlan.DEALT, (int) ticks + 1);
-        return finalCount + (DealPlan.DEALT - off);
+        return DealPlan.wallDuringDeal(view.table.wall(), dealTicksOf(view));
     }
 
     private static TableSnapshot withWall(TableSnapshot s, int wall) {
