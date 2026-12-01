@@ -34,7 +34,7 @@ import mahjong.mc.server.ServerTables;
  * </pre>
  *
  * <p>牌面写法：{@code 1m–9m} 万、{@code 1p–9p} 饼、{@code 1s–9s} 条、
- * {@code 1z–4z} 东南西北、{@code 5z–7z} 白中发。</p>
+ * {@code 1z–4z} 东南西北、{@code 5z–7z} 中发白。</p>
  *
  * <p>所有动作最终都走 {@link Table#act}，所以"不该你动""这张牌不在手里"之类的判断
  * 全在逻辑层，命令层只做解析和提示。</p>
@@ -127,7 +127,7 @@ public final class MahjongCommand {
     /** `/mahjong` 不带参数：把能用的命令摊出来（第一次玩的人最需要这个）。 */
     private static int help(CommandContext<CommandSourceStack> ctx) {
         ctx.getSource().sendSuccess(() -> Component.literal(
-                "/mahjong d 1m  出牌（Tab 补全；1m-9m 万 · 1p-9p 饼 · 1s-9s 条 · 1z-4z 东南西北 · 5z-7z 白中发）\n"
+                "/mahjong d 1m  出牌（Tab 补全；1m-9m 万 · 1p-9p 饼 · 1s-9s 条 · 1z-4z 东南西北 · 5z-7z 中发白）\n"
                         + "/mahjong pong | kong | win | pass   响应别人的牌\n"
                         + "/mahjong kong dark 1m / kong add 1m   自己回合暗杠 / 补杠\n"
                         + "/mahjong confirm   确认下一局（局末，30 秒不确认判离桌）\n"

@@ -136,7 +136,7 @@ public final class SelfTest {
 
     /**
      * 简写解析：1-9 + m/p/s/z 后缀。
-     * z: 1-4=东南西北，5=白，6=中，7=发。
+     * z: 1-4=东南西北，5=中，6=发，7=白。
      */
     private static Hand H(String s) {
         Hand h = new Hand();
@@ -234,17 +234,19 @@ public final class SelfTest {
         check(!Tile.isSequenceStart(7), "万8 不能为顺子起点");
         check(!Tile.isSequenceStart(8), "万9 不能为顺子起点");
         check(!Tile.isSequenceStart(27), "东 不能为顺子起点");
-        check(!Tile.isSequenceStart(31), "白 不能为顺子起点");
+        check(!Tile.isSequenceStart(31), "中 不能为顺子起点");
 
         eq(0, Tile.rankOf(0), "万1 rank=0");
         eq(8, Tile.rankOf(8), "万9 rank=8");
         eq(0, Tile.rankOf(27), "东 rank=0");
         eq(3, Tile.rankOf(30), "北 rank=3");
-        eq(2, Tile.rankOf(33), "发 rank=2");
+        eq(2, Tile.rankOf(33), "白 rank=2");
 
         check("1万".equals(Tile.name(0)), "0 显示 1万");
         check("东".equals(Tile.name(27)), "27 显示 东");
-        check("发".equals(Tile.name(33)), "33 显示 发");
+        check("中".equals(Tile.name(31)) && "发".equals(Tile.name(32))
+                        && "白".equals(Tile.name(33)),
+                "箭牌 31/32/33 依次是 中/发/白（与图集里 红中 / 绿发 / 蓝白 的配色一致）");
     }
 
     // ==================================================================
@@ -313,9 +315,9 @@ public final class SelfTest {
         check(!WinChecker.isWinning(h), "东南西 不能当顺子");
 
         Hand h2 = handOf(31, 32, 33, 0, 0, 0, 1, 1, 1, 2, 2, 2, 9, 9);
-        check(!WinChecker.isWinning(h2), "白中发 不能当顺子");
+        check(!WinChecker.isWinning(h2), "中发白 不能当顺子");
 
-        check(WinChecker.isWinning(H("111z222z333z444z55z")), "东南西北 各 3 张 + 白对 = 和牌");
+        check(WinChecker.isWinning(H("111z222z333z444z55z")), "东南西北 各 3 张 + 箭对 = 和牌");
         check(WinChecker.isWinning(H("111m222z333z444z55z")), "万刻 + 字刻 混搭");
     }
 

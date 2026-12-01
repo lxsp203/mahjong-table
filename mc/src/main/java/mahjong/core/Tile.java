@@ -9,7 +9,7 @@ package mahjong.core;
  * 9..17                饼   0..8
  * 18..26               条   0..8
  * 27..30               风   0..3   (东南西北)
- * 31..33               箭   0..2   (白中发)
+ * 31..33               箭   0..2   (中发白)
  * </pre>
  *
  * 注意：编码不是 suit*9+rank，因为风 4 种、箭 3 种，必须查分段表。
@@ -35,7 +35,7 @@ public final class Tile {
     private static final int[] SUIT = new int[KIND_COUNT];
     private static final int[] RANK = new int[KIND_COUNT];
     private static final String[] WIND_NAMES = {"东", "南", "西", "北"};
-    private static final String[] DRAGON_NAMES = {"白", "中", "发"};
+    private static final String[] DRAGON_NAMES = {"中", "发", "白"};
     private static final String[] NUMBER_NAMES = {"1", "2", "3", "4", "5", "6", "7", "8", "9"};
     private static final String[] SUIT_NAMES = {"万", "饼", "条"};
 
