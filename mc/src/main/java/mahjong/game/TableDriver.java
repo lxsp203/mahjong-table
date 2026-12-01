@@ -59,31 +59,34 @@ public final class TableDriver {
      * @param responseTicks  响应窗口超时（规则 19：视为过）
      * @param discardTicks   自己回合出牌超时（规则 19b：判离桌）
      * @param offlineTicks   掉线宽限（规则 19b）
+     * @param restoreOfflineTicks 从存档恢复后、**还没登录过**的人的宽限（E1：开服后给人留足登录时间）
      */
     public record Config(int stepTicks, int dealPauseTicks, int lobbyTicks, int betweenTicks,
-                         int confirmTicks, int responseTicks, int discardTicks, int offlineTicks) {
+                         int confirmTicks, int responseTicks, int discardTicks, int offlineTicks,
+                         int restoreOfflineTicks) {
 
         public Config {
             if (stepTicks <= 0 || dealPauseTicks < 0 || lobbyTicks <= 0 || betweenTicks <= 0
                     || confirmTicks <= 0 || responseTicks <= 0 || discardTicks <= 0
-                    || offlineTicks <= 0) {
+                    || offlineTicks <= 0 || restoreOfflineTicks < 0) {
                 throw new IllegalArgumentException("时间参数必须是正数（dealPause 可以等于 0）");
             }
         }
 
         /**
-         * 生产默认值：一步 6 tick、筹备/局间 20 秒、确认 30 秒、响应 12 秒、出牌 15 秒、掉线 60 秒。
+         * 生产默认值：一步 6 tick、筹备/局间 20 秒、确认 30 秒、响应 12 秒、出牌 15 秒、
+         * 掉线 60 秒、**恢复后未登录 5 分钟**。
          *
          * @param dealPauseTicks 由 MC 侧传入（{@code DealPlan.PRESENT_TICKS + 20}）——
          *                       常量仍然只有 {@code DealPlan} 一份
          */
         public static Config of(int dealPauseTicks) {
-            return new Config(6, dealPauseTicks, 400, 400, 600, 240, 300, 1200);
+            return new Config(6, dealPauseTicks, 400, 400, 600, 240, 300, 1200, 6000);
         }
 
         /** 测试/工具用：只关心节奏时的小数字。 */
         public static Config tiny(int dealPauseTicks) {
-            return new Config(1, dealPauseTicks, 20, 20, 30, 12, 15, 60);
+            return new Config(1, dealPauseTicks, 20, 20, 30, 12, 15, 60, 100);
         }
 
         public int seconds(int ticks) {
@@ -164,6 +167,10 @@ public final class TableDriver {
     private final List<Event> out = new ArrayList<>();
     /** 掉线宽限的起点（按 UUID）。 */
     private final Map<UUID, Long> offlineSince = new HashMap<>();
+    /** 这张桌子是从存档恢复的（E1）：还没登录过的人享受"恢复宽限"而不是 60 秒。 */
+    private boolean restored;
+    /** 恢复之后已经见过一次在线的人（见过之后回到普通 60 秒宽限）。 */
+    private final Set<UUID> seenOnline = new HashSet<>();
     /** 局中右键排队（有序）。 */
     private final LinkedHashSet<UUID> queue = new LinkedHashSet<>();
     /** 本局已经用聊天栏提示过的人（每条只发一次；换桌/散桌就清）。 */
@@ -227,6 +234,22 @@ public final class TableDriver {
 
     public boolean isSeated(UUID uuid) {
         return uuid != null && table.seatOf(uuid) != null;
+    }
+
+    /**
+     * "直接离桌"要不要先确认（N1）。
+     *
+     * <p>局中离桌会让本局作废（规则 33c）。Shift+右键离桌这个入口太容易误触 ——
+     * 一次手滑就毁掉整局，还会把整桌永久打成只记分（{@code scoreLocked}）。所以局中
+     * 一律先问一句，由调用方决定怎么确认；{@code /mahjong leave} 是明确意图，不走这里。</p>
+     *
+     * @return 坐着、且牌局进行中 → true（要先确认）
+     */
+    public boolean needsLeaveConfirm(UUID uuid) {
+        if (uuid == null || !isSeated(uuid)) {
+            return false;
+        }
+        return table.phase() == Table.Phase.RUNNING;
     }
 
     /**
@@ -491,6 +514,30 @@ public final class TableDriver {
         stepIfDue(now);
     }
 
+    /**
+     * 这张桌子是从存档恢复出来的（E1）：座位已经在 {@code Table} 里，人还没登录。
+     *
+     * <p>恢复后不能按 60 秒算宽限 —— 开服那一刻所有人都不在线，按 60 秒算等于
+     * "谁没在开服一分钟内登录，谁就丢座位"。所以恢复过的人先用
+     * {@link Config#restoreOfflineTicks()}，**登录过一次**之后才回到普通宽限。</p>
+     */
+    public void onRestore() {
+        restored = true;
+    }
+
+    /**
+     * 这个人的掉线宽限（tick）。
+     *
+     * <p>两种口径：恢复后还没登录过的人用"恢复宽限"；其余一律用规则值 60 秒。
+     * 恢复宽限配成 0 等于关掉这个特性。</p>
+     */
+    private long offlineGrace(UUID uuid) {
+        if (restored && cfg.restoreOfflineTicks() > 0 && !seenOnline.contains(uuid)) {
+            return cfg.restoreOfflineTicks();
+        }
+        return cfg.offlineTicks();
+    }
+
     /** 掉线宽限：超过时限判离桌（规则 19b / 33c），钱由调用方退。 */
     private void expireOffline(long now) {
         for (Seat s : Seat.values()) {
@@ -500,10 +547,11 @@ public final class TableDriver {
             }
             if (players.online(p.uuid)) {
                 offlineSince.remove(p.uuid);
+                seenOnline.add(p.uuid);
                 continue;
             }
             long since = offlineSince.computeIfAbsent(p.uuid, k -> now);
-            if (now - since < cfg.offlineTicks()) {
+            if (now - since < offlineGrace(p.uuid)) {
                 continue;
             }
             offlineSince.remove(p.uuid);

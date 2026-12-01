@@ -177,11 +177,29 @@ public final class WinChecker {
 
     /** 听牌张（13 张等待态）。返回的 BitSet 里置位的 kind 即进张。 */
     public static BitSet waitingTiles(Hand hand) {
+        return waitingTiles(hand, null);
+    }
+
+    /**
+     * 真听牌张：进张还必须"牌墙里还有"（S7）。
+     *
+     * <p>{@link #waitingTiles(Hand)} 只知道自己手里有几张 —— 如果等的牌四张全在别人的
+     * 牌河/副露里，它照样会说"听牌"，这就是**死听**。把公开信息里已经看得见的张数扣掉，
+     * 剩下的才是真能摸到的进张。</p>
+     *
+     * <p>注意 {@code visibleExcludingOwn} 的口径与 {@code AiView.visibleTiles()} 一致：
+     * **不含自己手牌**（自己手里的由 {@code hand.count(kind)} 补上）。</p>
+     *
+     * @param visibleExcludingOwn 34 种牌各自已经亮在桌面上的张数；{@code null} = 不考虑别人的牌
+     */
+    public static BitSet waitingTiles(Hand hand, int[] visibleExcludingOwn) {
         BitSet out = new BitSet(Tile.KIND_COUNT);
         int[] c = hand.counts();
         for (int k = 0; k < Tile.KIND_COUNT; k++) {
-            if (c[k] >= 4) {
-                continue;   // 4 张全在自己手里，不可能再摸到
+            int seenElsewhere = visibleExcludingOwn == null ? 0
+                    : Math.max(0, visibleExcludingOwn[k]);
+            if (c[k] + seenElsewhere >= 4) {
+                continue;   // 4 张全在自己手里或全亮在桌上，不可能再摸到
             }
             Hand copy = hand.copy();
             copy.add(k);
@@ -205,6 +223,31 @@ public final class WinChecker {
     /** 是否听牌（至少有一个进张）。 */
     public static boolean isTenpai(Hand hand) {
         return !waitingTiles(hand).isEmpty();
+    }
+
+    /**
+     * 是否**真**听牌：进张里至少有一种还没被桌面亮完（S7）。
+     *
+     * <p>和 {@link #waitingTiles(Hand, int[])} 语义相同，但找到第一种活进张就返回 ——
+     * AI 每回合要问很多次，不需要把所有进张都列出来。</p>
+     *
+     * @param visibleExcludingOwn 口径同 {@link #waitingTiles(Hand, int[])}
+     */
+    public static boolean isTenpai(Hand hand, int[] visibleExcludingOwn) {
+        int[] c = hand.counts();
+        for (int k = 0; k < Tile.KIND_COUNT; k++) {
+            int seenElsewhere = visibleExcludingOwn == null ? 0
+                    : Math.max(0, visibleExcludingOwn[k]);
+            if (c[k] + seenElsewhere >= 4) {
+                continue;
+            }
+            Hand copy = hand.copy();
+            copy.add(k);
+            if (isWinning(copy)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 是否存在一种"全部由刻子组成"的拆法（用于碰碰胡）。 */

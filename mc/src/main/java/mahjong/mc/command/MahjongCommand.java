@@ -130,7 +130,7 @@ public final class MahjongCommand {
                         + "/mahjong kong dark 1m / kong add 1m   自己回合暗杠 / 补杠\n"
                         + "/mahjong confirm   确认下一局（局末，30 秒不确认判离桌）\n"
                         + "/mahjong info   看手牌、托管、排队和倒计时\n"
-                        + "/mahjong leave   离桌（潜行右键也行）\n"
+                        + "/mahjong leave   离桌（潜行右键也行；局中会先让你确认）\n"
                         + "/mahjong start | reset   开局 / 散桌（需要 OP）"), false);
         return 1;
     }

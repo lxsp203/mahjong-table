@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import io.netty.buffer.Unpooled;
@@ -30,6 +31,7 @@ import mahjong.mc.layout.TableSnapshot;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.registry.ModBlocks;
 import mahjong.mc.server.ServerTables;
+import mahjong.mc.server.TableNbt;
 import mahjong.mc.wire.PublicTable;
 
 /**
@@ -46,6 +48,7 @@ import mahjong.mc.wire.PublicTable;
  *   <li><b>开局门</b>：第 1、2、3 局开局瞬间 {@code presenting == true}（v0.5.0 那个洞的回归）；</li>
  *   <li><b>真钱局守恒</b>：4 × 100 = 400，打完一局仍是 400；</li>
  *   <li><b>33b</b>：第 2 局结束后关掉一个假座位的自动确认 → 30 秒后它被判离桌、退款、整桌转只记分；</li>
+ *   <li><b>E1 持久化</b>：{@code TableNbt} 往返（开局前）+ 局中快照恢复成"本局作废"且钱守恒；</li>
  *   <li><b>不会卡死</b>：三局都能在时限内推进到结算。</li>
  * </ul>
  *
@@ -90,6 +93,8 @@ public final class ServerAutoTest {
     private static final List<UUID> sessionMocks = new ArrayList<>();
     /** 它被踢走时的余额（对账用）。 */
     private static int targetWallet;
+    /** 局中的 E1 快照只验一次。 */
+    private static boolean midHandPersistChecked;
     private static final List<String> lines = new ArrayList<>();
     private static int checks;
     private static int failures;
@@ -153,6 +158,10 @@ public final class ServerAutoTest {
                 if (table.handNumber() >= 1) {
                     check(driver.presenting(now), "第 1 局开局设了发牌门");
                     checkWire();
+                    if (!midHandPersistChecked) {
+                        midHandPersistChecked = true;
+                        checkPersistMidHand();
+                    }
                     stage = Stage.IN_HAND1;
                 }
             }
@@ -191,6 +200,7 @@ public final class ServerAutoTest {
                 if (table.phase() == Table.Phase.SETTLING) {
                     afterHand(3);
                     check(table.checkFailure() == null, "三局都没有不变量问题");
+                    checkRestart();
                     stage = Stage.DONE;
                     finish(server);
                 }
@@ -238,8 +248,94 @@ public final class ServerAutoTest {
         }
         check(added == 4, "补了 4 个假座位（各 " + MOCK_AMOUNT + " 钻）");
         check(walletSum() == 400, "真钱桌总额 400（4 × " + MOCK_AMOUNT + "）");
+        checkPersistBeforeHand();
         log("t=" + now + " 桌子放好并补 4 个假座位，等筹备期结束");
         stage = Stage.WAIT_HAND1;
+    }
+
+    // ------------------------------------------------------------------
+    // 持久化（E1）：NBT 往返 + 局中快照
+    // ------------------------------------------------------------------
+
+    /** E1：开局前存一次、读回来逐项对 —— 座位 / 钱包 / 模式 / 庄家 / 局号 / 阶段。 */
+    private static void checkPersistBeforeHand() {
+        CompoundTag saved = TableNbt.save(Map.of(TABLE_POS, table));
+        Table back = TableNbt.load(saved).get(TABLE_POS);
+        check(back != null, "E1：NBT 往返读回一张桌");
+        if (back == null) {
+            return;
+        }
+        check(back.handNumber() == table.handNumber(), "E1：局号（" + back.handNumber() + "）");
+        check(back.dealer() == table.dealer(), "E1：庄家（" + back.dealer() + "）");
+        check(back.mode() == table.mode(), "E1：模式（" + back.mode() + "）");
+        check(back.isScoreLocked() == table.isScoreLocked(), "E1：单向锁");
+        check(back.phase() == table.phase(), "E1：阶段（" + back.phase() + "）");
+        check(walletSumOf(back) == 400, "E1：四个假座位的钱包和 400");
+        int humans = 0;
+        for (Seat s : Seat.values()) {
+            Table.Player p = back.player(s);
+            if (p != null && p.human) {
+                humans++;
+            }
+        }
+        check(humans == 4, "E1：四个真人座位都回来了");
+    }
+
+    /**
+     * E1：局中快照 —— 恢复只能"本局作废"，所以阶段落到 SETTLING、没有牌局、
+     * 押注全额退回（钱守恒 400）。真要"局中续打"得走 replay，不走快照。
+     */
+    private static void checkPersistMidHand() {
+        CompoundTag saved = TableNbt.save(Map.of(TABLE_POS, table));
+        Table back = TableNbt.load(saved).get(TABLE_POS);
+        check(back != null, "E1(局中)：NBT 往返读回一张桌");
+        if (back == null) {
+            return;
+        }
+        check(back.phase() == Table.Phase.SETTLING, "E1(局中)：恢复成本局作废（SETTLING）");
+        check(back.game() == null, "E1(局中)：没有正在进行的牌局");
+        check(back.handNumber() == table.handNumber(), "E1(局中)：局号不变");
+        check(walletSumOf(back) == 400, "E1(局中)：押注退回，总额仍 400");
+    }
+
+    /**
+     * E1：把"服务器重启"在同一个进程里重放一遍 —— 存档 → 清运行时 → 从 NBT 重建 → 再登记座位。
+     *
+     * <p>验的是 {@code restoreSeats} 那段接线（生产路径唯一没被离线自检覆盖的部分）：
+     * 桌子还在、局号/模式/单向锁/余额都对、{@code SEATED} 重建成功。</p>
+     */
+    private static void checkRestart() {
+        int moneyDown = walletSum();
+        int hand = table.handNumber();
+        Table.Mode mode = table.mode();
+        boolean locked = table.isScoreLocked();
+        Table before = table;
+        UUID seated = null;
+        for (UUID id : sessionMocks) {
+            if (ServerTables.devIsSeated(id)) {
+                seated = id;
+                break;
+            }
+        }
+        int seatedBefore = ServerTables.devSeatedCount();
+
+        ServerTables.devReload(level);
+
+        Table back = ServerTables.table(level, TABLE_POS);
+        check(back != null, "E1(重启)：桌子从存档里回来了");
+        if (back == null) {
+            return;
+        }
+        check(back != before, "E1(重启)：是重新构造的对象（不是同一个引用）");
+        check(back.handNumber() == hand, "E1(重启)：局号 " + back.handNumber());
+        check(back.mode() == mode, "E1(重启)：模式 " + back.mode());
+        check(back.isScoreLocked() == locked, "E1(重启)：单向锁");
+        check(back.phase() == Table.Phase.SETTLING, "E1(重启)：局末状态（" + back.phase() + "）");
+        check(walletSumOf(back) == moneyDown, "E1(重启)：桌上余额还是 " + moneyDown);
+        check(ServerTables.devSeatedCount() == seatedBefore,
+                "E1(重启)：座位登记重建（" + ServerTables.devSeatedCount() + " 个）");
+        check(seated != null && ServerTables.devIsSeated(seated),
+                "E1(重启)：假座位的 UUID 回到了登记表");
     }
 
     /** 每局结束时记一笔：结束原因、倍数、谁的庄、四个人余额之和。 */
@@ -326,9 +422,14 @@ public final class ServerAutoTest {
 
 
     private static int walletSum() {
+        return walletSumOf(table);
+    }
+
+    /** 某张桌上真人的钱包之和（E1 的往返对账用）。 */
+    private static int walletSumOf(Table t) {
         int sum = 0;
         for (Seat s : Seat.values()) {
-            Table.Player p = table.player(s);
+            Table.Player p = t.player(s);
             if (p != null && p.human) {
                 sum += p.wallet;
             }

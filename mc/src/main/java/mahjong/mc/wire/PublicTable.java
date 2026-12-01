@@ -98,10 +98,29 @@ public record PublicTable(
                 s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats(), -1, -1, null, null);
     }
 
+    /**
+     * 打过牌、但现在没有牌局的桌子（E1 恢复之后）的样子。
+     *
+     * <p>局号 / 庄家 / 阶段 / 骰子照实写，牌面全空（牌局本身恢复不了：局中保存按
+     * "本局作废"处理）。<b>不能</b>退回 {@link #initial(int)} —— 那个写死"第 0 局、
+     * 满牌墙、SELF_ACTION"，客户端会把恢复过的桌子当成刚放下的新桌。</p>
+     */
+    private static PublicTable restored(Table t) {
+        TableSnapshot.SeatState[] seats = new TableSnapshot.SeatState[4];
+        for (int i = 0; i < 4; i++) {
+            seats[i] = new TableSnapshot.SeatState(0, List.<int[]>of(), new int[0]);
+        }
+        // 牌局本身不恢复：对外就报"这一局已经结束、没有牌"。桌子的真实阶段
+        //（WAITING / SETTLING / CLOSED）走 per-player 的 ClientboundSeatState。
+        return new PublicTable(t.handNumber(), t.dealer(), GameState.Phase.ENDED, 0,
+                t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(),
+                seats, -1, -1, null, null);
+    }
+
     public static PublicTable of(Table t) {
         GameState g = t.game();
         if (g == null) {
-            return initial(t.dealer().index());
+            return t.handNumber() == 0 ? initial(t.dealer().index()) : restored(t);
         }
         TableSnapshot.SeatState[] seats = new TableSnapshot.SeatState[4];
         for (Seat s : Seat.values()) {

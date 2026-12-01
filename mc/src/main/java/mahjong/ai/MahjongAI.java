@@ -9,6 +9,7 @@ import mahjong.core.Meld;
 import mahjong.core.Seat;
 import mahjong.core.Shanten;
 import mahjong.core.Tile;
+import mahjong.core.WinChecker;
 import mahjong.game.GameState;
 import mahjong.game.GameState.ActionType;
 import mahjong.game.GameState.Option;
@@ -160,6 +161,23 @@ public final class MahjongAI {
             }
         }
 
+        // S7：平手里把"死听"的候选剔掉（等的牌已经全亮在桌上）。只在平手时才问 ——
+        // isTenpai 要枚举 34 种牌，每手牌都问会拖慢 AI 一倍。
+        if (bestShanten == 0 && tied.size() > 1) {
+            int[] visible = view.visibleTiles();
+            List<Integer> alive = new ArrayList<>(tied.size());
+            for (int k : tied) {
+                Hand after = hand.copy();
+                after.remove(k);
+                if (WinChecker.isTenpai(after, visible)) {
+                    alive.add(k);
+                }
+            }
+            if (!alive.isEmpty()) {
+                tied = alive;                 // 全死听就保持原样：换哪张都一样等不到
+            }
+        }
+
         if (tied.size() == 1) {
             return tied.get(0);
         }
@@ -201,6 +219,26 @@ public final class MahjongAI {
             }
         }
         return total;
+    }
+
+    /**
+     * 死听感知的向听数：**死听按一向听算**（S7）。
+     *
+     * <p>向听数只看自己手里那 13 张，所以"等的牌已经四张全亮在桌上"也会算成 0 向听。
+     * 这个方法给"这一手到底是真听还是死听"一个判据（自检 / 将来做防守读牌用）。</p>
+     *
+     * <p>打牌时没有对每个候选都调它 —— {@link WinChecker#isTenpai(Hand, int[])} 要枚举
+     * 34 种牌，每回合全量问一遍会让 AI 慢一倍。实际做法见 {@code pickBestDiscard}：
+     * 只在**平手候选**里把死听剔掉。</p>
+     *
+     * @param visibleExcludingOwn 口径同 {@code WinChecker.waitingTiles(Hand, int[])}
+     */
+    public static int effectiveShanten(Hand hand, int[] visibleExcludingOwn) {
+        int s = Shanten.of(hand);
+        if (s == 0 && !WinChecker.isTenpai(hand, visibleExcludingOwn)) {
+            return 1;
+        }
+        return s;
     }
 
     /** 低档：完全不看向听数，只按"留对子、留搭子"打分，打分最低的。 */

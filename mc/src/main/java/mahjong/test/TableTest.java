@@ -46,6 +46,8 @@ public final class TableTest {
         testAutoAct();
         testSitNeedsConfirm();
         testWaitingNeedsConfirm();
+        testSnapshotRestore();
+        testRestoreScoreTable();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -799,5 +801,125 @@ public final class TableTest {
         eq(1, kicked.size(), "超时未确认 -> 判离桌");
         eq(128, kicked.get(0).wallet, "托管额度跟着人走，交给驱动方退款");
         eq(Table.Phase.CLOSED.ordinal(), t.phase().ordinal(), "人都走了，桌子关闭");
+    }
+
+    // ==================================================================
+    // 21. 存档：快照往返（E1）
+    // ==================================================================
+
+    /**
+     * 一张真钱桌打到一半时存档，读回来应该：
+     *
+     * <ul>
+     *   <li>座位 / UUID / 钱包 / 模式 / 庄家 / 局号 / 骰子 / 开牌墩 全部对得上；</li>
+     *   <li><b>局中的那局按作废处理</b>（{@code RUNNING} → {@code SETTLING}，没有 game）——
+     *       因为 {@code Player.wallet} 在本局结算前一直是"本局开始前"的数，押注在
+     *       {@code Ledger} 里，丢掉账本正好等于"押注全额退回"（规则 29b）；</li>
+     *   <li>钱一分不多不少；下一局还能正常开，还是真钱桌。</li>
+     * </ul>
+     */
+    private static void testSnapshotRestore() {
+        System.out.println("[T21] 存档：桌子快照往返（E1）");
+
+        Table t = new Table(4242L);
+        java.util.UUID[] uuids = new java.util.UUID[4];
+        int id = 1;
+        for (Seat s : Seat.values()) {
+            uuids[s.index()] = java.util.UUID.randomUUID();
+            t.sit(new Table.Player(id++, uuids[s.index()], "真人" + s.label(), true,
+                    100 - s.index() * 10), s);
+        }
+        t.startHand();
+        eq(Table.Mode.MONEY.ordinal(), t.mode().ordinal(), "T21.a 4 真人够钱 -> 真钱桌");
+
+        // 局中打一张，保证快照不是"刚发完牌"的空壳
+        Seat actor = t.game().actor();
+        int discard = -1;
+        for (Option o : t.game().options()) {
+            if (o.type == ActionType.DISCARD) {
+                discard = o.kind;
+                break;
+            }
+        }
+        t.act(actor, ActionType.DISCARD, discard);
+
+        int moneyBefore = totalWallet(t);
+        Table.Snapshot snap = t.snapshot();
+        Table r = Table.restore(snap);
+
+        eq(t.handNumber(), r.handNumber(), "T21.a 局号");
+        eq(t.dealer().ordinal(), r.dealer().ordinal(), "T21.a 庄家");
+        eq(t.mode().ordinal(), r.mode().ordinal(), "T21.a 模式");
+        check(!r.isScoreLocked(), "T21.a 真钱桌不该被锁成只记分");
+        eq(t.dieA(), r.dieA(), "T21.a 骰子 A");
+        eq(t.dieB(), r.dieB(), "T21.a 骰子 B");
+        eq(t.wallStartSeat(), r.wallStartSeat(), "T21.a 开牌墩座位");
+        eq(t.wallStartStack(), r.wallStartStack(), "T21.a 开牌墩墩号");
+        eq(Table.Phase.SETTLING.ordinal(), r.phase().ordinal(), "T21.b 局中快照恢复成局间（本局作废）");
+        check(r.game() == null, "T21.b 没有正在进行的牌局");
+
+        for (Seat s : Seat.values()) {
+            Table.Player p = r.player(s);
+            check(p != null, "T21.a 座位 " + s + " 还在");
+            if (p == null) {
+                continue;
+            }
+            check(uuids[s.index()].equals(p.uuid), "T21.a 座位 " + s + " 的 UUID");
+            eq(100 - s.index() * 10, p.wallet, "T21.c 局中保存的钱 = 本局开始前（押注未扣）");
+            check(!r.isConfirmed(s), "T21.b 恢复后未确认（下一局要重新点）");
+        }
+        eq(moneyBefore, totalWallet(r), "T21.c 恢复前后总额守恒");
+
+        for (Seat s : Seat.values()) {
+            r.confirm(r.player(s).id);
+        }
+        r.startHand();
+        eq(2, r.handNumber(), "T21.d 恢复后能开下一局");
+        eq(Table.Mode.MONEY.ordinal(), r.mode().ordinal(), "T21.d 仍是真钱桌");
+        eq(Table.STAKE, r.game().ledger().escrow(Seat.EAST), "T21.d 押注重新扣（钱数没被恢复弄乱）");
+        eq(Table.STAKE, r.game().ledger().escrow(Seat.NORTH), "T21.d 四家都重新扣押注");
+    }
+
+    // ==================================================================
+    // 22. 存档：只记分桌 / 新桌 / 关桌（E1）
+    // ==================================================================
+
+    /**
+     * 只记分桌恢复三件事：得分、{@code scoreLocked}（单向锁不能因为重启被解开）、局号。
+     * 另外钉住"新桌恢复后不能被误锁成只记分"（默认值是 {@code Mode.SCORE}，
+     * 如果恢复时用模式反推锁，就会把一张新桌永久打死）。
+     */
+    private static void testRestoreScoreTable() {
+        System.out.println("[T22] 存档：只记分桌 / 新桌 / 关桌（E1）");
+
+        java.util.UUID ua = java.util.UUID.randomUUID();
+        Table t = new Table(5150L);
+        t.sit(new Table.Player(1, ua, "A", true, 20), Seat.EAST);
+        t.startHand();                                   // 空座补人机 -> 只记分 + 单向锁
+        playOut(t);
+        int eastScore = t.player(Seat.EAST).score;
+        int hand = t.handNumber();
+
+        Table r = Table.restore(t.snapshot());
+        eq(Table.Mode.SCORE.ordinal(), r.mode().ordinal(), "T22.a 只记分模式一起恢复");
+        check(r.isScoreLocked(), "T22.a 单向锁一起恢复（重启不能解锁）");
+        eq(hand, r.handNumber(), "T22.a 局号");
+        eq(eastScore, r.player(Seat.EAST).score, "T22.a 得分");
+        eq(Table.Phase.SETTLING.ordinal(), r.phase().ordinal(), "T22.a 局末状态原样恢复");
+
+        // 新桌：WAITING / 0 局 / 没锁
+        Table fresh = new Table(1L);
+        Table rf = Table.restore(fresh.snapshot());
+        eq(Table.Phase.WAITING.ordinal(), rf.phase().ordinal(), "T22.b 新桌恢复还是等待开局");
+        eq(0, rf.handNumber(), "T22.b 局号 0");
+        check(!rf.isScoreLocked(), "T22.b 新桌不该被恢复误锁成只记分");
+
+        // 关掉的桌子：把同一张桌唯一的真人请走（省一次整局对局）
+        t.leave(ua);
+        eq(Table.Phase.CLOSED.ordinal(), t.phase().ordinal(), "T22.c 没真人了 -> 关桌");
+        Table rc = Table.restore(t.snapshot());
+        eq(Table.Phase.CLOSED.ordinal(), rc.phase().ordinal(), "T22.c 关桌状态一起恢复");
+        rc.sit(new Table.Player(2, java.util.UUID.randomUUID(), "D", true, 30), Seat.EAST);
+        eq(Table.Phase.WAITING.ordinal(), rc.phase().ordinal(), "T22.c 坐进来重新开门");
     }
 }

@@ -51,6 +51,8 @@ public final class TableDriverTest {
         testOfflineGrace();
         testReconnect();
         testLeaveAndDestroy();
+        testLeaveConfirm();
+        testRestoreGrace();
 
         System.out.println();
         System.out.println("驱动层自检项：" + checks + "，失败：" + failed);
@@ -332,6 +334,109 @@ public final class TableDriverTest {
         for (int i = 1; i < after.size(); i++) {
             check(after.get(i).reason().contains("拆"), "原因是拆桌");
         }
+    }
+
+    // ==================================================================
+    // D12：局中"直接离桌"要先确认（N1）
+    // ==================================================================
+
+    private static void testLeaveConfirm() {
+        System.out.println("[D12] 局中潜行右键：先确认，不直接作废");
+        Rig r = new Rig(11);
+        r.seatAll(100);
+
+        check(!r.driver.needsLeaveConfirm(A), "筹备期离桌不用确认");
+        check(!r.driver.needsLeaveConfirm(E), "没坐下的人不需要确认");
+
+        r.advance(r.cfg.lobbyTicks());
+        eq(Table.Phase.RUNNING, r.table.phase(), "已开局");
+        check(r.driver.needsLeaveConfirm(A), "局中离桌必须先确认（N1）");
+        check(!r.driver.needsLeaveConfirm(E), "旁观者永远不需要确认");
+
+        // 确认之后真的走命令 /mahjong leave，才允许离桌
+        check(r.driver.leave(A), "确认后离桌成功");
+        r.drain();
+        List<TableDriver.Event.Freed> freed = events(TableDriver.Event.Freed.class, r.events);
+        eq(1, freed.size(), "离桌报一笔退款");
+        eq(100, freed.get(0).amount(), "退款金额 = 托管额");
+        check(!r.driver.needsLeaveConfirm(B), "局已作废（SETTLING），剩下的人不用再确认");
+    }
+
+    // ==================================================================
+    // D13：存档恢复的宽限（E1）
+    // ==================================================================
+
+    /**
+     * 开服那一刻四家都不在线。如果按普通 60 秒宽限算，谁没在两分钟内登录谁就丢座位 ——
+     * 存档恢复等于白做了。所以恢复过的桌子对"还没登录过"的人用
+     * {@code Config.restoreOfflineTicks()}；**登录过一次**之后才回到普通宽限。
+     */
+    private static void testRestoreGrace() {
+        System.out.println("[D13] 存档恢复：没登录过的人有更长宽限（E1）");
+        TableDriver.Config cfg = TableDriver.Config.tiny(10);
+
+        Table table = new Table(31337L);
+        FakePlayers online = new FakePlayers();
+        UUID[] all = {A, B, C, D};
+        for (UUID u : all) {
+            online.join(u, name(u), 100);
+        }
+        TableDriver first = new TableDriver(table, cfg, online, u -> false);
+        for (Seat s : Seat.values()) {
+            check(first.sit(s, all[s.index()], 0), "先坐满 " + s);
+        }
+        Table restored = Table.restore(table.snapshot());
+
+        FakePlayers offline = new FakePlayers();
+        for (UUID u : all) {
+            offline.join(u, name(u), 100);
+            offline.setOffline(u);
+        }
+        TableDriver d = new TableDriver(restored, cfg, offline, u -> false);
+        d.onRestore();
+
+        long now = 0;
+        for (int i = 0; i < cfg.offlineTicks(); i++) {
+            d.tick(++now);
+        }
+        check(d.isSeated(A), "D13.a 恢复后过了普通宽限（" + cfg.offlineTicks() + " tick）也没踢");
+        while (now < cfg.restoreOfflineTicks()) {
+            d.tick(++now);
+        }
+        check(d.isSeated(A), "D13.a 恢复宽限差 1 tick 还在");
+        d.tick(++now);
+        check(!d.isSeated(A), "D13.a 到恢复宽限（" + cfg.restoreOfflineTicks() + " tick）判离桌");
+
+        // 登录过一次之后 -> 回到普通 60 秒宽限
+        Table table2 = new Table(31338L);
+        FakePlayers online2 = new FakePlayers();
+        for (UUID u : all) {
+            online2.join(u, name(u), 100);
+        }
+        TableDriver first2 = new TableDriver(table2, cfg, online2, u -> false);
+        for (Seat s : Seat.values()) {
+            check(first2.sit(s, all[s.index()], 0), "第二张桌坐满 " + s);
+        }
+        Table restored2 = Table.restore(table2.snapshot());
+
+        FakePlayers p2 = new FakePlayers();
+        for (UUID u : all) {
+            p2.join(u, name(u), 100);
+            p2.setOffline(u);
+        }
+        TableDriver d2 = new TableDriver(restored2, cfg, p2, u -> false);
+        d2.onRestore();
+
+        long t = 0;
+        p2.setOnline(A);
+        d2.tick(++t);                          // A 登录了（seenOnline）
+        p2.setOffline(A);                      // 又掉线
+        for (int i = 0; i < cfg.offlineTicks(); i++) {
+            d2.tick(++t);
+        }
+        check(d2.isSeated(A), "D13.b 登录过一次的人按普通宽限（还没到）");
+        d2.tick(++t);
+        check(!d2.isSeated(A), "D13.b 普通宽限到了就踢");
     }
 
     // ==================================================================

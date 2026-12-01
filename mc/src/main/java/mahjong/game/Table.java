@@ -810,6 +810,93 @@ public final class Table {
         return Collections.unmodifiableList(log);
     }
 
+    // ==================================================================
+    // 存档 / 恢复（E1）
+    // ==================================================================
+
+    /** 一个座位在存档里的样子。人机的 {@code uuid} 为 null。 */
+    public record SeatSnapshot(int id, java.util.UUID uuid, String name, boolean human,
+                               int wallet, int score, boolean confirmed) {
+    }
+
+    /**
+     * 一张桌子的可存档快照。
+     *
+     * <p><b>只存"桌子层"，不存牌局本身</b>：座位、模式、庄家、局号、骰子、确认状态。
+     * 局中保存时 {@code wallet} 还是本局开始前的数（{@link #afterHand()} 才会把账本写回），
+     * 所以 {@link #restore(Snapshot)} 把 {@code RUNNING} 当成"本局作废"落到 {@code SETTLING} ——
+     * 与规则 29b / 33c 的口径一致：账本丢弃、押注全额退回，钱不会多也不会少。</p>
+     *
+     * <p>这样做的代价是"局中重启 = 本局作废"，收益是不用给 {@code GameState} 写一套
+     * 序列化、也不会恢复出半局不一致的牌。真要做到"局中续打"，正确做法是用 A1 的
+     * {@code Action} 记录 + seed 重放，而不是快照牌状态。</p>
+     *
+     * @param phase 保存时的阶段；{@code RUNNING} 在恢复时会变成 {@code SETTLING}
+     */
+    public record Snapshot(long seed, int handNumber, Seat dealer, Mode mode, boolean scoreLocked,
+                           Phase phase, int dieA, int dieB, int wallStartSeat, int wallStartStack,
+                           SeatSnapshot[] seats) {
+    }
+
+    /** 现在这张桌子的快照（纯数据，序列化交给 {@code mc/server}）。 */
+    public Snapshot snapshot() {
+        SeatSnapshot[] out = new SeatSnapshot[4];
+        for (Seat s : Seat.values()) {
+            Player p = seats[s.index()];
+            if (p == null) {
+                continue;
+            }
+            out[s.index()] = new SeatSnapshot(p.id, p.uuid, p.name, p.human,
+                    p.wallet, p.score, confirmed[s.index()]);
+        }
+        return new Snapshot(seedBase, handNumber, dealer, mode, scoreLocked, phase,
+                dieA, dieB, wallStartSeat, wallStartStack, out);
+    }
+
+    /**
+     * 从快照恢复一张桌子。
+     *
+     * <p>恢复出来的桌子**没有正在进行的牌局**：保存时若在局中，本局按作废处理
+     * （{@code SETTLING}，庄家不变 —— 流局/中止连庄，规则 30b），下一局从局间窗口重新开。</p>
+     *
+     * <p>不恢复的东西：日志、演示模式（开发用）、机器人对象（下一局 {@code prepareSeats} 重建）、
+     * 驱动层的计时（由 {@code TableDriver} 从"现在"重新数）。</p>
+     */
+    public static Table restore(Snapshot s) {
+        Table t = new Table(s.seed());
+        t.handNumber = Math.max(0, s.handNumber());
+        t.dealer = s.dealer() == null ? Seat.EAST : s.dealer();
+        t.mode = s.mode() == null ? Mode.SCORE : s.mode();
+        t.scoreLocked = s.scoreLocked();
+        t.dieA = clamp(s.dieA(), 1, 6);
+        t.dieB = clamp(s.dieB(), 1, 6);
+        t.wallStartSeat = Math.floorMod(s.wallStartSeat(), 4);
+        t.wallStartStack = clamp(s.wallStartStack(), 0, WALL_STACKS_PER_SIDE - 1);
+        t.phase = s.phase() == null ? Phase.WAITING
+                : (s.phase() == Phase.RUNNING ? Phase.SETTLING : s.phase());
+
+        SeatSnapshot[] ss = s.seats() == null ? new SeatSnapshot[4] : s.seats();
+        for (Seat seat : Seat.values()) {
+            SeatSnapshot p = seat.index() < ss.length ? ss[seat.index()] : null;
+            if (p == null) {
+                t.confirmed[seat.index()] = false;
+                continue;
+            }
+            Player player = new Player(p.id(), p.uuid(), p.name() == null ? "?" : p.name(),
+                    p.human(), Math.max(0, p.wallet()));
+            player.score = p.score();
+            t.seats[seat.index()] = player;
+            t.confirmed[seat.index()] = p.confirmed();
+        }
+        t.version++;
+        t.note("从存档恢复：第 " + t.handNumber + " 局之后，" + t.phase + "，庄家 " + t.dealer);
+        return t;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
+    }
+
     public String lastLog() {
         return log.isEmpty() ? "" : log.get(log.size() - 1);
     }

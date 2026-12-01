@@ -42,8 +42,6 @@ public final class TableGeom {
     public static final double TABLE_HALF = TABLE_SIZE / 2;
     /** 桌面上表面高度（离地）。 */
     public static final double TABLE_TOP_Y = 0.85;
-    /** 最外圈桌沿宽度（装饰，不放牌）。比 BAND_OUT 到桌边的余量再收 4mm，避免刚好相等。 */
-    public static final double RIM = TABLE_HALF - 2.266 - 0.004;
 
     // ================================================================
     // 牌（宽 × 高 × 厚）
@@ -99,6 +97,19 @@ public final class TableGeom {
     public static final double BAND_IN = MELD_OUT + 0.0125;
     /** 手牌带外沿：立牌只吃牌厚。 */
     public static final double BAND_OUT = BAND_IN + TILE_T;
+
+    /**
+     * 最外圈桌沿宽度（装饰，不放牌）。
+     *
+     * <p><b>必须由手牌带外沿反推，不能写死数字</b>（S5）：以前这里是
+     * {@code TABLE_HALF - 2.266 - 0.004}，2.266 是当时 {@link #BAND_OUT} 的值。
+     * 一旦改牌厚 / 牌高 / 牌河行距，{@code BAND_OUT} 会动而桌沿不动，牌会压到桌沿上
+     * 而没人报警。现在桌沿永远是"手牌带外沿到桌边"再收 4mm。</p>
+     *
+     * <p>声明顺序也有讲究：它依赖 {@link #BAND_OUT}，所以放在后面 —— Java 的简单名
+     * 前向引用在初始化器里是非法的，写死数字当初大概就是为了绕开这一点。</p>
+     */
+    public static final double RIM = TABLE_HALF - BAND_OUT - 0.004;
 
     /** 手牌格位数。 */
     public static final int HAND_SLOTS = 14;

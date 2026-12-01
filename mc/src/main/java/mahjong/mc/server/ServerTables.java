@@ -8,8 +8,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -104,11 +107,19 @@ public final class ServerTables {
     private static final int DISCARD_TICKS = DISCARD_SECONDS * 20;
     /** 掉线宽限（规则 19b：60 秒）。 */
     private static final int OFFLINE_TICKS = 60 * 20;
+    /**
+     * 从存档恢复后、**还没登录过**的人的宽限（E1）。
+     *
+     * <p>开服那一刻所有人都不在线，按 60 秒算等于"谁没在开服一分钟内登录，谁就丢座位"。
+     * 默认 5 分钟，可用 {@code -Dmahjong.restoreSeconds=600} 放宽；配 0 等于关掉这个特性。</p>
+     */
+    private static final int RESTORE_OFFLINE_TICKS =
+            Integer.getInteger("mahjong.restoreSeconds", 300) * 20;
 
     /** 一次驱动的全部时间参数（规则值只有这一份）。 */
     private static final TableDriver.Config CONFIG = new TableDriver.Config(
             STEP_TICKS, DEAL_PAUSE, LOBBY_START_TICKS, LOBBY_BETWEEN_TICKS,
-            CONFIRM_TICKS, RESPONSE_TICKS, DISCARD_TICKS, OFFLINE_TICKS);
+            CONFIRM_TICKS, RESPONSE_TICKS, DISCARD_TICKS, OFFLINE_TICKS, RESTORE_OFFLINE_TICKS);
 
     // ------------------------------------------------------------------
     // 登记表
@@ -203,6 +214,46 @@ public final class ServerTables {
     public static void register(ServerLevel level, BlockPos master) {
         TableStore.get(level).getOrCreate(master);
         driver(level, master);
+    }
+
+    /**
+     * 开服：把存档里的座位登记放回 {@code SEATED} / {@code PendingStore}（E1）。
+     *
+     * <p>{@link TableStore} 已经把桌子（座位、模式、庄家、局号、钱包）从 NBT 读回来了；
+     * 这一步补上"谁坐在哪张桌"这份跨桌索引，并告诉驱动层"这张桌子是恢复的"
+     * （离线宽限从 {@code RESTORE_OFFLINE_TICKS} 算，而不是 60 秒）。</p>
+     *
+     * <p><b>不恢复运行时计时</b>：筹备期 / 局间 / 确认窗口 / 发牌门都从"现在"重新数 ——
+     * 恢复旧计时只会让玩家在登录前就超时。</p>
+     */
+    public static void restoreSeats(MinecraftServer server) {
+        int tables = 0;
+        int humans = 0;
+        for (ServerLevel level : server.getAllLevels()) {
+            for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {
+                Table table = entry.getValue();
+                TableRef key = ref(level, entry.getKey());
+                TableDriver d = driver(level, entry.getKey());
+                d.onRestore();
+                tables++;
+                if (table.phase() == Table.Phase.CLOSED) {
+                    continue;                    // 已经关掉的桌子没有真人（33b/33c 只在没人时关桌）
+                }
+                for (Seat s : Seat.values()) {
+                    Table.Player p = table.player(s);
+                    if (p == null || !p.human || p.uuid == null) {
+                        continue;
+                    }
+                    SEATED.put(p.uuid, key);
+                    PendingStore.get(server).set(p.uuid, p.wallet);
+                    humans++;
+                }
+            }
+        }
+        if (tables > 0) {
+            MahjongMod.LOG.info("[mahjong] 从存档恢复 {} 张桌子、{} 个真人座位（离线宽限 {} 秒）",
+                    tables, humans, RESTORE_OFFLINE_TICKS / 20);
+        }
     }
 
     /** 放下桌子时要不要开演示局（默认关；开发时在工作目录放一个 {@code .demo}）。 */
@@ -442,11 +493,41 @@ public final class ServerTables {
     /** 右键牌桌：普通右键入座，潜行右键离桌。 */
     public static InteractionResult interact(ServerPlayer player, ServerLevel level, BlockPos master) {
         if (player.isShiftKeyDown()) {
-            leave(player);
+            leaveByShiftClick(player, level, master);
         } else {
             sit(player, level, master);
         }
         return InteractionResult.CONSUME;
+    }
+
+    /**
+     * 潜行右键离桌（N1：局中不直接走）。
+     *
+     * <p>局中离桌会让本局作废（规则 33c），而且会把整桌永久打成只记分（Q18=B）。
+     * 潜行右键太容易误触，所以局中只给一个可点击的「确认离桌」；真要退的人点一下就走，
+     * 手滑的人不会再毁掉一局。{@code /mahjong leave} 是明确意图，命令路径不拦。</p>
+     */
+    private static void leaveByShiftClick(ServerPlayer player, ServerLevel level, BlockPos master) {
+        TableRef key = SEATED.get(player.getUUID());
+        if (key == null) {
+            message(player, "你没坐在麻将桌上（普通右键入座）");
+            return;
+        }
+        if (!key.pos().equals(master)) {
+            message(player, "你坐在另一张桌子上；离桌请对那张桌潜行右键，或 /mahjong leave");
+            return;
+        }
+        TableDriver d = DRIVERS.get(key);
+        if (d != null && d.needsLeaveConfirm(player.getUUID())) {
+            Component text = Component.literal("局中离开会让本局作废（规则 33c）。要退请点 ")
+                    .append(Component.literal("[确认离桌]").withStyle(style -> style
+                            .withColor(ChatFormatting.RED)
+                            .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
+                                    "/mahjong leave"))));
+            player.displayClientMessage(text, false);
+            return;
+        }
+        leave(player);
     }
 
     /**
@@ -706,8 +787,39 @@ public final class ServerTables {
         return new ArrayList<>(MOCK);
     }
 
+    /**
+     * 开发自测用：把"服务器重启"在同一个进程里重放一遍（E1 的验收）。
+     *
+     * <p>存档 → 清运行时静态表 → 用同一份 NBT 重建 {@link TableStore} → 再走一遍
+     * {@link #restoreSeats}。和真重启的差别只有 JVM 和世界文件，代码路径是同一条
+     * （{@code TableNbt.save} / {@code TableNbt.load} / {@code Table.restore}）。</p>
+     *
+     * <p>注意它<b>不退款</b>：重启不是拆桌，钱应该还在座位上。</p>
+     */
+    public static void devReload(ServerLevel level) {
+        CompoundTag nbt = TableNbt.save(TableStore.get(level).all());
+        DRIVERS.clear();
+        SEATED.clear();
+        SEATED_PLAYERS.clear();
+        FORCED.clear();
+        SETTLED.clear();
+        TableStore.get(level).devReplace(TableNbt.load(nbt));
+        restoreSeats(level.getServer());
+    }
+
+    /** 开发自测用：现在登记在册的座位数（跨维度）。 */
+    public static int devSeatedCount() {
+        return SEATED.size();
+    }
+
+    /** 开发自测用：这个 UUID 现在是否还登记着座位。 */
+    public static boolean devIsSeated(UUID uuid) {
+        return uuid != null && SEATED.containsKey(uuid);
+    }
+
     /** 清掉我这张桌子上的假人（局中不允许）。 */
-    public static int mockClear(ServerPlayer caller) {        TableRef key = SEATED.get(caller.getUUID());
+    public static int mockClear(ServerPlayer caller) {
+        TableRef key = SEATED.get(caller.getUUID());
         TableDriver d = key == null ? null : DRIVERS.get(key);
         if (d == null) {
             message(caller, "先坐到牌桌上");
@@ -803,6 +915,7 @@ public final class ServerTables {
 
     @SubscribeEvent
     public static void onServerStarted(net.minecraftforge.event.server.ServerStartedEvent event) {
+        restoreSeats(event.getServer());
         if (!java.nio.file.Files.exists(java.nio.file.Path.of(".recipe-check"))) {
             return;
         }
@@ -882,7 +995,9 @@ public final class ServerTables {
         if (level != null) {
             pushView(level, key.pos(), player);
         }
-        message(player, "已回到 " + seat + " 座（牌局还在）");
+        message(player, d.table().game() == null && d.table().phase() == Table.Phase.SETTLING
+                ? "已回到 " + seat + " 座；重启前那一局已作废（押注退回），/mahjong confirm 开下一局"
+                : "已回到 " + seat + " 座（牌局还在）");
         MahjongMod.LOG.info("[mahjong] {} 重连回到 {} 座", player.getName().getString(), seat);
     }
 

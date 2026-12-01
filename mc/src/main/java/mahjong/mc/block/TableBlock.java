@@ -2,6 +2,9 @@ package mahjong.mc.block;
 
 import javax.annotation.Nullable;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -93,14 +96,58 @@ public class TableBlock extends BaseEntityBlock {
      *
      * <p>不用 {@code BlockEntity.setRemoved()}：那个在<b>区块卸载</b>时也会调用，
      * 会把还在打的牌局误删。{@code onRemove} 只在方块被替换时触发。</p>
+     *
+     * <p><b>任意一块被移除都拆整桌</b>（S4）：以前只有玩家拆会清掉其余 24 格，爆炸或
+     * {@code /setblock} 只毁掉被点名的这一块 —— 桌面上留下 24 个孤儿块（每个还带渲染器），
+     * 世界里出现"半张桌子"。现在无论哪一块先没，都走同一条 {@link #teardown}。</p>
      */
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean isMoving) {
-        if (!level.isClientSide && state.is(this) && !newState.is(this)
-                && state.getValue(PART) == 0) {
-            ServerTables.unregister((ServerLevel) level, pos);
+        if (!level.isClientSide && state.is(this) && !newState.is(this)) {
+            BlockPos master = masterPos(pos, state);
+            if (!TEARING_DOWN.contains(master)) {
+                teardown(level, master);
+            }
         }
         super.onRemove(state, level, pos, newState, isMoving);
+    }
+
+    /** 正在拆的桌子（主块坐标）。防止"清兄弟块"时每一块都再触发一次拆桌。 */
+    private static final Set<BlockPos> TEARING_DOWN = new HashSet<>();
+
+    /**
+     * 拆整桌：清掉世界里还剩下的块 + 注销桌子（钱由 {@code ServerTables.unregister} 退）。
+     *
+     * <p>由 {@link #onRemove} / {@link #playerWillDestroy} 共用。重入保护用的是
+     * {@link #TEARING_DOWN} —— 清块本身也会触发 {@code onRemove}，没有它就会递归。</p>
+     */
+    private void teardown(Level level, BlockPos master) {
+        teardownExcept(level, master, null);
+    }
+
+    /**
+     * 拆整桌，但可以留一块不主动清（{@code keep}）。
+     *
+     * <p>玩家拆桌时要留<b>被点的那一块</b>给原版去毁 —— 战利品表要走正常的掉落路径，
+     * 自己 {@code setBlock(AIR)} 掉的话桌子就不掉物品了。</p>
+     */
+    private void teardownExcept(Level level, BlockPos master, @Nullable BlockPos keep) {
+        TEARING_DOWN.add(master);
+        try {
+            for (int dx = 0; dx < SIDE; dx++) {
+                for (int dz = 0; dz < SIDE; dz++) {
+                    BlockPos p = master.offset(dx, 0, dz);
+                    if (!p.equals(keep) && level.getBlockState(p).is(this)) {
+                        level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+                    }
+                }
+            }
+            if (level instanceof ServerLevel server) {
+                ServerTables.unregister(server, master);
+            }
+        } finally {
+            TEARING_DOWN.remove(master);
+        }
     }
 
     @Override
@@ -112,7 +159,10 @@ public class TableBlock extends BaseEntityBlock {
      * 右键：空手站到哪一侧就坐哪一家；<b>潜行右键</b>是离桌（B1.4）。
      *
      * <p>入座会把钱包里的钻石"托管"到牌桌上（钱包当场清空），离桌再按余额装回来 ——
-     * 见 {@link mahjong.mc.server.ServerTables#sit}。</p>
+     * 见 {@link mahjong.mc.server.ServerTables#interact}。</p>
+     *
+     * <p><b>局中潜行右键不会直接离桌</b>（N1）：局中离开 = 本局作废 + 整桌永久只记分，
+     * 太容易被误触毁掉。局中只给一个可点击的「确认离桌」，命令 {@code /mahjong leave} 不受影响。</p>
      */
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player,
@@ -175,15 +225,9 @@ public class TableBlock extends BaseEntityBlock {
     @Override
     public void playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide) {
-            BlockPos master = masterPos(pos, state);
-            for (int dx = 0; dx < SIDE; dx++) {
-                for (int dz = 0; dz < SIDE; dz++) {
-                    BlockPos p = master.offset(dx, 0, dz);
-                    if (!p.equals(pos) && level.getBlockState(p).is(this)) {
-                        level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
-                    }
-                }
-            }
+            // 留 pos 给原版去毁：它走正常掉落（只掉一个桌子），并且会再触发一次 onRemove
+            // （那时全场已经清空，teardown 是幂等的）。
+            teardownExcept(level, masterPos(pos, state), pos);
         }
         super.playerWillDestroy(level, pos, state, player);
     }

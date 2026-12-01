@@ -6,11 +6,13 @@ import java.util.BitSet;
 import java.util.List;
 import java.util.Random;
 
+import mahjong.ai.MahjongAI;
 import mahjong.core.Hand;
 import mahjong.core.Ledger;
 import mahjong.core.Meld;
 import mahjong.core.Scorer;
 import mahjong.core.Seat;
+import mahjong.core.Shanten;
 import mahjong.core.Tile;
 import mahjong.core.Wall;
 import mahjong.core.WinChecker;
@@ -66,6 +68,7 @@ public final class SelfTest {
         testEventStream();
         testActionValidation();
         testDealGate();
+        testDeadWait();
 
         long ms = System.currentTimeMillis() - t0;
         System.out.println();
@@ -1675,5 +1678,41 @@ public final class SelfTest {
         gate.reset();
         check(!gate.presenting(3000), "25.f 复位后不再发牌");
         check(!gate.isArmed(), "25.f 复位后没有开过局");
+    }
+
+    /**
+     * [26] 死听（S7）：向听数只看自己手里那 13 张，看不到"等的牌已经全亮了"。
+     *
+     * <p>一手 {@code 123p 456p 789p 11s 23m} 等 1m / 4m，表面是两面听；
+     * 但 1m 和 4m 各 4 张全在别人牌河里时，它其实一张也等不到 —— 这就是死听。
+     * AI 的打牌排序用 {@code MahjongAI.effectiveShanten} 把这种牌按一向听算。</p>
+     */
+    private static void testDeadWait() {
+        System.out.println("[26] 死听：进张还剩不剩（S7）");
+
+        Hand hand = H("123p456p789p11s23m");
+        eq(13, hand.concealedTiles(), "26.a 夹具是 13 张");
+        eq(0, Shanten.of(hand), "26.a 向听数是 0（它以为自己听牌了）");
+        BitSet waits = WinChecker.waitingTiles(hand);
+        check(waits.get(Tile.of(0, 0)), "26.b 的进张包含 1m");
+        check(waits.get(Tile.of(0, 3)), "26.b 的进张包含 4m");
+        check(!waits.get(Tile.of(0, 1)), "26.b 2m 不是进张");
+
+        int[] visible = new int[Tile.KIND_COUNT];
+        visible[Tile.of(0, 0)] = 4;
+        visible[Tile.of(0, 3)] = 4;
+        check(!WinChecker.isTenpai(hand, visible), "26.c 两张进张各 4 张全亮 -> 死听");
+        check(WinChecker.isTenpai(hand), "26.c 不看桌面时仍然算听牌（老口径）");
+        eq(1, MahjongAI.effectiveShanten(hand, visible), "26.d 死听按一向听参与打牌排序");
+
+        int[] onlyOne = new int[Tile.KIND_COUNT];
+        onlyOne[Tile.of(0, 0)] = 4;
+        check(WinChecker.isTenpai(hand, onlyOne), "26.e 只亮完 1m，4m 还活着 -> 真听牌");
+        eq(0, MahjongAI.effectiveShanten(hand, onlyOne), "26.e 真听牌仍是 0 向听");
+
+        int[] empty = new int[Tile.KIND_COUNT];
+        eq(0, MahjongAI.effectiveShanten(hand, empty), "26.f 什么都没亮 -> 0 向听");
+        eq(1, MahjongAI.effectiveShanten(H("123p456p789p11s2m5m9s9s"), empty),
+                "26.g 一向听不受影响");
     }
 }

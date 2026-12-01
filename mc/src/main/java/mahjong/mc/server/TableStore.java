@@ -18,8 +18,10 @@ import mahjong.game.Table;
  * 也不跟着存档走），而是挂在 {@link SavedData} 里 —— 跟着维度存档走、按坐标分开，
  * 方块实体退化成渲染句柄。</p>
  *
- * <p><b>B1.1 的 NBT 还是空的</b>：{@link Table} 里的座位、模式、局号、seed、动作序列
- * 都还没写序列化，那是 E1 的事。现在只保证"容器在、表按坐标分开、重启后由方块实体重新登记"。</p>
+ * <p><b>E1（v0.5.4 起）存档不再是空的</b>：字段编码在 {@link TableNbt}，存的是
+ * {@link Table.Snapshot}（座位 / 模式 / 庄家 / 局号 / 骰子 / 钱包 / 确认）。局中保存时
+ * 本局按作废处理（下界说明见 {@link Table.Snapshot}），钱由 {@code PendingStore} 与
+ * 座位上的余额共同兜底。</p>
  */
 public final class TableStore extends SavedData {
 
@@ -62,15 +64,27 @@ public final class TableStore extends SavedData {
         return Collections.unmodifiableMap(tables);
     }
 
+    /**
+     * 开发自测用：整体替换表（模拟"重启后从 NBT 读回来"）。
+     *
+     * <p>生产路径是 {@link #load(CompoundTag)}；这个口子只是让 {@code ServerAutoTest}
+     * 能在同一个进程里把"重启"重放一遍，验 {@code restoreSeats} 那段接线。</p>
+     */
+    public void devReplace(Map<BlockPos, Table> replacement) {
+        tables.clear();
+        tables.putAll(replacement);
+        setDirty();
+    }
+
     @Override
     public CompoundTag save(CompoundTag tag) {
-        // E1：这里要写每桌的 Table（座位、模式、局号、seed、动作序列）。
-        // B1.1 只保证"容器跟着存档走一遍"，重启后由方块实体 onLoad 重新登记一张新桌。
-        return tag;
+        return TableNbt.save(tables);
     }
 
     private static TableStore load(CompoundTag tag) {
-        return new TableStore();
+        TableStore store = new TableStore();
+        store.tables.putAll(TableNbt.load(tag));
+        return store;
     }
 
     /** 同一张桌子每次重建都拿到同一副牌墙（但 E1 之前重启会重新开局，所以只是"稳定"。 */
