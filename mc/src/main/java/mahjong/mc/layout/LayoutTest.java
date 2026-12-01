@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import mahjong.core.Tile;
+
 import static mahjong.mc.layout.TableGeom.BAND_IN;
 import static mahjong.mc.layout.TableGeom.BAND_OUT;
 import static mahjong.mc.layout.TableGeom.RIM;
@@ -66,6 +68,9 @@ public final class LayoutTest {
 
         section("摊牌");
         showdown();
+
+        section("理牌");
+        handOrder();
 
         System.out.printf("%n自检项：%d，失败：%d%n", total, failed);
         if (failed > 0) {
@@ -510,5 +515,89 @@ public final class LayoutTest {
 
     private static long count(List<PlacedTile> tiles, PlacedTile.Zone zone) {
         return tiles.stream().filter(t -> t.zone() == zone).count();
+    }
+
+    // ================================================================
+    // 理牌（D6）
+    // ================================================================
+
+    /**
+     * 三种显示顺序都只重排"摸牌位之前"的那一段，最后一张永远不动。
+     *
+     * <p>这条断言写的是**约定**，不是实现：服务端用最后一位表示摸到的牌
+     * （{@code SnapshotLink.handForDisplay}），客户端换排法不能把这个信息弄丢。</p>
+     */
+    private static void handOrder() {
+        // 一手 13 张：0(2) 9(3) 18/20/22(各1) 27(2) 31 33，最后 5 是刚摸到的
+        int[] hand = {0, 0, 9, 9, 9, 18, 20, 22, 27, 27, 31, 33, 5};
+        int drawn = hand[hand.length - 1];
+
+        int[] suit = HandOrder.apply(hand, HandOrder.Mode.SUIT);
+        check("按牌种：长度不变", suit.length == hand.length);
+        check("按牌种：摸牌位还在最后", suit[suit.length - 1] == drawn);
+        check("按牌种：前面按 kind 升序", ascending(suit, 0, suit.length - 1));
+        check("按牌种：牌张只换顺序、没多没少", sameMultiset(suit, hand));
+
+        int[] honor = HandOrder.apply(hand, HandOrder.Mode.HONOR_FIRST);
+        check("字牌优先：摸牌位还在最后", honor[honor.length - 1] == drawn);
+        boolean sawNumber = false;
+        boolean honorFirst = true;
+        for (int i = 0; i < honor.length - 1; i++) {
+            boolean isHonor = Tile.isHonor(honor[i]);
+            if (!isHonor) {
+                sawNumber = true;
+            } else if (sawNumber) {
+                honorFirst = false;               // 字牌出现在数字牌之后
+            }
+        }
+        check("字牌优先：风/箭全部排在数字牌前面", honorFirst);
+        check("字牌优先：牌张没多没少", sameMultiset(honor, hand));
+
+        int[] byCount = HandOrder.apply(hand, HandOrder.Mode.COUNT);
+        check("按张数：摸牌位还在最后", byCount[byCount.length - 1] == drawn);
+        check("按张数：牌张没多没少", sameMultiset(byCount, hand));
+        // 9 是三张（碰到摸牌位之前最多），应该排第一；0/27 各两张排其后；单张最后
+        int[] expectHead = {9, 9, 9, 0, 0, 27, 27, 18, 20, 22, 31, 33};
+        check("按张数：三张 -> 对子 -> 单张，同数按牌种", Arrays.equals(
+                Arrays.copyOf(byCount, byCount.length - 1), expectHead));
+
+        check("重复调用是幂等的（按牌种）",
+                Arrays.equals(HandOrder.apply(suit, HandOrder.Mode.SUIT), suit));
+        check("换排法再换回来还是原顺序",
+                Arrays.equals(HandOrder.apply(HandOrder.apply(hand, HandOrder.Mode.HONOR_FIRST),
+                        HandOrder.Mode.SUIT), suit));
+
+        check("空手牌不炸", HandOrder.apply(new int[0], HandOrder.Mode.COUNT).length == 0);
+        check("null 当空手牌", HandOrder.apply(null, null).length == 0);
+        check("单张保持原样", Arrays.equals(HandOrder.apply(new int[]{7}, HandOrder.Mode.COUNT),
+                new int[]{7}));
+        check("null 模式按牌种处理", Arrays.equals(HandOrder.apply(hand, null), suit));
+    }
+
+    /** 前 {@code [from, to)} 段是否非降序。 */
+    private static boolean ascending(int[] a, int from, int to) {
+        for (int i = from + 1; i < to; i++) {
+            if (a[i - 1] > a[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 两个数组是不是同一副牌（逐 kind 计数相等）。 */
+    private static boolean sameMultiset(int[] a, int[] b) {
+        int[] count = new int[34];
+        for (int k : a) {
+            count[k]++;
+        }
+        for (int k : b) {
+            count[k]--;
+        }
+        for (int c : count) {
+            if (c != 0) {
+                return false;
+            }
+        }
+        return true;
     }
 }

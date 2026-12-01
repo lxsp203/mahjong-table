@@ -28,6 +28,10 @@ public final class ClientSetup {
     public static final KeyMapping OPEN_MAP = new KeyMapping(
             "key.mahjong.open_map", GLFW.GLFW_KEY_N, "key.categories.mahjong");
 
+    /** D6：理牌 —— 循环切换手牌显示顺序（按牌种 / 字牌优先 / 按张数）。 */
+    public static final KeyMapping SORT_HAND = new KeyMapping(
+            "key.mahjong.sort_hand", GLFW.GLFW_KEY_R, "key.categories.mahjong");
+
     private ClientSetup() {
     }
 
@@ -35,6 +39,7 @@ public final class ClientSetup {
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(OPEN_TABLE);
         event.register(OPEN_MAP);
+        event.register(SORT_HAND);
     }
 
     @SubscribeEvent

@@ -3,6 +3,9 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.5（2026-12-01）**：**D6 理牌** —— `HandOrder` 纯函数在「按牌种 / 字牌优先 / 按张数」
+> 之间切换，摸牌位（最后一张）永远不动；`R` 键 / `M` 面板按钮切换；顺序统一在 `ClientHands`
+> 入口应用，HUD / 输入层 / 平面图 / 3D 手牌共用一份。布局自检 111 → **127**。
 > **v0.5.4（2026-12-01）**：**E1 持久化** —— `TableNbt` 把座位 / 模式 / 庄家 / 局号 / 骰子 / 钱包
 > 写进 `SavedData`，开服 `restoreSeats` 重建 `SEATED` + `PendingStore`；局中保存的那局按
 > "本局作废、押注退回"恢复；恢复后未登录者 5 分钟宽限。同轮收口 **N1**（局中潜行右键先确认）、
@@ -65,8 +68,9 @@ mc/
 │   │       ├── TileAtlas.java       牌面/牌背/牌侧/骰子在图集里哪一格
 │   │       ├── TableSnapshot.java   布局函数的输入
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
+│   │       ├── HandOrder.java       D6：理牌（三种显示顺序，摸牌位不动）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      111 项自检
+│   │       └── LayoutTest.java      127 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -80,14 +84,14 @@ mc/
 ```bat
 test-logic.bat          :: 逻辑层自检 856 项，零 MC 依赖（故意不带 Forge classpath）
 test-driver.bat         :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 111 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）
-test-layout.bat         :: 只有布局 111 项（test-link 已包含，单独跑更快）
+test-link.bat           :: 接缝自检：布局 127 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）
+test-layout.bat         :: 只有布局 127 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
 autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位打三局（含 33b），~3 分钟，不开窗口
 autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.4.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.5.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -205,4 +209,6 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **E1（v0.5.4）**：持久化 —— `TableNbt` + `Table.Snapshot` + 开服 `restoreSeats` + 恢复宽限；
   局中保存按"本局作废、押注退回"恢复；自动验收含 NBT 往返 / 局中快照 / 重启重放
 - [x] **N1 / S4 / S5 / S7（v0.5.4）**：局中潜行右键先确认；任意一块被拆都清整桌；`RIM` 反推；AI 不守死听
-- [ ] V1 四人真钱 / V2–V4 真机联机 / D3 座位界面 / D5 相机 / D6 理牌 / C1·C4 动画音效
+- [x] **D6（v0.5.5）**：理牌 —— `HandOrder`（按牌种 / 字牌优先 / 按张数）+ `R` 键 + `M` 面板按钮；
+  顺序在 `ClientHands` 入口统一应用，摸牌位永远在最后
+- [ ] V1 四人真钱 / V2–V4 真机联机 / D3 座位界面 / D5 相机 / C1·C4 动画音效

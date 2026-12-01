@@ -73,6 +73,9 @@ public final class DevAutoShot {
                 return;
             }
             MahjongMod.LOG.info("[mahjong] dev auto-shot armed");
+            // 无人值守：窗口失焦时单机世界会被暂停（integrated server 停 tick），
+            // 自动验收就永远等不到开局 —— 所以开发钩子打开时强制关掉。
+            mc.options.pauseOnLostFocus = false;
             tick = 0;
         }
         tick++;

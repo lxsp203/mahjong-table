@@ -29,8 +29,15 @@ public final class TableScreen extends Screen {
 
     @Override
     protected void init() {
-        // 详情的"操作"在 TableHud；这里只放一个入口去 D2 平面图。
-        // （不靠 N 键：Screen 打开时按键不会触发 KeyMapping。）
+        // 详情的"操作"在 TableHud；这里只放入口：理牌（D6）+ 平面图（D2）。
+        // （不靠 N / R 键：Screen 打开时按键不会触发 KeyMapping。）
+        this.addRenderableWidget(net.minecraft.client.gui.components.Button
+                .builder(Component.literal("理牌：" + ClientHands.mode().label()), b -> {
+                    var mode = ClientHands.cycleMode();
+                    b.setMessage(Component.literal("理牌：" + mode.label()));
+                })
+                .bounds(this.width - 162, 8, 82, 18)
+                .build());
         this.addRenderableWidget(net.minecraft.client.gui.components.Button
                 .builder(Component.literal("平面图"), b -> {
                     if (this.minecraft != null) {

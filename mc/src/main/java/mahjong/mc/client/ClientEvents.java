@@ -2,6 +2,7 @@ package mahjong.mc.client;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.event.TickEvent;
@@ -79,6 +80,12 @@ public final class ClientEvents {
         }
         if (java.nio.file.Files.exists(CLICK_FLAG)) {
             maybeAutoClick(mc);
+        }
+        // D6：理牌（R）。放在"有界面就 return"之前 —— 但 Screen 打开时 KeyMapping 本来就不触发，
+        // 所以这里实际只在正常游玩（HUD 可见）时生效；M 详情面板里另有一颗按钮。
+        while (ClientSetup.SORT_HAND.consumeClick()) {
+            var mode = ClientHands.cycleMode();
+            mc.player.displayClientMessage(Component.literal("理牌：" + mode.label()), true);
         }
         if (mc.screen != null) {
             return;
