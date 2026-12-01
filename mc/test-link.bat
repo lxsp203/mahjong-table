@@ -12,6 +12,7 @@ if exist sources-link.txt del sources-link.txt
 for %%d in (core ai game) do dir /s /b src\main\java\mahjong\%%d\*.java >> sources-link.txt
 dir /s /b src\main\java\mahjong\mc\layout\*.java >> sources-link.txt
 dir /s /b src\main\java\mahjong\mc\link\*.java >> sources-link.txt
+dir /s /b src\main\java\mahjong\mc\anim\*.java >> sources-link.txt
 
 javac -encoding UTF-8 -d out-link @sources-link.txt
 if errorlevel 1 (
@@ -27,5 +28,10 @@ if errorlevel 1 exit /b 1
 echo.
 echo ===== logic -> snapshot -> layout =====
 java -Dstdout.encoding=UTF-8 -cp out-link mahjong.mc.link.LinkTest
+if errorlevel 1 exit /b 1
+
+echo.
+echo ===== animation =====
+java -Dstdout.encoding=UTF-8 -cp out-link mahjong.mc.anim.AnimTest
 if errorlevel 1 exit /b 1
 

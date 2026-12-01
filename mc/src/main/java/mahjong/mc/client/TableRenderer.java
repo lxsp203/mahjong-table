@@ -18,6 +18,8 @@ import net.minecraft.resources.ResourceLocation;
 
 import mahjong.core.Seat;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.anim.Frame;
+import mahjong.mc.anim.Motion;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.PlacedTile;
@@ -26,6 +28,7 @@ import mahjong.mc.layout.TableParts;
 import mahjong.mc.layout.TileAtlas;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * 牌桌渲染器。
@@ -275,10 +278,17 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
         float ticks = be.dealTicks(partialTick);
         boolean dealing = ticks < DealPlan.TOTAL_TICKS;
+        // 发牌期间不接局中动画：那一段由 drawFlights 负责，两套动画叠在一起会重影
+        Frame frame = dealing ? Frame.empty(0) : be.frame();
+        Set<PlacedTile> hidden = frame.hidden();
         VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
         for (PlacedTile t : tiles) {
             // 发牌动画期间，手牌先不画 —— 由下面的"飞行中的牌"顶替
             if (dealing && t.zone() == PlacedTile.Zone.HAND) {
+                continue;
+            }
+            // C1：正在飞的那张的终点先扣掉，否则会和飞行中的牌重影
+            if (!hidden.isEmpty() && hidden.contains(t)) {
                 continue;
             }
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
@@ -288,6 +298,25 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
         if (dealing) {
             drawFlights(vc, m, light, ov, be, ticks, cx0, cx1, cz0, cz1);
+            return;
+        }
+        drawMotions(vc, m, light, ov, frame, cx0, cx1, cz0, cz1);
+    }
+
+    /** C1：局中动画 —— 每张牌按它自己的起终点插值。 */
+    private static void drawMotions(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
+                                    float cx0, float cx1, float cz0, float cz1) {
+        long now = frame.ms();
+        for (Motion mo : frame.motions()) {
+            double px = mo.x(now);
+            double py = mo.y(now);
+            double pz = mo.z(now);
+            if (px < cx0 || px >= cx1 || pz < cz0 || pz >= cz1) {
+                continue;
+            }
+            PlacedTile flying = new PlacedTile(mo.kind(), px, py, pz,
+                    mo.w(), mo.h(), mo.d(), mo.face(), PlacedTile.Zone.HAND, 0);
+            tileBox(vc, m, light, ov, flying);
         }
     }
 

@@ -129,6 +129,18 @@ public final class Table {
     /** 状态版本号：每次状态变化 +1，用来判断"要不要给客户端重发视图"。 */
     private int version;
 
+    /** 动画事件环留几条（C1）：够一次突发（明杠/补杠 = 两步事件）+ 几步余量。 */
+    private static final int ANIM_RING = 8;
+    /**
+     * 最近发生的几个 {@link GameEvent}（C1 动画的输入）。
+     *
+     * <p>只留最近 {@link #ANIM_RING} 条：客户端每 4 tick 收一次视图，一步 6 tick，
+     * 稳态下每次恰好一条；留 8 条是为了"杠"那一步的两条 + 网络抖动时的追赶余量。</p>
+     */
+    private final java.util.ArrayDeque<GameEvent> animRing = new java.util.ArrayDeque<>();
+    /** 事件序号：单调递增，跨局不清零 —— 客户端靠它去重、靠差值判断"漏了几条"。 */
+    private long animSeq;
+
     public Table() {
         this(20260101L);
     }
@@ -297,6 +309,8 @@ public final class Table {
         // 生产驱动：不变量被破坏时把本局作废，而不是把异常抛到服务器主线程上（A10）。
         // 测试仍可直接调 game.debugCheck() 当场红。
         game.setFailFast(false);
+        // C1：把事件流接进环里。监听器抛异常不会带走牌局（GameState 自己兜）。
+        game.setListener(this::onAnimEvent);
         if (mode == Mode.MONEY) {
             for (Seat s : Seat.values()) {
                 game.setBalance(s, seats[s.index()].wallet);
@@ -670,6 +684,49 @@ public final class Table {
     /** 状态版本号，每次变化 +1。给"要不要重发视图"当键。 */
     public int version() {
         return version;
+    }
+
+    // ------------------------------------------------------------------
+    // 动画事件环（C1）
+    // ------------------------------------------------------------------
+
+    /** 最后一个事件的序号。<b>跨局不清零</b> —— 客户端靠它判断"漏了几条"。 */
+    public long animSeq() {
+        return animSeq;
+    }
+
+    /** 最近 {@code max} 条事件（旧 → 新）。没有就是空表。 */
+    public java.util.List<GameEvent> recentEvents(int max) {
+        if (animRing.isEmpty() || max <= 0) {
+            return java.util.List.of();
+        }
+        int skip = Math.max(0, animRing.size() - max);
+        java.util.List<GameEvent> out = new java.util.ArrayList<>(Math.min(max, animRing.size()));
+        int i = 0;
+        for (GameEvent e : animRing) {
+            if (i++ < skip) {
+                continue;
+            }
+            out.add(e);
+        }
+        return out;
+    }
+
+    /**
+     * 收一条事件。
+     *
+     * <p>{@code PASS} 不进环：它没有位移，只会把"漏了几条"的账算乱（客户端按 seq 差值判断漏包，
+     * 而 PASS 是"什么都没发生"）。{@code HAND_START} 进环，用来给客户端一个"这一局从这里开始"的锚点。</p>
+     */
+    private void onAnimEvent(GameEvent e) {
+        if (e == null || e.type == GameEvent.Type.PASS) {
+            return;
+        }
+        animSeq++;
+        animRing.addLast(e);
+        while (animRing.size() > ANIM_RING) {
+            animRing.removeFirst();
+        }
     }
 
     // ------------------------------------------------------------------

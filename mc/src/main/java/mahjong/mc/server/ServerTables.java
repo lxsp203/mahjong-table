@@ -39,6 +39,7 @@ import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.item.WalletItem;
 import mahjong.mc.layout.DealPlan;
+import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.net.ClientboundHand;
@@ -388,6 +389,8 @@ public final class ServerTables {
                 ServerPlayer player = server.getPlayerList().getPlayer(s.player());
                 if (player != null) {
                     SEATED_PLAYERS.put(s.player(), player);
+                    // C1 §6.6：坐下就钉在座位上，先把"怎么走"讲清楚，免得被当成卡死
+                    message(player, "已坐下（打牌期间不能走动）：潜行右键 / 局中两次确认 / /mahjong leave 离桌");
                 }
                 pending.set(s.player(), s.amount());
                 MahjongMod.LOG.info("[mahjong] {} 入座 {}，托管 {} 钻（{} 人）",
@@ -1112,6 +1115,9 @@ public final class ServerTables {
             d.tick(now);
             dispatch(level, key, d.drainEvents());
 
+            // 1.5) 坐下即锁定位置（C1 §6.6）：打牌时人不能走，手才动得起来
+            lockSeats(level, entry.getKey(), table);
+
             // 2) 结算（B1.7）：一局结束时给桌上的人播一条战报（每人一份文字，才看得清）
             announceSettlement(level, table, key);
 
@@ -1132,6 +1138,48 @@ public final class ServerTables {
 
     /** 每张桌子的强制加载状态（避免每 tick 重复下/撤 ticket）。 */
     private static final Map<TableRef, Boolean> FORCED = new HashMap<>();
+
+    /** 座位锁的容差（格）：小于它就当人已经站好了，不传送。 */
+    private static final double LOCK_SLOP = 0.3;
+
+    /**
+     * 坐下即锁定位置：把人钉在 {@link TableGeom#seatAnchor} 上。
+     *
+     * <p>为什么要有这个：打牌时人不能一边走一边看手臂做动作；而且"座位"必须是权威事实 ——
+     * 以前坐下了还能走开二十格，手牌包仍按座位发，两边对不上。</p>
+     *
+     * <p>做法是<b>宽容差 + 少传送</b>：客户端自己在 {@code MovementInputUpdateEvent} 里把移动输入清零
+     * （手感是"输入被吃掉"，不是"被拽回来"）；这里只在真漂了 0.3 格以上时才拉一次，
+     * 免得每 tick 发传送包把客户端搞抖。</p>
+     */
+    private static void lockSeats(ServerLevel level, BlockPos master, Table table) {
+        if (table == null) {
+            return;
+        }
+        List<ServerPlayer> players = seatedAt(level, master);
+        if (players.isEmpty()) {
+            return;
+        }
+        for (ServerPlayer p : players) {
+            Seat seat = table.seatOf(p.getUUID());
+            if (seat == null || p.level() != level || p.isPassenger()) {
+                continue;                                  // 没座位 / 在别的维度 / 坐着载具：都不动他
+            }
+            double[] a = TableGeom.seatAnchor(seat.index());
+            double ax = master.getX() + 2.5 + a[0];
+            double az = master.getZ() + 2.5 + a[1];
+            double ay = master.getY();
+            if (p.position().distanceToSqr(ax, ay, az) <= LOCK_SLOP * LOCK_SLOP) {
+                continue;
+            }
+            // 脚下没地方就别拉：否则人被吊在半空
+            if (!level.getBlockState(BlockPos.containing(ax, ay - 0.2, az)).blocksMotion()) {
+                continue;
+            }
+            p.teleportTo(level, ax, ay, az, p.getYRot(), p.getXRot());
+            p.setDeltaMovement(0, 0, 0);
+        }
+    }
 
     /** 给桌上每个真人推一份自己的 UI 状态（可选动作、倒计时、确认状态、托管）。 */
     private static void pushSeatStates(ServerLevel level, TableRef key, TableDriver d) {

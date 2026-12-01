@@ -6,6 +6,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.MovementInputUpdateEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -69,6 +70,35 @@ public final class ClientEvents {
     /** 玩家 Esc 关掉输入层后，同一次"该你动"不再自动弹。 */
     public static void dismissAuto(String signature) {
         lastAuto = signature == null ? "" : signature;
+    }
+
+    /**
+     * C1 §6.6：坐下之后不能走动。
+     *
+     * <p>这里是<b>手感</b>那一半（把输入吃掉，人就站得住，不会一抖一抖）；权威那一半在
+     * {@code ServerTables.lockSeats}（漂 0.3 格以上才拉一次）。潜行<b>不锁</b> —— 它是离桌入口。</p>
+     */
+    @SubscribeEvent
+    public static void onMovementInput(MovementInputUpdateEvent event) {
+        if (!isSeated()) {
+            return;
+        }
+        net.minecraft.client.player.Input input = event.getInput();
+        input.forwardImpulse = 0f;
+        input.leftImpulse = 0f;
+        input.jumping = false;
+        input.up = false;
+        input.down = false;
+    }
+
+    /** 我是不是正坐在一张还在用的牌桌上。 */
+    private static boolean isSeated() {
+        BlockPos table = ClientSeatStates.latest();
+        if (table == null || !ClientSeatStates.fresh(table, 2000)) {
+            return false;
+        }
+        ClientboundSeatState state = ClientSeatStates.get(table);
+        return state != null && state.seat >= 0 && state.tablePhase != Table.Phase.CLOSED;
     }
 
     @SubscribeEvent

@@ -21,6 +21,8 @@ import net.minecraftforge.network.PacketDistributor;
 import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
+import mahjong.mc.anim.Animator;
+import mahjong.mc.anim.Frame;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
@@ -77,8 +79,15 @@ public class TableBlockEntity extends BlockEntity {
         int tilesWall = -1;
         int tilesSeat = -99;
         int tilesHand = -1;
+        /** 收到过几份公开视图。C1：牌河变化（别人打牌）也要重算牌位，光看"墙张数/手牌版本"会漏。 */
+        int serial;
+        int tilesSerial = -1;
         long dealStartNanos;
         int handNumber;
+        /** C1：事件驱动的牌动画。 */
+        final Animator animator = new Animator();
+        /** 每帧只算一次（25 个方块实体共用）。 */
+        Frame frame = Frame.empty(0);
     }
 
     /** 服务端：上次广播的版本号。 */
@@ -257,8 +266,7 @@ public class TableBlockEntity extends BlockEntity {
         }
         TableSnapshot snap = snapshotFor();
         if (view.tiles == null
-                || view.tilesWall != snap.wallRemaining()
-                || view.tilesSeat != snap.viewerSeat()
+                || view.tilesSerial != view.serial
                 || view.tilesHand != ClientHands.version()) {
             view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
             view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
@@ -266,8 +274,36 @@ public class TableBlockEntity extends BlockEntity {
             view.tilesWall = snap.wallRemaining();
             view.tilesSeat = snap.viewerSeat();
             view.tilesHand = ClientHands.version();
+            view.tilesSerial = view.serial;
+            // C1：牌位重算之后喂给动画器 —— 它拿"上一条带事件的视图的牌位"和这一份做 diff
+            view.animator.update(view.tiles, view.table.animSeq(), view.table.animEvents(), nowMs());
         }
         return view.tiles;
+    }
+
+    /** 客户端墙钟（毫秒）。<b>不用 gameTime</b>：刚进世界会一次性补几百 tick（坑 #28）。 */
+    public static long nowMs() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /**
+     * 这一帧的动画：正在飞的牌 + 要在静态层里扣掉的牌。
+     *
+     * <p>25 个方块实体每帧各问一次，所以按毫秒缓存 —— 同一帧里所有人拿到的 {@code ms} 相同，
+     * 插值才不会各走各的。</p>
+     */
+    public Frame frame() {
+        long now = nowMs();
+        View view = VIEWS.get(masterPos());
+        if (view == null) {
+            return Frame.empty(now);
+        }
+        tilesFor();                         // 需要时会重建牌位并喂动画器
+        if (view.frame.ms() == now) {
+            return view.frame;
+        }
+        view.frame = new Frame(now, view.animator.motions(now), view.animator.hidden(now));
+        return view.frame;
     }
 
     /** 发牌动画：53 张牌从墙到手的起终点。 */

@@ -51,7 +51,19 @@ public record PublicTable(
         int winnerSeat,
         int winTile,
         int[] winnerHand,
-        Settlement settlement) {
+        Settlement settlement,
+        /* C1：动画事件（见 animSeq / animEvents 的说明） */
+        long animSeq,
+        int[] animEvents) {
+
+    /**
+     * 一条事件在数组里占几个 int：{@code type / seat / kind / from}。
+     *
+     * <p><b>为什么事件跟公开视图走同一条包</b>：事件和它对应的状态必须原子 ——
+     * 分开两条通道就会出现"先收到事件、后收到状态"，动画只能猜。重连时也只会拿到
+     * 环里最后几条，客户端靠 {@link #animSeq} 判断该不该播（见 {@code Animator#update}）。</p>
+     */
+    public static final int EVENT_INTS = 4;
 
     /**
      * 一局的结算（D4）：局末摊在桌上给四家看。
@@ -95,7 +107,7 @@ public record PublicTable(
     public static PublicTable initial(int dealerIndex) {
         TableSnapshot s = TableSnapshot.initial(dealerIndex);
         return new PublicTable(0, Seat.of(dealerIndex), GameState.Phase.SELF_ACTION,
-                s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats(), -1, -1, null, null);
+                s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats(), -1, -1, null, null, 0, new int[0]);
     }
 
     /**
@@ -114,7 +126,7 @@ public record PublicTable(
         //（WAITING / SETTLING / CLOSED）走 per-player 的 ClientboundSeatState。
         return new PublicTable(t.handNumber(), t.dealer(), GameState.Phase.ENDED, 0,
                 t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(),
-                seats, -1, -1, null, null);
+                seats, -1, -1, null, null, t.animSeq(), new int[0]);
     }
 
     public static PublicTable of(Table t) {
@@ -134,7 +146,26 @@ public record PublicTable(
                 t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(), seats,
                 winner, g.winTile(),
                 winner < 0 ? null : SnapshotLink.kinds(g.hand(g.winner())),
-                settlementOf(t, g));
+                settlementOf(t, g),
+                t.animSeq(), encodeEvents(t.recentEvents(4)));
+    }
+
+    /**
+     * {@link GameEvent} → 扁平 int 数组（4 个一段，旧 → 新）。
+     *
+     * <p>{@code PASS} 已经在 {@code Table} 里被挡掉了：它没有位移，留着只会让
+     * "漏了几条"的差值算错。</p>
+     */
+    private static int[] encodeEvents(List<mahjong.game.GameEvent> events) {
+        int[] out = new int[events.size() * EVENT_INTS];
+        int i = 0;
+        for (mahjong.game.GameEvent e : events) {
+            out[i++] = e.type.ordinal();
+            out[i++] = e.seat == null ? -1 : e.seat.index();
+            out[i++] = e.kind;
+            out[i++] = e.from == null ? -1 : e.from.index();
+        }
+        return out;
     }
 
     /**
@@ -204,6 +235,9 @@ public record PublicTable(
         if (settlement != null) {
             tag.put("settle", saveSettlement(settlement));
         }
+        // C1：动画事件（ring 里最近几条）+ 最后一条的序号
+        tag.putInt("aseq", (int) animSeq);
+        tag.putIntArray("aev", animEvents == null ? new int[0] : animEvents);
 
         ListTag seatsTag = new ListTag();
         for (TableSnapshot.SeatState st : seats) {
@@ -248,7 +282,9 @@ public record PublicTable(
                 tag.getInt("winner") - 1,
                 tag.getInt("winTile") - 1,
                 tag.contains("winnerHand") ? tag.getIntArray("winnerHand") : null,
-                tag.contains("settle", Tag.TAG_COMPOUND) ? loadSettlement(tag.getCompound("settle")) : null);
+                tag.contains("settle", Tag.TAG_COMPOUND) ? loadSettlement(tag.getCompound("settle")) : null,
+                tag.getInt("aseq"),
+                tag.getIntArray("aev"));
     }
 
     // ------------------------------------------------------------------

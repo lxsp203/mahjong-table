@@ -164,4 +164,21 @@ public final class TableGeom {
     public static double lookDownDegrees() {
         return Math.toDegrees(Math.atan(EYE_ABOVE_TOP / eyeToHandHorizontal()));
     }
+
+    /**
+     * 座位锚点：**坐下之后人就钉在这里**（C1 §6.6 的"锁定位置"）。
+     *
+     * <p>和 {@link #SEAT_R} 同一个来源 —— 布局按这个半径算张角，锁定按这个半径钉人，
+     * 两边不会是两个数。坐标约定见 {@code Layout.wx/wz}：東 +X、南 +Z、西 −X、北 −Z。</p>
+     *
+     * @return {@code {dx, dz}}，相对桌心
+     */
+    public static double[] seatAnchor(int seat) {
+        return switch (Math.floorMod(seat, 4)) {
+            case 0 -> new double[] {SEAT_R, 0};
+            case 1 -> new double[] {0, SEAT_R};
+            case 2 -> new double[] {-SEAT_R, 0};
+            default -> new double[] {0, -SEAT_R};
+        };
+    }
 }
