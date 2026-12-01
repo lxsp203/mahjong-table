@@ -79,9 +79,6 @@ public class TableBlockEntity extends BlockEntity {
         int tilesWall = -1;
         int tilesSeat = -99;
         int tilesHand = -1;
-        /** 收到过几份公开视图。C1：牌河变化（别人打牌）也要重算牌位，光看"墙张数/手牌版本"会漏。 */
-        int serial;
-        int tilesSerial = -1;
         long dealStartNanos;
         int handNumber;
         /** C1：事件驱动的牌动画。 */
@@ -265,16 +262,14 @@ public class TableBlockEntity extends BlockEntity {
             return List.of();
         }
         TableSnapshot snap = snapshotFor();
-        if (view.tiles == null
-                || view.tilesSerial != view.serial
-                || view.tilesHand != ClientHands.version()) {
+        // 每收到一份公开视图，applyView 都会把 tiles 置空 —— 所以"别人打牌（牌河变长）"也会重算。
+        if (view.tiles == null || view.tilesHand != ClientHands.version()) {
             view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
             view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
                     view.table.dealer().index());
             view.tilesWall = snap.wallRemaining();
             view.tilesSeat = snap.viewerSeat();
             view.tilesHand = ClientHands.version();
-            view.tilesSerial = view.serial;
             // C1：牌位重算之后喂给动画器 —— 它拿"上一条带事件的视图的牌位"和这一份做 diff
             view.animator.update(view.tiles, view.table.animSeq(), view.table.animEvents(), nowMs());
         }
