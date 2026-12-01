@@ -18,10 +18,14 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 import mahjong.game.GameState;
+import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.item.WalletItem;
 import mahjong.mc.registry.ModBlocks;
+import mahjong.mc.registry.ModItems;
+import mahjong.mc.server.ServerTables;
 
 /**
  * 开发用：自动摆一张牌桌、把镜头放到东家位置、截图、退出。
@@ -46,7 +50,18 @@ public final class DevAutoShot {
     private static final Path IDLE_FLAG = Path.of(".idle");
     /** run/.map：D2 平面图截图（配合 .shot）。 */
     private static final Path MAP_FLAG = Path.of(".map");
+    /** V4：出牌超时（15 秒）→ 判离桌 → 退款。 */
+    private static final Path VTEST_AFK = Path.of(".vtest-afk");
+    /** V3：演示局打到一半再坐 → 排队 → 局末入座 → 下一局打起来。 */
+    private static final Path VTEST_LATE = Path.of(".vtest-late");
+    /** V 组的报告（和客户端自动验收的报告分开）。 */
+    private static final Path VREPORT = Path.of("vtest-report.txt");
     private static int tick = -1;
+    /** "" = 不是 V 测试；"afk" / "late"。 */
+    private static String vtest = "";
+    /** late 场景：什么时候坐下的（排队起点）。 */
+    private static int vtestSatAt = -1;
+    private static boolean vtestSat;
     /** 入座之后等发牌放完再替你出一张牌（验证 B1.5 的命令链）。 */
     private static int discardAt = -1;
     /** 看到 SETTLING（一局结束）的那一刻；-1 = 还没等到。 */
@@ -76,6 +91,11 @@ public final class DevAutoShot {
             // 无人值守：窗口失焦时单机世界会被暂停（integrated server 停 tick），
             // 自动验收就永远等不到开局 —— 所以开发钩子打开时强制关掉。
             mc.options.pauseOnLostFocus = false;
+            // V 组：一次只跑一个场景（flag 文件的名字就是场景名）
+            vtest = Files.exists(VTEST_AFK) ? "afk" : Files.exists(VTEST_LATE) ? "late" : "";
+            if (!vtest.isEmpty()) {
+                MahjongMod.LOG.info("[mahjong] V 测试场景：{}", vtest);
+            }
             tick = 0;
         }
         tick++;
@@ -87,12 +107,35 @@ public final class DevAutoShot {
 
         if (tick == 40) {
             buildScene(server);
-        } else if (tick == 60 && (Files.exists(SIT_FLAG) || Files.exists(IDLE_FLAG))) {
+        } else if (tick == 45 && "late".equals(vtest)) {
+            // 场景是 setBlock 搭的，走不到 setPlacedBy，所以手动开一局演示（4 个 AI）。
+            // 等它 RUNNING 之后再坐 —— 那条路才是"局中右键 = 排队"。
+            Table at = ServerTables.table(server.overworld(), new BlockPos(-2, 100, -2));
+            if (at != null) {
+                at.enableDemo();
+                MahjongMod.LOG.info("[mahjong] V-late：先开演示局，等人局中坐进去");
+            }
+        } else if (tick == 60 && (Files.exists(SIT_FLAG) || Files.exists(IDLE_FLAG)
+                || "afk".equals(vtest))) {
             // 开发钩子：给玩家一个装了 100 钻的钱包，然后"右键"桌子入座一次
             devSit(server);
             if (Files.exists(SIT_FLAG)) {
                 discardAt = 600;
             }
+        } else if (tick == 60 && "late".equals(vtest)) {
+            // 故意先不坐：等演示局打起来再坐，走的才是"局中右键 = 排队"
+        } else if ("late".equals(vtest) && !vtestSat && tick >= 80 && tick % 10 == 0) {
+            Table at = ServerTables.table(server.overworld(), new BlockPos(-2, 100, -2));
+            if (at != null && at.phase() == Table.Phase.RUNNING) {
+                devSit(server);
+                vtestSat = true;
+                vtestSatAt = tick;
+                MahjongMod.LOG.info("[mahjong] V-late：演示局打到一半，现在入座（应被判为排队）");
+            }
+        } else if ("late".equals(vtest) && vtestSat && tick >= vtestSatAt + 100 && tick % 20 == 0) {
+            vtestLate(server);
+        } else if ("afk".equals(vtest) && tick == 1300) {
+            vtestAfk(server);
         } else if (tick == 600 && Files.exists(IDLE_FLAG)) {
             devIdleCheck(server);
         } else if (discardAt > 0 && tick >= discardAt) {
@@ -116,7 +159,7 @@ public final class DevAutoShot {
         } else if (tick == 330) {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");
-        } else if (tick > 330) {
+        } else if (tick > 330 && vtest.isEmpty()) {
             // D4：结算面板一出现就排一张 —— 它比"一局结束"晚几拍，而且点一下确认就关。
             // 屏幕 set 上之后的这一帧还没画 GUI，所以隔 3 tick 再截。
             if (endShot >= 0 && !settlementShot && mc.screen instanceof TableSettlementScreen) {
@@ -191,9 +234,85 @@ public final class DevAutoShot {
                 table != null, wallet, table == null ? "-" : table.phase());
     }
 
+    // ------------------------------------------------------------------
+    // V 组：真客户端上的超时 / 迟到（一次一个场景，报告写 vtest-report.txt）
+    // ------------------------------------------------------------------
+
+    /**
+     * V4：坐下之后**什么都不做** → 15 秒出牌超时 → 判离桌 → 托管退回。
+     *
+     * <p>这是一条只有真客户端才能走的链：超时判定的输入是"人没动作"，
+     * 服务端自动验收里的假座位没有连接，只能验驱动层、验不到"客户端不动"。</p>
+     */
+    private static void vtestAfk(MinecraftServer server) {
+        Minecraft mc = Minecraft.getInstance();
+        ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+        Table seated = ServerTables.seatedTable(p);
+        Table table = ServerTables.table(server.overworld(), new BlockPos(-2, 100, -2));
+        int wallet = walletDiamonds(p);
+        boolean kicked = seated == null;
+        boolean refunded = wallet > 0;
+        boolean closed = table != null && table.phase() == Table.Phase.CLOSED;
+        boolean started = table != null && table.handNumber() >= 1;
+        boolean ok = kicked && refunded && closed && started;
+        writeVReport(mc, "afk", ok, "坐下=" + (seated != null) + "；钱包=" + wallet
+                + "；桌子阶段=" + (table == null ? "-" : table.phase())
+                + "；局号=" + (table == null ? -1 : table.handNumber())
+                + "；期望：被踢 / 钱回钱包 / 桌子关闭 / 至少开过一局");
+    }
+
+    /**
+     * V3：演示局打到一半再坐下 → 走"局中右键 = 排队" → 局末自动入座 → 下一局真的打起来。
+     *
+     * <p>"迟到玩家"在单人环境里只能这样造：先让演示局（4 个 AI）跑起来，人再坐进去。
+     * 真正验的是排队那条队列：{@code sit()} 在 RUNNING 时只入队、不扣钱、不占座。</p>
+     */
+    private static void vtestLate(MinecraftServer server) {
+        Minecraft mc = Minecraft.getInstance();
+        ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+        Table seated = ServerTables.seatedTable(p);
+        // 注意：上桌那一刻 endDemo 会把局号复位成 0，而旧的演示局 game 还挂着（ENDED）。
+        // 所以不能只看 "game != null" —— 要等到**新的一局**真的开起来（局号 >= 1 且 game 没结束）。
+        if (seated != null && seated.handNumber() >= 1 && seated.game() != null
+                && seated.game().phase() != GameState.Phase.ENDED) {
+            writeVReport(mc, "late", true, "排队 " + (tick - vtestSatAt) + " tick 后上桌，第 "
+                    + seated.handNumber() + " 局在打（座位 " + seated.seatOf(p.getUUID()) + "）");
+            return;
+        }
+        if (tick > 3600) {
+            writeVReport(mc, "late", false, "到 3600 tick 还没上桌：坐下=" + (seated != null)
+                    + "，局号=" + (seated == null ? -1 : seated.handNumber()));
+        }
+    }
+
+    /** 包里所有钱包的钻石总数（退款到账的判据）。 */
+    private static int walletDiamonds(ServerPlayer p) {
+        int n = 0;
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            var s = p.getInventory().getItem(i);
+            if (s.getItem() == ModItems.WALLET.get()) {
+                n += WalletItem.diamonds(s);
+            }
+        }
+        return n;
+    }
+
+    private static void writeVReport(Minecraft mc, String scenario, boolean ok, String detail) {
+        String text = "mahjong V 测试（" + scenario + "）\n\n"
+                + detail + "\n"
+                + "RESULT: " + (ok ? "PASS" : "FAIL") + "\n";
+        try {
+            Files.writeString(VREPORT, text, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException ex) {
+            MahjongMod.LOG.warn("[mahjong] 写 V 报告失败：{}", ex.toString());
+        }
+        MahjongMod.LOG.info("[mahjong] V 测试 {} → RESULT: {}（{}）", scenario,
+                ok ? "PASS" : "FAIL", detail);
+        mc.stop();
+    }
+
     /** 入座之后用真实命令打一张，验证 /mahjong 的整条链（B1.5）。 */
-    private static void devDiscard(MinecraftServer server) {
-        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
+    private static void devDiscard(MinecraftServer server) {        ServerPlayer player = server.getPlayerList().getPlayers().get(0);
         mahjong.game.Table table = mahjong.mc.server.ServerTables.seatedTable(player);
         if (table == null || table.game() == null) {
             MahjongMod.LOG.info("[mahjong] dev discard：没有桌子");
