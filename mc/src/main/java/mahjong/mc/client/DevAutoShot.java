@@ -175,7 +175,14 @@ public final class DevAutoShot {
             // 发牌动画中间帧（骰子 45 tick + 发牌 61 tick，约 85~146）
             shot(mc, "deal");
             MahjongMod.LOG.info("[mahjong] shot(deal) at dealTicks={}", TableBlockEntity.lastDealTicks);
+        } else if (tick == 190) {
+            // 手臂：先把镜头压低到 35°（正常低头看手牌的角度），200 拍完再抬回 17°
+            mc.player.setXRot(35f);
         } else if (tick == 200) {
+            shot(mc, "arm");
+        } else if (tick == 205) {
+            mc.player.setXRot(17f);
+        } else if (tick == 215) {
             // 牌局刚走了几步
             shot(mc, "seat");
         } else if (tick == 780 && Files.exists(MAP_FLAG)) {

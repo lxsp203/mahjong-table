@@ -24,13 +24,19 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.10）
+## 现在能做什么（v0.5.11）
 
 - **牌会飞了（v0.5.9，C1 第一版）**：摸 / 打 / 碰 / 杠不再瞬移 —— 牌从牌墙、手牌带、牌河之间
   按距离定速飞过去（220–260 ms，落在服务端 6 tick 的一步之内）；**发牌时牌墙缺口一张张长出来**
   （136 → 83），不再是画好一帧贴到底；坐下之后人钉在座位锚点上，打牌时不会边走边打。
-  手臂和音效还没做
+  音效还没做
+- **第一人称手（P2.2 第一版，工作区未发版）**：坐下且第一人称时一直画一条右手（贴自己皮肤）：
+  平时搭在**桌沿**，输入层弹出时伸到自己的手牌带；横截面 0.65，指尖仍在牌心；会被桌子挡。
+  hover/点击/推倒还没接，截图待重拍；`-Dmahjong.arm=off` 回退
 - 放下 5×5 的牌桌，136 张牌按 §13 的方位摆好，掷骰定开牌墩，发牌动画按真实打法飞
+- **牌局进行中桌子拆不掉**：生存挖不动（`getDestroyProgress` 0），创造/爆炸/`/setblock` 会被
+  `onRemove` 放回去、也不掉物品；WAITING / CLOSED 才能拆（要先拆正在打的桌，`/mahjong leave`
+  或 OP `/mahjong reset`）
 - **牌局在服务端跑**：牌桌状态按主块坐标存在 `SavedData`，服务端每 0.3 秒一步；两张桌子各打各的，局中强制加载所在区块
 - **能坐下自己打**：右键入座（按你站的一侧认东南西北）、潜行右键离桌；`/mahjong d 1m` 出牌、`pong` / `kong` / `win` / `pass` / `confirm` / `start` / `reset` / `info`
 - **能看见自己那 13 张**：per-player 包只发给"坐在这个座位"的人，旁观者一张都收不到
@@ -82,7 +88,7 @@ mc/src/main/java/mahjong/
 - **V2 断线重连也有脚本了（v0.5.8）**：`autotest-v2.bat` 起一个专用服务端 + 一个真客户端，
   坐下打到第 1 局 → 服务端主动踢线 → 客户端 **4 秒后重连** → 回到东座、**牌局还在**（RUNNING）
 
-**还不能**：相机（D5）、事件驱动动画与音效（C1/C4）、
+**还不能**：相机（D5）、和牌推倒/流局淡出 + 音效（C1/C4）、手臂的 hover/点击/推倒（P2.3/P2.4）、
 真·4 人真钱桌的实机验证（V1 在 16G 机器上没跑成）。
 
 ## 怎么跑
@@ -98,7 +104,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 15 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.10.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.11.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -173,6 +179,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.11** | 2026-12-02 | **P2.2 手臂第一版 + 牌局中禁止拆桌**：世界坐标 **4×12×4 直臂**（`ArmRenderer`：`AFTER_ENTITIES` + `RenderHandEvent` cancel + 自己拿 `bufferSource` 并 flush）；坐下就画——平时手搭**桌沿**、输入层打开时伸到**手牌带**，横截面 `ARM_SCALE=0.65`；`TableBlock` 在 `RUNNING` / `SETTLING` 时拆不掉（`getDestroyProgress` 0 / `onRemove` 放回 / 不掉落）。自检 856 + 150 + 3038 + 58 = **4102** |
 | **v0.5.10** | 2026-12-02 | **C2 + P2.1**：杠补牌的缺口画在**尾端**（`TableSnapshot.wallTailDrawn` → `PublicTable.wallTail`，`DRAW_KONG` 从上一帧最后一张墙牌起飞，布局 150 / 动画 58）；手臂 IK `ArmRig`（纯 Java，A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）。自检 856 + 150 + 3038 + 58 = **4102** |
 | **v0.5.9** | 2026-12-01 | **C1 牌动画第一版**：`Table` 事件环 + `animSeq` 随公开视图下发；新纯 Java 包 `mc/anim`（`Animator` 用前后牌位 diff + 事件语义造 `Motion`，背压走 snap）；摸/打/碰/杠有位移；**坐下锁定位置**；`AnimTest` 33 项。实机修掉发牌缺口的三个 bug（`ticks<=0` / 发牌期间不重算 / rebase 不吃序号），实机数据：掷骰 136 满环 → 发牌 136→83，局中 56 条位移、0 异常。手臂与音效未做 |
 | **v0.5.8** | 2026-12-01 | **V2 真断线重连**：新增 `autotest-v2.bat`（专用服务端 + 1 客户端）+ `/mahjong vkick`（服务端踢线，`.v2-kick` 才开）+ `.v2-table` / `.v2-stop` 开发钩子。客户端坐下 → 等到第 1 局 RUNNING → 请求踢线 → 3 秒后 `ConnectScreen.startConnecting` 重连 → **回到东座、牌局还在（断线 4 秒）**。V 组只剩 V1（4 个真人） |
@@ -333,7 +340,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 |---|---|
 | C1 | ✅ **第一版（v0.5.9）**：摸/打/碰/杠有位移（事件驱动、按距离定时长），和牌推倒与流局淡出未做 |
 | C2 | ✅ **（2026-12-02）**：杠补牌的缺口画在**尾端**（`TableSnapshot.wallTailDrawn` → `PublicTable.wallTail`），`DRAW_KONG` 从上一帧最后一张墙牌起飞；`LayoutTest` +23、`AnimTest` +6 |
-| P2.1 | ✅ **（2026-12-02）**：手臂 IK `ArmRig`（纯 Java；A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）+ `AnimTest [A9]` 19 项。**P2.2 渲染 / P2.3 悬停 / P2.4 点击推倒未做** |
+| P2.1 | ✅ **（2026-12-02）**：直臂瞄准 `ArmRig`（**MC 的一根 4×12×4，没有肘**；A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）+ `AnimTest [A9]` 19 项。注：v0.5.10 提交时是两段 IK，P2.2 实机后按 MC 观感改回单段（见开发日志 §35）。**P2.3 悬停 / P2.4 点击推倒未做** |
+| P2.2 | 🔶 **第一版（2026-12-02）**：世界坐标手臂 pass（`ArmRenderer`，`AFTER_ENTITIES` + `RenderHandEvent` cancel + 自己拿 `bufferSource` 并 flush）；**坐下就画**：平时手搭桌沿、输入层打开时伸到手牌带中心；横截面 `ARM_SCALE=0.65`（指尖仍在牌心）。REST 版截图已删待重拍；hover / 点击 / slim 皮肤 / 手持物未做 |
 | C4 | 声音（摸打碰杠胡、骰子） |
 
 ### S · 已知缺陷（评审里挂起的）
@@ -342,7 +350,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 |---|---|---|
 | S1 | AI 低档实际上是"永不副露" | 两档差距过大（63% vs 25%） |
 | S2 | AI 平手分支只算前 4 个候选（偏向低 kind） | 选牌有系统性偏置 |
-| S4 | ✅ 已修（v0.5.4）：任意一块被爆炸/命令拆掉都会清整桌 25 格并注销 | — |
+| S4 | ✅ 已修（v0.5.4）：任意一块被爆炸/命令拆掉都会清整桌 25 格并注销；**牌局进行中（RUNNING / SETTLING）改为拆不掉**（`getDestroyProgress` 0 + `onRemove` 放回 + 不掉落），见开发日志 §36 | — |
 | S5 | ✅ 已修（v0.5.4）：`RIM` 改由 `BAND_OUT` 反推 | — |
 | S6 | 侧面 UV 每格重新起算 | 木纹重复，现在看不出来 |
 | S7 | ✅ 已修（v0.5.4）：`WinChecker.waitingTiles(hand, visible)` 扣掉亮完的牌；AI 打牌在平手候选里剔掉死听 | — |

@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
@@ -30,6 +31,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import mahjong.game.Table;
 import mahjong.mc.server.ServerTables;
 
 /**
@@ -94,16 +96,27 @@ public class TableBlock extends BaseEntityBlock {
     /**
      * 方块真的从世界里消失时（拆桌 / 爆炸 / {@code /setblock}）注销这张桌子。
      *
+     * <p><b>牌局进行中（RUNNING / SETTLING）不注销，而是把块放回去</b>：创造模式、爆炸、
+     * {@code /setblock}、{@code /fill} 这些绕开挖掘进度的路径都靠这里兜底；生存模式的挖掘
+     * 由 {@link #getDestroyProgress} 返回 0 挡掉，掉落由 {@link #playerDestroy} 挡掉。</p>
+     *
      * <p>不用 {@code BlockEntity.setRemoved()}：那个在<b>区块卸载</b>时也会调用，
      * 会把还在打的牌局误删。{@code onRemove} 只在方块被替换时触发。</p>
      *
      * <p><b>任意一块被移除都拆整桌</b>（S4）：以前只有玩家拆会清掉其余 24 格，爆炸或
      * {@code /setblock} 只毁掉被点名的这一块 —— 桌面上留下 24 个孤儿块（每个还带渲染器），
-     * 世界里出现"半张桌子"。现在无论哪一块先没，都走同一条 {@link #teardown}。</p>
+     * 世界里出现"半张桌子"。现在无论哪一块先没，都走同一条 {@link #teardown}；
+     * 牌局中是例外（放回去）。</p>
      */
     @Override
     public void onRemove(BlockState state, Level level, BlockPos pos, BlockState newState, boolean isMoving) {
         if (!level.isClientSide && state.is(this) && !newState.is(this)) {
+            if (gameActive(level, pos, state)) {
+                // 牌局进行中：不管是挖、创造模式、爆炸还是 /setblock，都把它放回去。
+                // （挖/放回去的瞬间由 getDestroyProgress / playerDestroy 一起兜住）
+                level.setBlock(pos, state, Block.UPDATE_ALL);
+                return;
+            }
             BlockPos master = masterPos(pos, state);
             if (!TEARING_DOWN.contains(master)) {
                 teardown(level, master);
@@ -153,6 +166,40 @@ public class TableBlock extends BaseEntityBlock {
     @Override
     public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
         return SHAPE;
+    }
+
+    /**
+     * 牌局进行中（RUNNING / SETTLING）挖不动：返回 0，生存模式连进度都没有。
+     *
+     * <p>创造模式 / 爆炸 / 命令不受这个影响，由 {@link #onRemove} 把块放回去兜底；
+     * 掉落由 {@link #playerDestroy} 挡掉，防止"拆一块 → 刷一个桌子的物品"。</p>
+     */
+    @Override
+    public float getDestroyProgress(BlockState state, Player player, BlockGetter level, BlockPos pos) {
+        if (gameActive(level, pos, state)) {
+            return 0.0F;
+        }
+        return super.getDestroyProgress(state, player, level, pos);
+    }
+
+    /** 牌局进行中不给掉落（块会被 {@link #onRemove} 放回去）。 */
+    @Override
+    public void playerDestroy(Level level, Player player, BlockPos pos, BlockState state,
+                              @Nullable BlockEntity blockEntity, ItemStack tool) {
+        if (!level.isClientSide && gameActive(level, pos, state)) {
+            return;
+        }
+        super.playerDestroy(level, player, pos, state, blockEntity, tool);
+    }
+
+    /** 这张桌子是不是正在打（RUNNING / SETTLING）。只有服务端知道权威阶段。 */
+    private static boolean gameActive(BlockGetter level, BlockPos pos, BlockState state) {
+        if (!(level instanceof ServerLevel server)) {
+            return false;
+        }
+        Table table = ServerTables.table(server, masterPos(pos, state));
+        return table != null
+                && (table.phase() == Table.Phase.RUNNING || table.phase() == Table.Phase.SETTLING);
     }
 
     /**
@@ -221,10 +268,17 @@ public class TableBlock extends BaseEntityBlock {
     // 拆除
     // ================================================================
 
-    /** 拆任何一块，整张桌子一起消失，只掉一个物品。 */
+    /** 拆任何一块，整张桌子一起消失，只掉一个物品；**牌局进行中不允许拆**。 */
     @Override
     public void playerWillDestroy(Level level, BlockPos pos, BlockState state, Player player) {
         if (!level.isClientSide) {
+            if (gameActive(level, pos, state)) {
+                if (player instanceof ServerPlayer sp) {
+                    sp.displayClientMessage(Component.literal(
+                            "牌局进行中，不能拆桌；先 /mahjong leave（OP 可 /mahjong reset）"), false);
+                }
+                return;
+            }
             // 留 pos 给原版去毁：它走正常掉落（只掉一个桌子），并且会再触发一次 onRemove
             // （那时全场已经清空，teardown 是幂等的）。
             teardownExcept(level, masterPos(pos, state), pos);

@@ -62,16 +62,21 @@ public final class AnimTuning {
 
     // ---- 手臂（P2）----
 
-    /** 上臂（肩→肘）。 */
-    public static final double ARM_UPPER = 0.30;
-    /** 前臂（肘→腕）。 */
-    public static final double ARM_FOREARM = 0.35;
-    /** 手（腕→指尖）。 */
-    public static final double ARM_HAND = 0.10;
-    /** 总臂展 = 0.75。 */
-    public static final double ARM_REACH = ARM_UPPER + ARM_FOREARM + ARM_HAND;
-    /** 目标不能比这个更近（再近手臂就折死了，夹到最小伸展）。 */
+    /**
+     * 臂展（格）。**MC 的手臂是一段 4×12×4 的直臂**：12 px = 0.75 格，从肩到指尖，
+     * 没有肘、没有前臂/手腕的分段（`PlayerModel` 里就是一根）。
+     */
+    public static final double ARM_REACH = 0.75;
+    /** 目标不能比这个更近（再近手臂就缩没了，夹到最小伸展）。 */
     public static final double ARM_MIN = 0.15;
+    /**
+     * 第一人称手臂的**视觉粗细缩放**（只改横截面，不改"指尖到目标"的长度）。
+     *
+     * <p>世界坐标的 1:1 手臂在近景太大（2026-12-02 实机：用户说"手太大"）；原版第一人称手
+     * 是相机空间且缩过的。这里把 4×12×4 的横截面缩到一半，长度仍然按肩→指尖算，
+     * 所以指尖还在牌心上，只是手臂变细。调这一个数即可（0.5 = 原宽度的一半）。</p>
+     */
+    public static final double ARM_SCALE = 0.65;
 
     /** 肩点离地高度（格）。桌面在 0.85，站姿肩高 1.42。 */
     public static final double SHOULDER_Y = 1.42;

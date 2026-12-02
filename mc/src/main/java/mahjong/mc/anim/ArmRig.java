@@ -3,7 +3,7 @@ package mahjong.mc.anim;
 import mahjong.mc.layout.TableGeom;
 
 /**
- * 第一人称手臂的纯数学（P2.1）：肩点 + 探身 + 两段 IK + 目标夹紧。**零 Minecraft 依赖。**
+ * 第一人称手臂的纯数学（P2.1）：肩点 + 探身 + **单段直臂**瞄准 + 目标夹紧。**零 Minecraft 依赖。**
  *
  * <h2>A 方案：肩点跟着悬停的那一格走</h2>
  *
@@ -16,14 +16,16 @@ import mahjong.mc.layout.TableGeom;
  * {@link AnimTuning#ARM_LEAN_DOWN}。实体本身不动（座位锁仍然把玩家钉在锚点上），
  * 侧移只发生在<b>渲染出来的肩点</b>上。</p>
  *
- * <h2>骨架与 IK</h2>
+ * <h2>骨架：一段，没有肘</h2>
  *
  * <pre>
- *   肩 ──0.30── 肘 ──0.35── 腕 ──0.10── 指尖
+ *   肩 ───────────── 0.75 ───────────── 指尖
+ *              （4×12×4 的一根直臂）
  * </pre>
  *
- * <p>两段骨用余弦定理解：先按"指尖 = 目标、手 0.10 格沿前臂方向"反推腕点，再在
- * 肩→腕的轴上解肘。肘往<b>下方</b>弯（牌桌在手的下方），手臂看起来是自然垂下再伸出去。
+ * <p><b>MC 的 {@code PlayerModel} 就是一根 4×12×4 的直臂</b>（12 px = 0.75 格），没有上臂/前臂/
+ * 手腕的分段，也没有肘。所以这里不做两段 IK：从肩点朝目标取方向，长度夹到
+ * [{@link AnimTuning#ARM_MIN}, {@link AnimTuning#ARM_REACH}]，指尖就落在这条射线上。
  * 目标超出 0.75 时整条手臂沿方向伸直，指尖落在可达球面上，{@link Arm#reachable()} 为 false。</p>
  *
  * <h2>坐标</h2>
@@ -75,17 +77,14 @@ public final class ArmRig {
     }
 
     /**
-     * 解出来的一条手臂。
+     * 解出来的一条手臂：一根直的 4×12×4。
      *
      * @param shoulder  肩点（已含探身/侧移）
-     * @param elbow     肘
-     * @param wrist     腕
-     * @param fingertip 指尖
+     * @param fingertip 指尖（手臂末端）
      * @param reachable 目标有没有落在 [0.15, 0.75] 的可达区间里
      * @param error     指尖到目标的距离（可达时 ≈0，不可达时 = 超出的部分）
      */
-    public record Arm(Point shoulder, Point elbow, Point wrist, Point fingertip,
-                      boolean reachable, double error) {
+    public record Arm(Point shoulder, Point fingertip, boolean reachable, double error) {
     }
 
     private ArmRig() {
@@ -165,7 +164,7 @@ public final class ArmRig {
     // ------------------------------------------------------------------
 
     /**
-     * 伸手够 {@code target}：自动算侧移后的肩点，再解 IK。
+     * 伸手够 {@code target}：自动算侧移后的肩点，再算这根直臂。
      *
      * <p>这是渲染层 / 输入层 hover 应该用的入口 —— 目标点必须来自当前这一帧的
      * {@code Layout}（同一份手牌顺序），不要自己另算。</p>
@@ -175,7 +174,7 @@ public final class ArmRig {
     }
 
     /**
-     * 给定肩点，解两段骨 + 手。
+     * 给定肩点，算一根直臂：肩 → 目标方向，长度夹在 [0.15, 0.75]。
      *
      * @param shoulder 肩点
      * @param target   指尖目标
@@ -189,35 +188,11 @@ public final class ArmRig {
         } else {
             dir = delta.times(1.0 / d);
         }
-
         double clamped = Math.max(AnimTuning.ARM_MIN,
                 Math.min(AnimTuning.ARM_REACH, d));
-        double wristDist = clamped - AnimTuning.ARM_HAND;
-        Point wrist = shoulder.plus(dir.times(wristDist));
-
-        // 余弦定理：肩→腕 距离已知，解肘
-        double l1 = AnimTuning.ARM_UPPER;
-        double l2 = AnimTuning.ARM_FOREARM;
-        double a = (l1 * l1 - l2 * l2 + wristDist * wristDist) / (2 * wristDist);
-        double h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
-        Point bend = bendDown(dir);
-        Point elbow = shoulder.plus(dir.times(a)).plus(bend.times(h));
-
         Point fingertip = shoulder.plus(dir.times(clamped));
         boolean reachable = d >= AnimTuning.ARM_MIN - 1e-9 && d <= AnimTuning.ARM_REACH + 1e-9;
-        return new Arm(shoulder, elbow, wrist, fingertip, reachable, fingertip.distance(target));
-    }
-
-    /** 肘的弯折方向：垂直于手臂、尽量朝下。手臂竖直时退回 +Z。 */
-    private static Point bendDown(Point dir) {
-        Point down = new Point(0, -1, 0);
-        double dot = dir.x * down.x + dir.y * down.y + dir.z * down.z;
-        Point perp = new Point(down.x - dir.x * dot, down.y - dir.y * dot, down.z - dir.z * dot);
-        double len = perp.length();
-        if (len < 1e-9) {
-            return new Point(0, 0, 1);
-        }
-        return perp.times(1.0 / len);
+        return new Arm(shoulder, fingertip, reachable, fingertip.distance(target));
     }
 
     /**
