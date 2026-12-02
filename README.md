@@ -16,7 +16,7 @@ mc/src/main/java/mahjong/
     ├── net/     ⭐ per-player 手牌包（ClientboundHand）
     ├── wire/    ⭐ 公开视图的 NBT 线格式（PublicTable）
     ├── link/     逻辑层 → 快照的翻译器 + 接缝自检（3038 项：每步 × 每座位）
-    └── layout/   纯数学：牌桌几何 + 摆牌 + 站位 + 摊牌（127 项自检）
+    └── layout/   纯数学：牌桌几何 + 摆牌 + 站位 + 摊牌（150 项自检）
 ```
 
 规则依据：[`规则总表-v2.md`](规则总表-v2.md)（72 条 + §13 三条 + §14 两条，0 待定）。
@@ -24,7 +24,7 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.9）
+## 现在能做什么（v0.5.10）
 
 - **牌会飞了（v0.5.9，C1 第一版）**：摸 / 打 / 碰 / 杠不再瞬移 —— 牌从牌墙、手牌带、牌河之间
   按距离定速飞过去（220–260 ms，落在服务端 6 tick 的一步之内）；**发牌时牌墙缺口一张张长出来**
@@ -91,14 +91,14 @@ mc/src/main/java/mahjong/
 cd mc
 test-logic.bat      :: 逻辑层 856 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-driver.bat     :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat       :: 布局 127 + 接缝 3038 + 动画 33 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
-test-layout.bat     :: 只有布局 127 项
+test-link.bat       :: 布局 150 + 接缝 3038 + 动画 58 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
+test-layout.bat     :: 只有布局 150 项
 autotest-server.bat :: 服务端自动验收：放桌 + 4 个假座位打三局（含 33b 踢人退款 + E1 往返/重启），~3 分钟，不开窗口
 autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 15 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.8.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.10.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -140,7 +140,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 0 | 规则文档：72 条 + §13 三条 + §14 两条 | ✅ |
 | 1 | 逻辑层：core / ai / game | ✅ 856 项自检（含钱包与驱动层） |
 | 2 | Forge 1.20.1 工程 | ✅ 一个 jar |
-| 3 | 牌桌：25 块、图集、方位字 | ✅ 127 项布局自检 |
+| 3 | 牌桌：25 块、图集、方位字 | ✅ 150 项布局自检 |
 | 4 | 136 张牌：34 牌面 + 牌背 + 牌侧 | ✅ |
 | 4.5 | 掷骰定开牌墩 + 发牌动画 | ✅ |
 | 5a | 逻辑层并入源码树 + 翻译器 + 接缝自检（A0） | ✅ |
@@ -173,6 +173,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.10** | 2026-12-02 | **C2 + P2.1**：杠补牌的缺口画在**尾端**（`TableSnapshot.wallTailDrawn` → `PublicTable.wallTail`，`DRAW_KONG` 从上一帧最后一张墙牌起飞，布局 150 / 动画 58）；手臂 IK `ArmRig`（纯 Java，A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）。自检 856 + 150 + 3038 + 58 = **4102** |
 | **v0.5.9** | 2026-12-01 | **C1 牌动画第一版**：`Table` 事件环 + `animSeq` 随公开视图下发；新纯 Java 包 `mc/anim`（`Animator` 用前后牌位 diff + 事件语义造 `Motion`，背压走 snap）；摸/打/碰/杠有位移；**坐下锁定位置**；`AnimTest` 33 项。实机修掉发牌缺口的三个 bug（`ticks<=0` / 发牌期间不重算 / rebase 不吃序号），实机数据：掷骰 136 满环 → 发牌 136→83，局中 56 条位移、0 异常。手臂与音效未做 |
 | **v0.5.8** | 2026-12-01 | **V2 真断线重连**：新增 `autotest-v2.bat`（专用服务端 + 1 客户端）+ `/mahjong vkick`（服务端踢线，`.v2-kick` 才开）+ `.v2-table` / `.v2-stop` 开发钩子。客户端坐下 → 等到第 1 局 RUNNING → 请求踢线 → 3 秒后 `ConnectScreen.startConnecting` 重连 → **回到东座、牌局还在（断线 4 秒）**。V 组只剩 V1（4 个真人） |
 | **v0.5.7** | 2026-12-01 | **V3 / V4 真客户端脚本**：新增 `autotest-v.bat afk\|late` + `DevAutoShot` 的 V 场景 + `run/vtest-report.txt`。`afk`：坐下不动 → 15 秒判离桌 → 钱包退回 576 → 桌子关闭（PASS）；`late`：演示局打到一半坐下 → 排队 400 tick → 局末上桌 → 第 1 局开打（PASS）。顺手修 `.shot` 钩子在窗口失焦时被单机暂停卡住的问题 |
@@ -194,7 +195,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 ## 经验（这个项目踩出来的，按值钱程度排）
 
-1. **可离线自检是最值钱的资产。** 856 + 3165 项，`javac && java` 秒级。它让"改规则层"这件事在
+1. **可离线自检是最值钱的资产。** 856 + 3246 项，`javac && java` 秒级。它让"改规则层"这件事在
    没有 Minecraft 的情况下也能放心做 —— 我改发牌顺序、改账本、改牌墙，全靠它兜底。
    **判据：动手前先问"有没有一个不用启动游戏就能变红的东西"。**
 
@@ -331,7 +332,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | # | 事项 |
 |---|---|
 | C1 | ✅ **第一版（v0.5.9）**：摸/打/碰/杠有位移（事件驱动、按距离定时长），和牌推倒与流局淡出未做 |
-| C2 | 杠补牌时"另一端让出一张"（`Layout` 要知道补了几个杠） |
+| C2 | ✅ **（2026-12-02）**：杠补牌的缺口画在**尾端**（`TableSnapshot.wallTailDrawn` → `PublicTable.wallTail`），`DRAW_KONG` 从上一帧最后一张墙牌起飞；`LayoutTest` +23、`AnimTest` +6 |
+| P2.1 | ✅ **（2026-12-02）**：手臂 IK `ArmRig`（纯 Java；A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）+ `AnimTest [A9]` 19 项。**P2.2 渲染 / P2.3 悬停 / P2.4 点击推倒未做** |
 | C4 | 声音（摸打碰杠胡、骰子） |
 
 ### S · 已知缺陷（评审里挂起的）
@@ -349,7 +351,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | # | 事项 |
 |---|---|
-| M1 | 5×5 的桌子配 12.5 cm 的牌显空 —— 缩桌还是放大牌？（连锁 127 项自检） |
+| M1 | 5×5 的桌子配 12.5 cm 的牌显空 —— 缩桌还是放大牌？（连锁 150 项自检） |
 | M2 | 牌背绳结是程序画的第一版 |
 | M3 | 骰子 0.17 格，比真实比例大 2 倍 |
 | M4 | 桌子侧面太暗（`entityCutoutNoCull` 吃方块光照） |

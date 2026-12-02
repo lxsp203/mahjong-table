@@ -60,6 +60,43 @@ public final class AnimTuning {
     /** 判断"这张牌就是那个终点"的容差（格）。 */
     public static final double POS_EPS = 1e-4;
 
+    // ---- 手臂（P2）----
+
+    /** 上臂（肩→肘）。 */
+    public static final double ARM_UPPER = 0.30;
+    /** 前臂（肘→腕）。 */
+    public static final double ARM_FOREARM = 0.35;
+    /** 手（腕→指尖）。 */
+    public static final double ARM_HAND = 0.10;
+    /** 总臂展 = 0.75。 */
+    public static final double ARM_REACH = ARM_UPPER + ARM_FOREARM + ARM_HAND;
+    /** 目标不能比这个更近（再近手臂就折死了，夹到最小伸展）。 */
+    public static final double ARM_MIN = 0.15;
+
+    /** 肩点离地高度（格）。桌面在 0.85，站姿肩高 1.42。 */
+    public static final double SHOULDER_Y = 1.42;
+    /**
+     * 悬停伸手时肩点前探（格）。
+     *
+     * <p>§13.2 原写 0.55；A 方案改成 0.60 —— 14 格手牌带横向 1.75 格，0.75 的臂展必须
+     * 配合"肩点沿桌边侧移"和更深一点的前探，才能让两端也在可达半径内。</p>
+     */
+    public static final double ARM_LEAN_FORWARD = 0.60;
+    /** 悬停伸手时肩点下沉（格）。 */
+    public static final double ARM_LEAN_DOWN = 0.24;
+    /**
+     * 肩点沿桌边最多侧移（格）。
+     *
+     * <p><b>这是 A 方案的核心</b>：手臂只有 0.75 格，而手牌带 14 格横向 1.75 格；
+     * 肩点固定时两端距肩 1.12 格，§13.4 的"四座位 × 14 格 ≤0.05"不可能全过。
+     * 让肩点跟着悬停的那一格沿桌边走（最多 0.70），14 格才都能落到可达球内。</p>
+     */
+    public static final double ARM_LATERAL_MAX = 0.70;
+    /** 静止（REST）时肩点在身体侧面的偏移（沿桌边，格）。 */
+    public static final double ARM_REST_LATERAL = 0.35;
+    /** 抓取瞬间指尖到牌心的容差（格）。 */
+    public static final double ARM_GRAB_EPS = 0.05;
+
     private AnimTuning() {
     }
 }

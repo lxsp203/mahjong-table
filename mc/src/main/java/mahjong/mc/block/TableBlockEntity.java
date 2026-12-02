@@ -256,7 +256,8 @@ public class TableBlockEntity extends BlockEntity {
                 melds.add(m);
             }
             seats[hand.seat()] = new TableSnapshot.SeatState(own.handCount(), melds, own.river());
-            snap = new TableSnapshot(seats, snap.wallRemaining(), hand.seat(), hand.kinds());
+            snap = new TableSnapshot(seats, snap.wallRemaining(), hand.seat(), hand.kinds(),
+                    snap.winnerSeat(), snap.winTile(), snap.winnerHand(), snap.wallTailDrawn());
         }
         return withWall(snap, wallCountNow(view));
     }
@@ -327,10 +328,11 @@ public class TableBlockEntity extends BlockEntity {
             }
             float dt = dealTicksOf(view);
             MahjongMod.LOG.info(
-                    "[mahjong] anim 桌={} 发牌={} tick={} 墙服务端={} 墙画出={} 手画出={} 牌位={}"
+                    "[mahjong] anim 桌={} 发牌={} tick={} 墙服务端={} 尾={} 墙画出={} 手画出={} 牌位={}"
                             + " seq={} 飞行={} 建过={} snap={}",
                     masterPos().toShortString(), dt < DealPlan.TOTAL_TICKS ? "中" : "完",
-                    String.format("%.1f", dt), view.table.wall(), wallTiles, handTiles,
+                    String.format("%.1f", dt), view.table.wall(), view.table.wallTail(),
+                    wallTiles, handTiles,
                     view.tiles.size(), view.animator.lastSeq(), view.frame.motions().size(),
                     view.animator.built(), view.animator.snaps());
         }
@@ -421,6 +423,6 @@ public class TableBlockEntity extends BlockEntity {
 
     private static TableSnapshot withWall(TableSnapshot s, int wall) {
         return new TableSnapshot(s.seats(), wall, s.viewerSeat(), s.viewerHand(),
-                s.winnerSeat(), s.winTile(), s.winnerHand());
+                s.winnerSeat(), s.winTile(), s.winnerHand(), s.wallTailDrawn());
     }
 }

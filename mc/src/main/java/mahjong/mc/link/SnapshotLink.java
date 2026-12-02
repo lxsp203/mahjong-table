@@ -53,7 +53,8 @@ public final class SnapshotLink {
         }
         int winner = g.winner() == null ? -1 : g.winner().index();
         return new TableSnapshot(seats, g.wall().remaining(), viewer.index(), kinds(g.hand(viewer)),
-                winner, g.winTile(), winner < 0 ? null : kinds(g.hand(g.winner())));
+                winner, g.winTile(), winner < 0 ? null : kinds(g.hand(g.winner())),
+                g.wall().tailDrawn());
     }
 
     /**

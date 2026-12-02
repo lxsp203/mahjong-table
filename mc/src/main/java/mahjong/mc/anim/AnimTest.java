@@ -7,6 +7,7 @@ import mahjong.game.GameEvent;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
+import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableSnapshot;
 
 /**
@@ -24,6 +25,8 @@ public final class AnimTest {
         draw();
         discard();
         pong();
+        drawKong();
+        armIk();
         splitPackets();
         rebaseConsumesSeq();
         backpressure();
@@ -183,6 +186,136 @@ public final class AnimTest {
     }
 
     /**
+     * C2：杠补牌从牌墙**尾端**起飞。
+     *
+     * <p>{@code Layout.wall} 现在把尾端缺口画在开牌墩前面那一墩，所以上一帧列表里
+     * 最后一张墙牌就是刚补走的那张。{@code DRAW_KONG} 不能再取 {@code first}。</p>
+     */
+    private static void drawKong() {
+        System.out.println("[A8] 杠补牌从尾端起飞（C2）");
+        int k = 13;
+        TableSnapshot before = snap(13, 83, 0, hand(13));
+        TableSnapshot after = snap(14, 82, 1, hand(14));
+
+        List<PlacedTile> a = Layout.layout(before);
+        List<PlacedTile> b = Layout.layout(after);
+        Animator an = new Animator();
+        an.update(a, 5, new int[0], 0);
+        an.update(b, 6, packed(GameEvent.Type.DRAW_KONG, 0, k), 1000);
+
+        List<Motion> ms = an.motions(1001);
+        check(ms.size() == 1, "杠补一张 = 一条动画（实际 " + ms.size() + "）");
+        if (ms.isEmpty()) {
+            return;
+        }
+        Motion m = ms.get(0);
+        PlacedTile src = at(a, m.fx(), m.fy(), m.fz());
+        PlacedTile tail = lastWall(a);
+        check(src != null && src.zone() == PlacedTile.Zone.WALL, "起点在牌墙上（实际 " + src + "）");
+        check(tail != null && src != null
+                        && near(m.fx(), tail.cx()) && near(m.fy(), tail.cy()) && near(m.fz(), tail.cz()),
+                "起点是上一帧的**最后一张**墙牌（尾端），不是开牌墩那一端");
+        check(src != null && src.cy() > 0.1, "尾端拿的是上层那张（下层留在牌墙上）");
+        PlacedTile handTile = at(b, m.tx(), m.ty(), m.tz());
+        check(handTile != null && handTile.zone() == PlacedTile.Zone.HAND,
+                "终点是自己手牌带（实际 " + handTile + "）");
+
+        // 尾端那一墩在 after 里只剩下层：上层已经飞走，留下的牌不能悬空
+        PlacedTile remaining = lastWall(b);
+        check(remaining != null && remaining.cy() < 0.1,
+                "杠完之后尾端留的是下层（实际 y=" + (remaining == null ? "无" : remaining.cy()) + "）");
+    }
+
+    /**
+     * P2.1：手臂 IK —— 四座位 × 14 格，指尖必须落在牌心 ±0.05 内。
+     *
+     * <p>这条就是 A 方案的验收：手牌带 14 格横向 1.75 格，臂展只有 0.75；如果肩点固定，
+     * 两端距肩 1.12 格，四座位 × 14 格不可能全过。{@link ArmRig#reach} 让肩点跟着目标
+     * 沿桌边侧移（最多 0.70），才把 14 格都拉回可达球内。</p>
+     */
+    private static void armIk() {
+        System.out.println("[A9] 手臂 IK（P2.1）");
+        int[] hand = new int[14];
+        for (int i = 0; i < 14; i++) {
+            hand[i] = i;
+        }
+
+        double worst = 0;
+        int slots = 0;
+        boolean allReach = true;
+        for (int seat = 0; seat < 4; seat++) {
+            TableSnapshot.SeatState[] states = new TableSnapshot.SeatState[4];
+            for (int s = 0; s < 4; s++) {
+                states[s] = s == seat
+                        ? new TableSnapshot.SeatState(14, List.of(), new int[0])
+                        : TableSnapshot.SeatState.plain(0);
+            }
+            TableSnapshot snap = new TableSnapshot(states, 83, seat, hand, -1, -1, null, 0);
+            int n = 0;
+            for (PlacedTile t : Layout.layout(snap)) {
+                if (t.zone() != PlacedTile.Zone.HAND) {
+                    continue;
+                }
+                n++;
+                ArmRig.Point target = new ArmRig.Point(
+                        t.cx(), TableGeom.TABLE_TOP_Y + t.cy(), t.cz());
+                ArmRig.Arm arm = ArmRig.reach(seat, target);
+                worst = Math.max(worst, arm.error());
+                allReach &= arm.reachable();
+                slots++;
+            }
+            check(n == 14, "座位 " + seat + " 的 14 格都在手牌带上（实际 " + n + "）");
+        }
+        check(allReach && slots == 56, "四座位 × 14 格：全部可达（实际 " + slots + " 格）");
+        check(worst <= AnimTuning.ARM_GRAB_EPS,
+                String.format("指尖误差 ≤ %.2f 格（最大 %.4f）", AnimTuning.ARM_GRAB_EPS, worst));
+
+        // 目标超距：整条手臂伸直，指尖停在可达球面上
+        ArmRig.Point shoulder = ArmRig.restShoulder(0, ArmRig.Side.RIGHT);
+        ArmRig.Arm over = ArmRig.solve(shoulder, new ArmRig.Point(0, 1.0, 0));
+        check(!over.reachable(), "超距目标：reachable=false");
+        check(Math.abs(over.fingertip().distance(shoulder) - AnimTuning.ARM_REACH) < 1e-9,
+                String.format("超距目标：指尖停在 %.3f 格（臂展 %.2f）",
+                        over.fingertip().distance(shoulder), AnimTuning.ARM_REACH));
+
+        // 静止肩点：在身体侧面、肩高 1.42
+        ArmRig.Point rest = ArmRig.restShoulder(0, ArmRig.Side.RIGHT);
+        check(Math.abs(rest.y() - AnimTuning.SHOULDER_Y) < 1e-9, "静止肩点高度 = 1.42");
+        check(Math.abs(ArmRig.alongOf(0, rest) + AnimTuning.ARM_REST_LATERAL) < 1e-9,
+                "静止肩点在座位侧面（沿桌边 -0.35）");
+
+        // 四个锚点在 SEAT_R 上、相邻两个垂直
+        for (int i = 0; i < 4; i++) {
+            double[] a = ArmRig.seatAnchor(i);
+            check(Math.abs(Math.hypot(a[0], a[1]) - TableGeom.SEAT_R) < 1e-9,
+                    "座位 " + i + " 锚点半径 = SEAT_R");
+            double[] b = ArmRig.seatAnchor((i + 1) & 3);
+            check(Math.abs(a[0] * b[0] + a[1] * b[1]) < 1e-9,
+                    "座位 " + i + " 与下一家锚点垂直");
+        }
+
+        // 侧移不超过上限：最边上的牌，肩点沿桌边 ≤ 0.70
+        TableSnapshot.SeatState[] one = {
+                new TableSnapshot.SeatState(14, List.of(), new int[0]),
+                TableSnapshot.SeatState.plain(0),
+                TableSnapshot.SeatState.plain(0),
+                TableSnapshot.SeatState.plain(0)};
+        double maxLateral = 0;
+        for (PlacedTile t : Layout.layout(new TableSnapshot(one, 83, 0, hand, -1, -1, null, 0))) {
+            if (t.zone() != PlacedTile.Zone.HAND) {
+                continue;
+            }
+            ArmRig.Point target = new ArmRig.Point(
+                    t.cx(), TableGeom.TABLE_TOP_Y + t.cy(), t.cz());
+            ArmRig.Point sh = ArmRig.reachShoulder(0, target);
+            maxLateral = Math.max(maxLateral, Math.abs(ArmRig.alongOf(0, sh)));
+        }
+        check(maxLateral <= AnimTuning.ARM_LATERAL_MAX + 1e-9,
+                String.format("肩点侧移不超过 %.2f（最大 %.3f）",
+                        AnimTuning.ARM_LATERAL_MAX, maxLateral));
+    }
+
+    /**
      * 两条包分先后到：手牌包先到（手已更新、牌墙还没变），公开视图后到（墙也变了）。
      *
      * <p>这时候 "<b>上一次 update 的布局</b>" 会是半新半旧的混合状态。如果拿它当 diff 基准，
@@ -265,12 +398,25 @@ public final class AnimTest {
     // ------------------------------------------------------------------
 
     private static TableSnapshot snap(int handCount, int wall, int[] viewerHand) {
+        return snap(handCount, wall, 0, viewerHand);
+    }
+
+    private static TableSnapshot snap(int handCount, int wall, int tail, int[] viewerHand) {
         return new TableSnapshot(new TableSnapshot.SeatState[] {
                 new TableSnapshot.SeatState(handCount, List.of(), new int[0]),
                 TableSnapshot.SeatState.plain(13),
                 TableSnapshot.SeatState.plain(13),
                 TableSnapshot.SeatState.plain(13)},
-                wall, 0, viewerHand);
+                wall, 0, viewerHand, -1, -1, null, tail);
+    }
+
+    private static PlacedTile lastWall(List<PlacedTile> tiles) {
+        for (int i = tiles.size() - 1; i >= 0; i--) {
+            if (tiles.get(i).zone() == PlacedTile.Zone.WALL) {
+                return tiles.get(i);
+            }
+        }
+        return null;
     }
 
     private static int[] hand(int n) {

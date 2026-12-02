@@ -57,6 +57,9 @@ public final class LayoutTest {
         section("牌墙缺口");
         wallGap();
 
+        section("牌墙尾端（C2）");
+        wallTail();
+
         section("极端局面");
         extremes();
 
@@ -465,6 +468,91 @@ public final class LayoutTest {
         check("剩 82 张（偶数）时没有半墩", half < 0);
         check(String.format("剩 82 张时缺口吃掉 %d 墩（第一墩在 +%d）", (136 - 82) / 2, first),
                 first == (136 - 82) / 2);
+    }
+
+    /**
+     * C2：杠补牌从牌尾吃，缺口要长在**开牌墩的另一端**。
+     *
+     * <p>以前 {@code Layout.wall} 只拿到"还剩几张"，所以每次杠都画成"从牌头又摸走一张"：
+     * 头端缺口变大、尾端一张不少。现在把 {@code wallTailDrawn} 一起传进来，两端各画各的缺口。</p>
+     */
+    private static void wallTail() {
+        TableSnapshot.SeatState same = TableSnapshot.SeatState.plain(13);
+
+        // 同样"一共吃掉 54 张"（136 - 82）：尾端吃得越多，头端就吃得越少。
+        // T=0：头 54 张，尾端 67 墩是满的；T=1：头 53、尾 1，两端各一个半墩（都只剩下层）；
+        // T=2：头 52、尾 2，尾端整墩消失；T=3：头 51、尾 3，尾端再从 66 墩的上面拿一张。
+        int[][] expect = {
+                // tail, firstStack, firstTiles, lastStack, lastTiles
+                {0, 27, 2, 67, 2},
+                {1, 26, 1, 67, 1},
+                {2, 26, 2, 66, 2},
+                {3, 25, 1, 66, 1},
+        };
+        for (int[] e : expect) {
+            int tail = e[0];
+            TableSnapshot s = new TableSnapshot(
+                    new TableSnapshot.SeatState[]{same, same, same, same}, 82, 0, null,
+                    -1, -1, null, tail);
+            List<PlacedTile> tiles = Layout.layout(s);
+            int[] perStack = new int[TableGeom.WALL_STACKS];
+            double[] minY = new double[TableGeom.WALL_STACKS];
+            Arrays.fill(minY, 9);
+            int count = 0;
+            for (PlacedTile t : tiles) {
+                if (t.zone() != PlacedTile.Zone.WALL) {
+                    continue;
+                }
+                int k = ringIndex(t);              // 开牌墩 = 东家右端第 0 墩，base = 0
+                perStack[k]++;
+                minY[k] = Math.min(minY[k], t.minY());
+                count++;
+            }
+            int first = -1;
+            int last = -1;
+            for (int k = 0; k < perStack.length; k++) {
+                if (perStack[k] > 0) {
+                    if (first < 0) {
+                        first = k;
+                    }
+                    last = k;
+                }
+            }
+            check(String.format("C2 尾端 %d 张：墙 %d 张", tail, count), count == 82);
+            check(String.format("C2 尾端 %d 张：头端第一墩 +%d（%d 张）", tail, first, perStack[first]),
+                    first == e[1] && perStack[first] == e[2]);
+            check(String.format("C2 尾端 %d 张：尾端最后一墩 +%d（%d 张）", tail, last, perStack[last]),
+                    last == e[3] && perStack[last] == e[4]);
+            check(String.format("C2 尾端 %d 张：尾端%s", tail,
+                            tail == 0 ? "还是满墩（还没杠）" : "不再是满墩（缺口长在这一端）"),
+                    tail == 0 ? perStack[67] == 2 : perStack[67] < 2);
+            boolean noFloat = true;
+            for (int k = 0; k < perStack.length; k++) {
+                if (perStack[k] > 0) {
+                    noFloat &= minY[k] < 1e-9;
+                }
+            }
+            check(String.format("C2 尾端 %d 张：没有悬空的牌", tail), noFloat);
+        }
+
+        // 换一个开牌墩，尾端缺口也要跟着 base 走：base = 西家右端第 6 墩（39 墩）
+        int base = 2 * TableGeom.WALL_STACKS_PER_SIDE + 5;
+        TableSnapshot moved = new TableSnapshot(
+                new TableSnapshot.SeatState[]{same, same, same, same}, 82, 0, null,
+                -1, -1, null, 1);
+        int[] perStack = new int[TableGeom.WALL_STACKS];
+        for (PlacedTile t : Layout.layout(moved, 2, 5)) {
+            if (t.zone() == PlacedTile.Zone.WALL) {
+                perStack[Math.floorMod(ringIndex(t) - base, TableGeom.WALL_STACKS)]++;
+            }
+        }
+        check("C2 换开牌墩：头端半墩在 +26（仍是开牌墩那一侧）", perStack[26] == 1);
+        check("C2 换开牌墩：尾端半墩在 +67（开牌墩前面那一墩）", perStack[67] == 1);
+        int total = 0;
+        for (int n : perStack) {
+            total += n;
+        }
+        check("C2 换开牌墩：墙牌仍是 82 张（实际 " + total + "）", total == 82);
     }
 
     /** 由墙牌的世界坐标反推它在 68 墩环上的下标（0..67）。 */

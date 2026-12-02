@@ -5,8 +5,13 @@
 
 > **v0.5.9（2026-12-01）**：**C1 牌动画第一版** —— `Table` 里 8 条事件环 + `animSeq` 随公开视图下发；
 > 新纯 Java 包 `mc/anim`（`Animator` 拿前后两份牌位 diff + 事件定语义，背压走 snap）；
-> 摸/打/碰/杠不再瞬移；**坐下锁定位置**（不能走/跳，离桌解锁）；`AnimTest` 24 项。
+> 摸/打/碰/杠不再瞬移；**坐下锁定位置**（不能走/跳，离桌解锁）；`AnimTest` 33 项。
 > 方案见 [`../动画方案.md`](../动画方案.md)。手臂（P2）与音效（P3）未做。
+> **2026-12-02（v0.5.9 之后）**：**C2 收口** —— 杠补牌的缺口画在**尾端**（`wallTailDrawn`），
+> `DRAW_KONG` 从上一帧最后一张墙牌起飞；布局 150、动画 58。见 [`docs/开发日志.md`](docs/开发日志.md) §33。
+> **2026-12-02（v0.5.9 之后）**：**P2.1 手臂 IK** —— 纯 Java `ArmRig`（A 方案：肩点沿桌边侧移 ≤0.70），
+> 四座位 × 14 格 56/56、指尖误差 0.0000；`AnimTest [A9]` 19 项。渲染/悬停/点击（P2.2–P2.4）未做。
+> 见 [`docs/开发日志.md`](docs/开发日志.md) §34。
 > **v0.5.8（2026-12-01）**：**V2 真断线重连** —— `autotest-v2.bat`（专用服务端 + 1 客户端）：
 > 坐下 → 第 1 局 RUNNING → `/mahjong vkick` 服务端踢线 → 客户端 4 秒后重连 → 回到东座、牌局还在。
 > 开发钩子 `.v2-kick`（踢线命令开关）/ `.v2-table`（服务端自己摆桌）/ `.v2-stop`（停服）。
@@ -84,7 +89,7 @@ mc/
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── HandOrder.java       D6：理牌（三种显示顺序，摸牌位不动）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      127 项自检
+│   │       └── LayoutTest.java      150 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -98,8 +103,8 @@ mc/
 ```bat
 test-logic.bat          :: 逻辑层自检 856 项，零 MC 依赖（故意不带 Forge classpath）
 test-driver.bat         :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 127 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）
-test-layout.bat         :: 只有布局 127 项（test-link 已包含，单独跑更快）
+test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 58 项
+test-layout.bat         :: 只有布局 150 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）

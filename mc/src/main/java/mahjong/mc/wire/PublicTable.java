@@ -43,6 +43,8 @@ public record PublicTable(
         Seat dealer,
         GameState.Phase phase,
         int wall,
+        /* C2：已经从牌尾（杠补牌）取走几张；两个缺口各长各的 */
+        int wallTail,
         int dieA,
         int dieB,
         int startSeat,
@@ -107,7 +109,8 @@ public record PublicTable(
     public static PublicTable initial(int dealerIndex) {
         TableSnapshot s = TableSnapshot.initial(dealerIndex);
         return new PublicTable(0, Seat.of(dealerIndex), GameState.Phase.SELF_ACTION,
-                s.wallRemaining(), 1, 1, dealerIndex, 0, s.seats(), -1, -1, null, null, 0, new int[0]);
+                s.wallRemaining(), 0, 1, 1, dealerIndex, 0, s.seats(), -1, -1, null, null, 0,
+                new int[0]);
     }
 
     /**
@@ -124,7 +127,7 @@ public record PublicTable(
         }
         // 牌局本身不恢复：对外就报"这一局已经结束、没有牌"。桌子的真实阶段
         //（WAITING / SETTLING / CLOSED）走 per-player 的 ClientboundSeatState。
-        return new PublicTable(t.handNumber(), t.dealer(), GameState.Phase.ENDED, 0,
+        return new PublicTable(t.handNumber(), t.dealer(), GameState.Phase.ENDED, 0, 0,
                 t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(),
                 seats, -1, -1, null, null, t.animSeq(), new int[0]);
     }
@@ -143,6 +146,7 @@ public record PublicTable(
         }
         int winner = g.winner() == null ? -1 : g.winner().index();
         return new PublicTable(t.handNumber(), t.dealer(), g.phase(), g.wall().remaining(),
+                g.wall().tailDrawn(),
                 t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(), seats,
                 winner, g.winTile(),
                 winner < 0 ? null : SnapshotLink.kinds(g.hand(g.winner())),
@@ -209,7 +213,7 @@ public record PublicTable(
 
     /** 交给 {@code Layout} 的快照：viewer 未知，所以没有"我"的手牌面；赢家的手牌是公开的。 */
     public TableSnapshot snapshot() {
-        return new TableSnapshot(seats, wall, -1, null, winnerSeat, winTile, winnerHand);
+        return new TableSnapshot(seats, wall, -1, null, winnerSeat, winTile, winnerHand, wallTail);
     }
 
     // ------------------------------------------------------------------
@@ -222,6 +226,7 @@ public record PublicTable(
         tag.putInt("dealer", dealer.ordinal());
         tag.putInt("phase", phase.ordinal());
         tag.putInt("wall", wall);
+        tag.putInt("wallTail", wallTail);
         tag.putInt("dieA", dieA);
         tag.putInt("dieB", dieB);
         tag.putInt("startSeat", startSeat);
@@ -274,6 +279,7 @@ public record PublicTable(
                 Seat.of(tag.getInt("dealer")),
                 phases[Math.floorMod(phase, phases.length)],
                 tag.getInt("wall"),
+                tag.getInt("wallTail"),
                 Math.max(1, tag.getInt("dieA")),
                 Math.max(1, tag.getInt("dieB")),
                 tag.getInt("startSeat"),

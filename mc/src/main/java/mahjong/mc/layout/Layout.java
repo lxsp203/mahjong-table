@@ -66,7 +66,7 @@ public final class Layout {
             band(out, seat, st, faceHand, winner, s.winTile());
             river(out, seat, st.river());
         }
-        wall(out, s.wallRemaining(), startSeat, startStack);
+        wall(out, s.wallRemaining(), s.wallTailDrawn(), startSeat, startStack);
         return out;
     }
 
@@ -263,44 +263,81 @@ public final class Layout {
     // ================================================================
 
     /**
-     * 牌墙。牌从开牌墩起沿出牌方向被吃掉（§13 · 51b），所以<b>剩下的墩在环上排成一整段
-     * "末尾"</b>：缺口紧贴开牌墩、朝出牌方向扩大，而不是反过来。
+     * 牌墙。牌从开牌墩起沿出牌方向被吃掉（§13 · 51b），杠补牌则从**另一端**（开牌墩前面
+     * 那一墩）往回吃（§13 · 51c）。所以牌墙是一个方环，**两头各有一个缺口**：
      *
-     * <p>换句话说：开牌墩是缺口的第一墩，不是牌墙的第一墩。别写成"从开牌墩起排
-     * <code>remaining/2</code> 墩"——那样画出来的是被吃掉的那一段。</p>
+     * <pre>
+     *   开牌墩 ──► 正常摸牌把缺口往 + 方向推
+     *      │
+     *      └── 杠补牌把缺口往 − 方向推（从 base 前面那一墩开始）
+     * </pre>
      *
-     * <p><b>半墩只在缺口那一侧，而且是下面的那张</b>：发出去 53 张是奇数，开牌墩那一墩
-     * 上层先被拿走、剩的是压在下层的那张（牌只能从上面拿）。所以张数为奇数时，
-     * 第一墩画 1 张、<b>落在桌面上</b>；后面的墩都是满的。</p>
+     * <p><b>为什么不能只按 {@code remaining} 画</b>：那样只知道"还剩几张"，缺口永远长在
+     * 开牌墩那一侧 —— 杠一次，视觉上就像从牌头摸了一张，尾端却一张没少。C2 把
+     * {@link TableSnapshot#wallTailDrawn()}（已经从牌尾取走几张）一起传进来，两个缺口
+     * 才能各长各的。</p>
+     *
+     * <p><b>两端都是"先上层、后下层"</b>：牌只能从上面拿，所以牌头消耗第 0 张是开牌墩的
+     * 上层、第 1 张是下层；牌尾消耗第 0 张是 base 前一墩的上层、第 1 张是下层。任一端
+     * 消耗了奇数张时，那一端会留下一个<b>只有下层</b>的半墩 —— 半墩要画在桌面上，不能悬空。</p>
+     *
+     * <p>实现上把 136 个"牌位"（68 墩 × 上下两层）按两端各标一遍已消耗，剩下的画出来。
+     * 牌头标 {@code head = 136 − remaining − tailDrawn} 张，牌尾标 {@code tailDrawn} 张；
+     * 两端在牌墙快空时会在同一墩相遇，后标的那一端跳过已标的位置（所以不会重复消耗）。</p>
      *
      * <p>⚠️ 这一条和 {@code DealPlan} 的取牌层序是一对：谁先拿、剩哪张，两处必须同时改。
      * 早期两处都按"先下后上"写，结果剩下的是上层那张 —— 看起来就是一张牌悬在半空。</p>
      *
-     * <p>杠后补牌从另一端取（{@code Wall.drawTail()} 取序列末尾），视觉上就是<b>开牌墩前面
-     * 那一墩</b>。本方法只按 {@code remaining} 画，不知道已经补过几个杠，所以
-     * "另一端也让出一张"这件事现在还没画出来——接逻辑层时把补牌张数一起传进来即可。</p>
+     * <p>列表顺序是<b>从牌头到牌尾</b>（相对 base 递增）。{@code Animator} 的 {@code DRAW}
+     * 取第一张墙牌、{@code DRAW_KONG} 取最后一张墙牌，就分别对应两端的缺口。</p>
+     *
+     * @param remaining 牌墙还剩几张
+     * @param tailDrawn 已经从牌尾（杠补牌）取走几张；0 = 还没杠过
      */
-    static void wall(List<PlacedTile> out, int remaining, int startSeat, int startStack) {
-        if (remaining <= 0) {
-            return;
+    static void wall(List<PlacedTile> out, int remaining, int tailDrawn,
+                     int startSeat, int startStack) {
+        int total = TableGeom.WALL_STACKS * 2;
+        int left = Math.max(0, Math.min(total, remaining));
+        int tail = Math.max(0, Math.min(total - left, tailDrawn));
+        int head = total - left - tail;
+        boolean[] used = new boolean[total];
+
+        // 牌头：开牌墩起，每墩先上层后下层
+        for (int i = 0, n = 0; n < head; i = (i + 1) % total) {
+            if (!used[i]) {
+                used[i] = true;
+                n++;
+            }
         }
-        int stacks = (remaining + 1) / 2;
+        // 牌尾：开牌墩前面那一墩起往回，每墩同样先上层后下层
+        for (int i = 0, n = 0; n < tail; i = (i + 1) % total) {
+            int stack = TableGeom.WALL_STACKS - 1 - i / 2;
+            int slot = stack * 2 + i % 2;
+            if (!used[slot]) {
+                used[slot] = true;
+                n++;
+            }
+        }
+
         int base = Math.floorMod(startSeat * WALL_STACKS_PER_SIDE + startStack,
                 TableGeom.WALL_STACKS);
-        // 牌从 base 起被吃掉，所以剩下的 stacks 墩是环上"最后一段"：从 base 往回数 stacks 墩，
-        // 也就是说 base 本身已经空了，最后一张牌落在 base 的前一墩（杠就从那里补）
-        int start = Math.floorMod(base + TableGeom.WALL_STACKS - stacks, TableGeom.WALL_STACKS);
-        // 奇数张 -> 缺口那一墩只剩下面那张（上层先被拿走）
-        int headTiles = (remaining & 1) == 1 ? 1 : 2;
-        for (int k = 0; k < stacks; k++) {
-            int idx = (start + k) % TableGeom.WALL_STACKS;
+        for (int s = 0; s < TableGeom.WALL_STACKS; s++) {
+            boolean hasTop = !used[s * 2];
+            boolean hasBottom = !used[s * 2 + 1];
+            if (!hasTop && !hasBottom) {
+                continue;
+            }
+            int idx = (base + s) % TableGeom.WALL_STACKS;
             int seat = idx / WALL_STACKS_PER_SIDE;
             int i = idx % WALL_STACKS_PER_SIDE;
             double along = (i - (WALL_STACKS_PER_SIDE - 1) / 2.0) * TILE_W;
-            int tilesInStack = k == 0 ? headTiles : 2;
-            for (int t = 0; t < tilesInStack; t++) {
-                double y = TILE_T / 2 + t * TILE_T;
-                out.add(place(seat, -1, along, WALL_R, y,
+            // 先画下层再画上层，牌尾那一张（上层）自然排在列表最后
+            if (hasBottom) {
+                out.add(place(seat, -1, along, WALL_R, TILE_T / 2,
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL, 0));
+            }
+            if (hasTop) {
+                out.add(place(seat, -1, along, WALL_R, TILE_T / 2 + TILE_T,
                         TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL, 0));
             }
         }

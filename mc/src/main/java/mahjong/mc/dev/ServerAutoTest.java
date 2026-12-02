@@ -464,6 +464,7 @@ public final class ServerAutoTest {
         check(after.handNumber() == before.handNumber(), "线格式：局号");
         check(after.dealer() == before.dealer(), "线格式：庄家");
         check(after.wall() == before.wall(), "线格式：牌墙剩余");
+        check(after.wallTail() == before.wallTail(), "线格式：尾端消耗（C2）");
         check(after.dieA() == before.dieA() && after.dieB() == before.dieB(), "线格式：骰子");
         check(after.startSeat() == before.startSeat() && after.startStack() == before.startStack(),
                 "线格式：开牌墩");

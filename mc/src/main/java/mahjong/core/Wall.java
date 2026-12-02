@@ -44,6 +44,16 @@ public final class Wall {
         return remaining() <= 0;
     }
 
+    /**
+     * 已经从牌尾（杠补牌）取走几张。
+     *
+     * <p>视觉层用它把"尾端的缺口"画在正确的一端：{@code remaining} 只说明还剩几张，
+     * 分不清是牌头被吃掉还是牌尾被吃掉。{@code drawHead} / {@code deal} 不影响它。</p>
+     */
+    public int tailDrawn() {
+        return tiles.length - 1 - tail;
+    }
+
     /** 从牌头摸一张。 */
     public int drawHead() {
         if (isEmpty()) {

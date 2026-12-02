@@ -19,6 +19,8 @@ import java.util.List;
  * @param winnerSeat    本局赢家（-1 = 没结束 / 流局）；有值时它的手牌**推倒亮给所有人看**
  * @param winTile       和牌张（-1 = 无）；Layout 会把它抬高一点单独挑出来
  * @param winnerHand    赢家的手牌牌面（公开：摊牌），没有赢家时为 null
+ * @param wallTailDrawn 已经从**牌尾**（杠补牌）取走几张。{@code wallRemaining} 只说明"还剩几张"，
+ *                      分不清缺口在牌头还是牌尾；C2 用它把尾端的缺口画在开牌墩的**另一端**。
  */
 public record TableSnapshot(
         SeatState[] seats,
@@ -27,11 +29,18 @@ public record TableSnapshot(
         int[] viewerHand,
         int winnerSeat,
         int winTile,
-        int[] winnerHand) {
+        int[] winnerHand,
+        int wallTailDrawn) {
 
-    /** 旧的四参形式（没有赢家信息），测试夹具用得最多。 */
+    /** 旧的四参形式（没有赢家信息、没有尾端消耗），测试夹具用得最多。 */
     public TableSnapshot(SeatState[] seats, int wallRemaining, int viewerSeat, int[] viewerHand) {
-        this(seats, wallRemaining, viewerSeat, viewerHand, -1, -1, null);
+        this(seats, wallRemaining, viewerSeat, viewerHand, -1, -1, null, 0);
+    }
+
+    /** 旧的七参形式（没有尾端消耗）。 */
+    public TableSnapshot(SeatState[] seats, int wallRemaining, int viewerSeat, int[] viewerHand,
+                         int winnerSeat, int winTile, int[] winnerHand) {
+        this(seats, wallRemaining, viewerSeat, viewerHand, winnerSeat, winTile, winnerHand, 0);
     }
 
     /**

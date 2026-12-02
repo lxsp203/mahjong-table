@@ -193,7 +193,7 @@ public final class Animator {
     private void plan(List<PlacedTile> gone, List<PlacedTile> born, AnimEvent e, long now) {
         switch (e.type()) {
             case DRAW -> draw(gone, born, e.kind(), AnimTuning.DRAW_MS, AnimTuning.LIFT_DRAW, now);
-            case DRAW_KONG -> draw(gone, born, e.kind(), AnimTuning.DRAW_KONG_MS,
+            case DRAW_KONG -> drawKong(gone, born, e.kind(), AnimTuning.DRAW_KONG_MS,
                     AnimTuning.LIFT_DRAW_KONG, now);
             case DISCARD -> discard(gone, born, e.kind(), now);
             case PONG -> meld(gone, born, e.kind(), 2, AnimTuning.MELD_MS, AnimTuning.LIFT_MELD, now);
@@ -214,6 +214,22 @@ public final class Animator {
                       int durMs, double lift, long now) {
         PlacedTile src = first(gone, PlacedTile.Zone.WALL);
         // 手牌从右往左是"副露 → 手牌 → 摸牌位"，所以同种牌里取最后一张就是刚摸到的那张
+        PlacedTile dst = lastByKind(born, kind, PlacedTile.Zone.HAND);
+        if (src == null || dst == null) {
+            return;
+        }
+        active.add(motion(src, dst, durMs, lift, now));
+    }
+
+    /**
+     * 杠后补牌：从牌墙的**另一端**（尾端）飞过来（C2）。
+     *
+     * <p>{@link Layout} 现在把尾端的缺口画在 base 前面那一端，所以板面上最后一张墙牌
+     * 就是这一张；不能再用 {@link #first(List, PlacedTile.Zone)} —— 那是正常摸牌的那一端。</p>
+     */
+    private void drawKong(List<PlacedTile> gone, List<PlacedTile> born, int kind,
+                          int durMs, double lift, long now) {
+        PlacedTile src = last(gone, PlacedTile.Zone.WALL);
         PlacedTile dst = lastByKind(born, kind, PlacedTile.Zone.HAND);
         if (src == null || dst == null) {
             return;
@@ -313,6 +329,20 @@ public final class Animator {
 
     static PlacedTile first(List<PlacedTile> list, PlacedTile.Zone zone) {
         for (PlacedTile t : list) {
+            if (t.zone() == zone) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 这个区域里**最后一个**牌位（{@link Layout} 的列表是从牌头排到牌尾的）。
+     * C2 用它取尾端刚被杠补走的那张。
+     */
+    static PlacedTile last(List<PlacedTile> list, PlacedTile.Zone zone) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            PlacedTile t = list.get(i);
             if (t.zone() == zone) {
                 return t;
             }
