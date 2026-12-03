@@ -8,11 +8,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -43,6 +41,7 @@ import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.net.ClientboundHand;
+import mahjong.mc.net.ClientboundOpenSeat;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.net.ModNetwork;
 import mahjong.mc.registry.ModItems;
@@ -78,12 +77,18 @@ public final class ServerTables {
      */
     private static final int DEAL_PAUSE = DealPlan.PRESENT_TICKS + 20;
 
-    /** 筹备期/局间秒数；V1 联机测试可用 -Dmahjong.lobbySeconds=180 拉长。 */
+    /** 坐下后的筹备期秒数；V1 联机测试可用 -Dmahjong.lobbySeconds=180 拉长。 */
     private static final int LOBBY_SECONDS = Integer.getInteger("mahjong.lobbySeconds", 20);
     /** 坐下后的筹备期（可以等人，也可以 /mahjong start 跳过）。 */
     private static final int LOBBY_START_TICKS = LOBBY_SECONDS * 20;
-    /** 一局打完到下一局之间的窗口（同样可以跳过）。 */
-    private static final int LOBBY_BETWEEN_TICKS = LOBBY_SECONDS * 20;
+    /**
+     * 一局打完到下一局之间的窗口（默认 10 秒；可用 -Dmahjong.betweenSeconds 调）。
+     *
+     * <p>以前和筹备期共用 {@code lobbySeconds=20}；用户实机后要求局间短一点 ——
+     * 结算面板看完了就该开下一局，10 秒足够，也仍然给"来不及看战报"的人留了缓冲。</p>
+     */
+    private static final int BETWEEN_SECONDS = Integer.getInteger("mahjong.betweenSeconds", 10);
+    private static final int BETWEEN_TICKS = BETWEEN_SECONDS * 20;
     /**
      * 局末确认窗口：30 秒不确认 → 视为离桌（规则 33b）。
      *
@@ -119,7 +124,7 @@ public final class ServerTables {
 
     /** 一次驱动的全部时间参数（规则值只有这一份）。 */
     private static final TableDriver.Config CONFIG = new TableDriver.Config(
-            STEP_TICKS, DEAL_PAUSE, LOBBY_START_TICKS, LOBBY_BETWEEN_TICKS,
+            STEP_TICKS, DEAL_PAUSE, LOBBY_START_TICKS, BETWEEN_TICKS,
             CONFIRM_TICKS, RESPONSE_TICKS, DISCARD_TICKS, OFFLINE_TICKS, RESTORE_OFFLINE_TICKS);
 
     // ------------------------------------------------------------------
@@ -389,8 +394,8 @@ public final class ServerTables {
                 ServerPlayer player = server.getPlayerList().getPlayer(s.player());
                 if (player != null) {
                     SEATED_PLAYERS.put(s.player(), player);
-                    // C1 §6.6：坐下就钉在座位上，先把"怎么走"讲清楚，免得被当成卡死
-                    message(player, "已坐下（打牌期间不能走动）：潜行右键 / 局中两次确认 / /mahjong leave 离桌");
+                    // C1 §6.6：坐下就钉在座位上；开始/离开都在 J 座位面板的 GUI 按钮里
+                    message(player, "已坐下（打牌期间不能走动）：按 J 或潜行右键打开座位面板（开始 / 离开）");
                 }
                 pending.set(s.player(), s.amount());
                 MahjongMod.LOG.info("[mahjong] {} 入座 {}，托管 {} 钻（{} 人）",
@@ -527,11 +532,12 @@ public final class ServerTables {
     }
 
     /**
-     * 潜行右键离桌（N1：局中不直接走）。
+     * 潜行右键：**只给一个「离开游戏」按钮，不直接离桌**。
      *
-     * <p>局中离桌会让本局作废（规则 33c），而且会把整桌永久打成只记分（Q18=B）。
-     * 潜行右键太容易误触，所以局中只给一个可点击的「确认离桌」；真要退的人点一下就走，
-     * 手滑的人不会再毁掉一局。{@code /mahjong leave} 是明确意图，命令路径不拦。</p>
+     * <p>以前局中直接离桌会让本局作废（规则 33c）、整桌永久只记分（Q18=B），
+     * 潜行右键又太容易误触；后来改成"局中显示一个可点击的确认"，但局间仍会直接走 ——
+     * 玩家在局间手滑一下同样会退出座位。现在无论局中局间，潜行右键都只把按钮发到聊天栏，
+     * 点一下才真的走；{@code /mahjong leave} 仍是明确出口。</p>
      */
     private static void leaveByShiftClick(ServerPlayer player, ServerLevel level, BlockPos master) {
         TableRef key = SEATED.get(player.getUUID());
@@ -544,16 +550,13 @@ public final class ServerTables {
             return;
         }
         TableDriver d = DRIVERS.get(key);
-        if (d != null && d.needsLeaveConfirm(player.getUUID())) {
-            Component text = Component.literal("局中离开会让本局作废（规则 33c）。要退请点 ")
-                    .append(Component.literal("[确认离桌]").withStyle(style -> style
-                            .withColor(ChatFormatting.RED)
-                            .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
-                                    "/mahjong leave"))));
-            player.displayClientMessage(text, false);
+        if (d == null) {
+            leave(player);                       // 桌子已经不在了：直接清登记
             return;
         }
-        leave(player);
+        // 服务端直接让客户端开座位面板；不依赖客户端事件/聊天按钮。
+        ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new ClientboundOpenSeat(key.pos()));
     }
 
     /**
@@ -1208,11 +1211,13 @@ public final class ServerTables {
         // options 只发给"现在该他动"的那个座位（见 SeatView）
         List<GameState.Option> options = presenting
                 ? List.of() : SeatView.optionsFor(seat.index(), game);
+        boolean canStart = player.hasPermissions(2)
+                && (table.phase() == Table.Phase.WAITING || table.phase() == Table.Phase.SETTLING);
         return new ClientboundSeatState(key.pos(), table.handNumber(), seat.index(), table.phase(),
                 presenting, game == null ? GameState.Phase.ENDED : game.phase(),
                 table.mode(), table.isScoreLocked(),
                 table.player(seat).wallet, waitSeat == null ? -1 : waitSeat.index(), waiting,
-                d.remainingTicks(seat, now), table.isConfirmed(seat), table.allConfirmed(),
+                d.remainingTicks(seat, now), table.isConfirmed(seat), table.allConfirmed(), canStart,
                 game == null ? 0 : game.wall().remaining(), options);
     }
 

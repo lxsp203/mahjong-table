@@ -23,6 +23,7 @@ import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.anim.Animator;
+import mahjong.mc.anim.Fade;
 import mahjong.mc.anim.Frame;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.Layout;
@@ -87,6 +88,8 @@ public class TableBlockEntity extends BlockEntity {
         int tilesHand = -1;
         long dealStartNanos;
         int handNumber;
+        /** C1：流局淡出的起点（{@code 0} = 没在淡出）。 */
+        long drawFadeAtNanos;
         /** C1：事件驱动的牌动画。 */
         final Animator animator = new Animator();
         /** 每帧只算一次（25 个方块实体共用）。 */
@@ -211,6 +214,16 @@ public class TableBlockEntity extends BlockEntity {
         view.snap = incoming.snapshot();
         view.tiles = null;
         view.flights = null;
+        // C1：流局从"收到这条视图"开始计时淡出；换局 / 和牌 / 中止都复位。
+        boolean draw = incoming.settlement() != null
+                && incoming.settlement().reason() == GameState.EndReason.DRAW;
+        if (draw) {
+            if (view.drawFadeAtNanos == 0L) {
+                view.drawFadeAtNanos = System.nanoTime();
+            }
+        } else {
+            view.drawFadeAtNanos = 0L;
+        }
     }
 
     /**
@@ -374,6 +387,20 @@ public class TableBlockEntity extends BlockEntity {
             }
         }
         return lastDealTicks;
+    }
+
+    /**
+     * C1：流局淡出的当前 alpha（1 = 不透明，0 = 完全消失）。
+     *
+     * <p>25 个方块实体每帧各问一次，只做一次减法和 {@link Fade#alpha}，没有分配。</p>
+     */
+    public float drawFade() {
+        View view = VIEWS.get(masterPos());
+        if (view == null || view.drawFadeAtNanos == 0L) {
+            return 1f;
+        }
+        long elapsedMs = (System.nanoTime() - view.drawFadeAtNanos) / 1_000_000L;
+        return Fade.alpha(elapsedMs);
     }
 
     /** 骰子滚动进度：0 = 刚掷出，1 = 停稳。 */

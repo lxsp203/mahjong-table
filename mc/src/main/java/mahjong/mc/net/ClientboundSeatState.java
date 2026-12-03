@@ -35,6 +35,8 @@ public final class ClientboundSeatState {
     public final int remainingTicks;
     public final boolean confirmed;
     public final boolean allConfirmed;
+    /** 服务端认定这个玩家现在可以 `/mahjong start`（OP + 桌子在筹备期/局间）。 */
+    public final boolean canStart;
     public final int wall;
     public final List<GameState.Option> options;
 
@@ -42,7 +44,8 @@ public final class ClientboundSeatState {
                                 boolean presenting, GameState.Phase gamePhase, Table.Mode mode,
                                 boolean scoreLocked, int escrow, int waitingSeat,
                                 Table.Waiting waitingKind, int remainingTicks, boolean confirmed,
-                                boolean allConfirmed, int wall, List<GameState.Option> options) {
+                                boolean allConfirmed, boolean canStart, int wall,
+                                List<GameState.Option> options) {
         this.table = table;
         this.handNumber = handNumber;
         this.seat = seat;
@@ -57,6 +60,7 @@ public final class ClientboundSeatState {
         this.remainingTicks = remainingTicks;
         this.confirmed = confirmed;
         this.allConfirmed = allConfirmed;
+        this.canStart = canStart;
         this.wall = wall;
         this.options = List.copyOf(options);
     }
@@ -81,6 +85,7 @@ public final class ClientboundSeatState {
                 || o.waitingKind != waitingKind
                 || o.confirmed != confirmed
                 || o.allConfirmed != allConfirmed
+                || o.canStart != canStart
                 || !options.equals(o.options);
     }
 
@@ -99,6 +104,7 @@ public final class ClientboundSeatState {
         buf.writeVarInt(m.remainingTicks + 1);
         buf.writeBoolean(m.confirmed);
         buf.writeBoolean(m.allConfirmed);
+        buf.writeBoolean(m.canStart);
         buf.writeVarInt(m.wall);
         buf.writeVarInt(m.options.size());
         for (GameState.Option o : m.options) {
@@ -127,6 +133,7 @@ public final class ClientboundSeatState {
         int remaining = buf.readVarInt() - 1;
         boolean confirmed = buf.readBoolean();
         boolean allConfirmed = buf.readBoolean();
+        boolean canStart = buf.readBoolean();
         int wall = buf.readVarInt();
         int n = buf.readVarInt();
         List<GameState.Option> options = new ArrayList<>(Math.max(0, n));
@@ -136,7 +143,7 @@ public final class ClientboundSeatState {
         }
         return new ClientboundSeatState(table, handNumber, seat, tablePhase, presenting, gamePhase,
                 mode, scoreLocked, escrow, waitingSeat, waitingKind, remaining, confirmed,
-                allConfirmed, wall, options);
+                allConfirmed, canStart, wall, options);
     }
 
     public static void handle(ClientboundSeatState m, Supplier<NetworkEvent.Context> ctx) {

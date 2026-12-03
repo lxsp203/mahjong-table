@@ -128,7 +128,7 @@ mc/
 ```bat
 test-logic.bat          :: 逻辑层自检 856 项，零 MC 依赖（故意不带 Forge classpath）
 test-driver.bat         :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 108 项
+test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 135 项
 test-layout.bat         :: 只有布局 150 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
@@ -138,7 +138,7 @@ autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩�
 autotest-v.bat afk      :: V4：坐下不动 -> 15 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.15.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.17.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -278,4 +278,9 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
   未开始的牌 `pending` 补立牌、平牌终点 `hidden` 扣掉；和牌张最后倒
 - [x] **D5（v0.5.15）**：座位视角锁 —— 位置 + 视线都锁在座位（朝桌心、低头 31.6°），
   `-Dmahjong.seatView=off` 只锁位置
-- [ ] **V1** 四人真钱 / **C1** 流局淡出 / **C4** 音效
+- [x] **P2.4b 补丁 + C4 + C1（v0.5.16）**：点炮的和牌张从牌河起飞、最后倒（旁观者按位置配对仍未做）；
+  原版音效（摸/打/碰/杠/和/流局/骰子，`-Dmahjong.sound=off`）；流局 300ms 保持 + 1000ms 淡出
+- [x] **手感（v0.5.17）**：视角默认只在坐下/换座时转一次（`-Dmahjong.seatView=lock` 回旧行为、`off` 不转）；
+  潜行右键（和 `J`）直接打开座位面板 GUI，不再往聊天栏发按钮：面板里有「开始游戏」（OP）
+  和「离开游戏」（局中两次确认）；局间 20 → 10 秒（`-Dmahjong.betweenSeconds`）
+- [ ] **V1** 四人真钱 / **P2.4b** 双手扫过 / **slim 皮肤 + 手持物** / **C4** 自定义音源

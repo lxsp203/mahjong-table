@@ -58,6 +58,8 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final ResourceLocation ATLAS_TEX =
             new ResourceLocation(MahjongMod.MODID, "textures/block/table_atlas.png");
     private static final RenderType ATLAS_TYPE = RenderType.entityCutoutNoCull(ATLAS_TEX);
+    /** C1：流局淡出用带混合的 RenderType；不淡出时仍走 cutout（更快、无排序问题）。 */
+    private static final RenderType ATLAS_FADE_TYPE = RenderType.entityTranslucent(ATLAS_TEX);
 
     /** 图集尺寸。 */
     private static final float ATLAS = TileAtlas.SIZE;
@@ -130,7 +132,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
         // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
         // 看得到谁的手牌由服务端决定（B1.3 的 per-player 包），渲染器不再按站位猜
-        drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
+        // C1：流局时整桌牌一起淡出；桌面/骰子不淡。
+        drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick,
+                be.drawFade(), cx0, cx1, cz0, cz1);
 
         // ---- 骰子：B1 的演示，位置固定在桌面中央偏东 ----
         drawDice(buffers, pose, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
@@ -246,8 +250,17 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                                float u, float v,
                                float nx, float ny, float nz,
                                int light, int ov) {
+        vertex(vc, m, x, y, z, u, v, nx, ny, nz, light, ov, 255);
+    }
+
+    /** 带透明度的顶点（C1：流局淡出；不透明时 alpha = 255）。 */
+    private static void vertex(VertexConsumer vc, Matrix4f m,
+                               float x, float y, float z,
+                               float u, float v,
+                               float nx, float ny, float nz,
+                               int light, int ov, int alpha) {
         vc.vertex(m, x, y, z)
-                .color(255, 255, 255, 255)
+                .color(255, 255, 255, alpha)
                 .uv(u, v)
                 .overlayCoords(ov)
                 .uv2(light)
@@ -270,18 +283,23 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
      * 裁切会让牌面 UV 跟着被拉，而牌只有 12.5 cm 宽，跨列最多溢出 6 cm，看不出来。</p>
      */
     private static void drawTiles(MultiBufferSource buffers, Matrix4f m, int light, int ov,
-                                  TableBlockEntity be, float partialTick,
+                                  TableBlockEntity be, float partialTick, float fade,
                                   float cx0, float cx1, float cz0, float cz1) {
+        if (fade <= 0.005f) {
+            return;                                  // C1：流局淡出完成，牌全没了
+        }
         List<PlacedTile> tiles = be.tilesFor();
         if (tiles.isEmpty()) {
             return;
         }
+        int alpha = Math.max(0, Math.min(255, Math.round(255f * fade)));
+        RenderType type = alpha >= 255 ? ATLAS_TYPE : ATLAS_FADE_TYPE;
         float ticks = be.dealTicks(partialTick);
         boolean dealing = ticks < DealPlan.TOTAL_TICKS;
         // 发牌期间不接局中动画：那一段由 drawFlights 负责，两套动画叠在一起会重影
         Frame frame = dealing ? Frame.empty(0) : be.frame();
         Set<PlacedTile> hidden = frame.hidden();
-        VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
+        VertexConsumer vc = buffers.getBuffer(type);
         for (PlacedTile t : tiles) {
             // 发牌动画期间，手牌先不画 —— 由下面的"飞行中的牌"顶替
             if (dealing && t.zone() == PlacedTile.Zone.HAND) {
@@ -294,10 +312,10 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
                 continue;
             }
-            tileBox(vc, m, light, ov, t);
+            tileBox(vc, m, light, ov, t, alpha);
         }
         if (dealing) {
-            drawFlights(vc, m, light, ov, be, ticks, cx0, cx1, cz0, cz1);
+            drawFlights(vc, m, light, ov, be, ticks, alpha, cx0, cx1, cz0, cz1);
             return;
         }
         // P2.4b：还没开始推的那些牌，按立牌补回来（它们已经从静态层扣掉了）
@@ -305,15 +323,15 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
                 continue;
             }
-            tileBox(vc, m, light, ov, t);
+            tileBox(vc, m, light, ov, t, alpha);
         }
-        drawMotions(vc, m, light, ov, frame, cx0, cx1, cz0, cz1);
-        drawPushes(vc, m, light, ov, frame, cx0, cx1, cz0, cz1);
+        drawMotions(vc, m, light, ov, frame, alpha, cx0, cx1, cz0, cz1);
+        drawPushes(vc, m, light, ov, frame, alpha, cx0, cx1, cz0, cz1);
     }
 
     /** P2.4b：正在从立到平的那张，尺寸在起止之间插值。 */
     private static void drawPushes(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
-                                   float cx0, float cx1, float cz0, float cz1) {
+                                   int alpha, float cx0, float cx1, float cz0, float cz1) {
         long now = frame.ms();
         for (mahjong.mc.anim.PushMotion p : frame.pushes()) {
             if (!p.started(now)) {
@@ -323,13 +341,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
                 continue;
             }
-            tileBox(vc, m, light, ov, t);
+            tileBox(vc, m, light, ov, t, alpha);
         }
     }
 
     /** C1：局中动画 —— 每张牌按它自己的起终点插值。 */
     private static void drawMotions(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
-                                    float cx0, float cx1, float cz0, float cz1) {
+                                    int alpha, float cx0, float cx1, float cz0, float cz1) {
         long now = frame.ms();
         for (Motion mo : frame.motions()) {
             double px = mo.x(now);
@@ -340,13 +358,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             }
             PlacedTile flying = new PlacedTile(mo.kind(), px, py, pz,
                     mo.w(), mo.h(), mo.d(), mo.face(), PlacedTile.Zone.HAND, 0);
-            tileBox(vc, m, light, ov, flying);
+            tileBox(vc, m, light, ov, flying, alpha);
         }
     }
 
     /** 发牌动画：每张牌从墙上的位置飞到手位，带一点抛物线。 */
     private static void drawFlights(VertexConsumer vc, Matrix4f m, int light, int ov,
-                                    TableBlockEntity be, float ticks,
+                                    TableBlockEntity be, float ticks, int alpha,
                                     float cx0, float cx1, float cz0, float cz1) {
         List<DealPlan.Flight> list = be.dealFlights();
         for (int i = 0; i < list.size(); i++) {
@@ -368,12 +386,13 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             PlacedTile flying = new PlacedTile(f.kind(), px, py, pz,
                     TableGeom.TILE_W, TableGeom.TILE_H, TableGeom.TILE_T,
                     f.face(), PlacedTile.Zone.HAND, 0);
-            tileBox(vc, m, light, ov, flying);
+            tileBox(vc, m, light, ov, flying, alpha);
         }
     }
 
     /** 一张牌：6 个面，每个面按"正面 / 牌背 / 侧面"各取一块 UV。 */
-    private static void tileBox(VertexConsumer vc, Matrix4f m, int light, int ov, PlacedTile t) {
+    private static void tileBox(VertexConsumer vc, Matrix4f m, int light, int ov, PlacedTile t,
+                                int alpha) {
         float x0 = (float) t.minX();
         float x1 = (float) t.maxX();
         float y0 = FELT_Y + (float) t.minY();
@@ -386,17 +405,17 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                 (float) top[0][0], y1, (float) top[0][1],
                 (float) top[1][0], y1, (float) top[1][1],
                 (float) top[2][0], y1, (float) top[2][1],
-                (float) top[3][0], y1, (float) top[3][1]);
+                (float) top[3][0], y1, (float) top[3][1], alpha);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.DOWN), 0, -1, 0,
-                x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1);
+                x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, alpha);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.EAST), 1, 0, 0,
-                x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1);
+                x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, alpha);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.WEST), -1, 0, 0,
-                x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0);
+                x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, alpha);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.SOUTH), 0, 0, 1,
-                x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1);
+                x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, alpha);
         face(vc, m, light, ov, uv(t, PlacedTile.Face.NORTH), 0, 0, -1,
-                x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0);
+                x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, alpha);
     }
 
     /**
@@ -409,10 +428,22 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
                              float bx, float by, float bz,
                              float cx, float cy, float cz,
                              float dx, float dy, float dz) {
-        vertex(vc, m, ax, ay, az, uv.u0, uv.v1, nx, ny, nz, light, ov);
-        vertex(vc, m, bx, by, bz, uv.u1, uv.v1, nx, ny, nz, light, ov);
-        vertex(vc, m, cx, cy, cz, uv.u1, uv.v0, nx, ny, nz, light, ov);
-        vertex(vc, m, dx, dy, dz, uv.u0, uv.v0, nx, ny, nz, light, ov);
+        face(vc, m, light, ov, uv, nx, ny, nz, ax, ay, az, bx, by, bz,
+                cx, cy, cz, dx, dy, dz, 255);
+    }
+
+    /** 带透明度的面（C1：流局淡出；不透明时 alpha = 255）。 */
+    private static void face(VertexConsumer vc, Matrix4f m, int light, int ov, Uv uv,
+                             float nx, float ny, float nz,
+                             float ax, float ay, float az,
+                             float bx, float by, float bz,
+                             float cx, float cy, float cz,
+                             float dx, float dy, float dz,
+                             int alpha) {
+        vertex(vc, m, ax, ay, az, uv.u0, uv.v1, nx, ny, nz, light, ov, alpha);
+        vertex(vc, m, bx, by, bz, uv.u1, uv.v1, nx, ny, nz, light, ov, alpha);
+        vertex(vc, m, cx, cy, cz, uv.u1, uv.v0, nx, ny, nz, light, ov, alpha);
+        vertex(vc, m, dx, dy, dz, uv.u0, uv.v0, nx, ny, nz, light, ov, alpha);
     }
 
     /** 这个朝向该贴哪一块 UV。 */

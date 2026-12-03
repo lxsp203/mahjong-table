@@ -30,6 +30,9 @@ public final class AnimTest {
         restArm();
         armThrow();
         winPush();
+        winPushDiscard();
+        soundCues();
+        drawFade();
         seatYaw();
         splitPackets();
         rebaseConsumesSeq();
@@ -470,6 +473,106 @@ public final class AnimTest {
         check(an.pending(1000).size() == 13, "第一张开始后，还有 13 张立牌要补");
         check(an.pushes(1000 + AnimTuning.PUSH_MS
                 + 13L * AnimTuning.PUSH_STAGGER_MS).isEmpty(), "全部推完就清空");
+    }
+
+    /**
+     * P2.4b 补丁：点炮时和牌张从牌河起飞。
+     *
+     * <p>场景刻意选"观看者不是赢家"：旧快照里赢家的 13 张手牌对观看者是牌背
+     * （{@code kind = -1}），而和牌张在牌河里、牌面公开。旧实现只能配出 13 条 push，
+     * 第 14 张平牌（和牌张）没有来源，结果它第一帧就静态平放在手里。</p>
+     */
+    private static void winPushDiscard() {
+        System.out.println("[A14] 点炮推倒：和牌张从牌河起飞（P2.4b）");
+        int[] viewerHand = hand(13);
+        int[] winnerHand = new int[14];
+        for (int i = 0; i < 13; i++) {
+            winnerHand[i] = i;
+        }
+        winnerHand[13] = 5;                       // 和牌张
+
+        TableSnapshot.SeatState[] before = {
+                new TableSnapshot.SeatState(13, List.of(), new int[] {5}),
+                TableSnapshot.SeatState.plain(13),
+                TableSnapshot.SeatState.plain(13),
+                TableSnapshot.SeatState.plain(13)};
+        TableSnapshot.SeatState[] after = {
+                new TableSnapshot.SeatState(13, List.of(), new int[0]),
+                new TableSnapshot.SeatState(14, List.of(), new int[0]),
+                TableSnapshot.SeatState.plain(13),
+                TableSnapshot.SeatState.plain(13)};
+        TableSnapshot beforeSnap = new TableSnapshot(before, 83, 0, viewerHand, -1, -1, null, 0);
+        TableSnapshot afterSnap = new TableSnapshot(after, 83, 0, viewerHand, 1, 5, winnerHand, 0);
+        List<PlacedTile> a = Layout.layout(beforeSnap);
+        List<PlacedTile> b = Layout.layout(afterSnap);
+
+        PlacedTile river = null;
+        for (PlacedTile t : a) {
+            if (t.zone() == PlacedTile.Zone.RIVER && t.kind() == 5) {
+                river = t;
+            }
+        }
+        check(river != null, "点炮前牌河里有和牌张");
+
+        Animator an = new Animator();
+        an.update(a, 5, new int[0], 0);
+        an.update(b, 6, packed(GameEvent.Type.WIN, 1, 5), 1000);
+
+        List<PushMotion> ps = an.pushes(1000);
+        check(ps.size() == 14, "点炮 14 张平牌都有推倒（实际 " + ps.size() + "）");
+        if (ps.size() != 14 || river == null) {
+            return;
+        }
+        check(ps.get(13).kind() == 5, "和牌张最后倒");
+        check(ps.get(13).startMs() == 1000 + 13L * AnimTuning.PUSH_STAGGER_MS,
+                "和牌张最后一张开始");
+        check(ps.get(13).fromFace() == PlacedTile.Face.UP,
+                "和牌张起点是平放（牌河）而不是立牌");
+        check(Math.abs(ps.get(13).fx() - river.cx()) < 1e-9
+                        && Math.abs(ps.get(13).fz() - river.cz()) < 1e-9,
+                "和牌张起点 = 牌河里那张的位置");
+        check(an.hidden(1000).size() == 14, "14 张平牌终点都被扣掉");
+        check(an.pending(1000).size() == 13, "第一张开始后还有 13 张要补");
+    }
+
+    /** C4：事件 → 声音的映射（真正的播放要进游戏听，这里钉"哪条事件该响"）。 */
+    private static void soundCues() {
+        System.out.println("[A15] 音效映射（C4）");
+        check(SoundCue.forEvent(GameEvent.Type.HAND_START) == SoundCue.DICE, "开局 → 骰子");
+        check(SoundCue.forEvent(GameEvent.Type.DRAW) == SoundCue.DRAW, "正常摸牌 → 摸牌声");
+        check(SoundCue.forEvent(GameEvent.Type.DRAW_KONG) == SoundCue.DRAW,
+                "杠后补牌也是摸牌声");
+        check(SoundCue.forEvent(GameEvent.Type.DISCARD) == SoundCue.DISCARD, "打牌 → 打牌声");
+        check(SoundCue.forEvent(GameEvent.Type.PONG) == SoundCue.PONG, "碰 → 碰声");
+        check(SoundCue.forEvent(GameEvent.Type.KONG_EXPOSED) == SoundCue.KONG, "明杠 → 杠声");
+        check(SoundCue.forEvent(GameEvent.Type.KONG_CONCEALED) == SoundCue.KONG, "暗杠 → 杠声");
+        check(SoundCue.forEvent(GameEvent.Type.KONG_ADDED) == SoundCue.KONG, "补杠 → 杠声");
+        check(SoundCue.forEvent(GameEvent.Type.WIN) == SoundCue.WIN, "和牌 → 和牌声");
+        check(SoundCue.forEvent(GameEvent.Type.DRAW_GAME) == SoundCue.DRAW_GAME, "流局 → 流局声");
+        check(SoundCue.forEvent(GameEvent.Type.PASS) == null, "过没有声音");
+        check(SoundCue.forEvent(GameEvent.Type.ABORT) == null, "中止没有声音");
+    }
+
+    /** C1：流局淡出的透明度曲线。 */
+    private static void drawFade() {
+        System.out.println("[A16] 流局淡出（C1）");
+        check(Fade.alpha(-1) == 1f, "刚开始 / 负数 → 不透明");
+        check(Fade.alpha(0) == 1f, "0ms → 不透明");
+        check(Fade.alpha(Fade.HOLD_MS) == 1f, "保持期结束仍不透明");
+        float mid = Fade.alpha(Fade.HOLD_MS + Fade.FADE_MS / 2L);
+        check(mid > 0.35f && mid < 0.65f, "淡出一半时约 0.5（实际 " + mid + "）");
+        check(Fade.alpha(Fade.HOLD_MS + Fade.FADE_MS) == 0f, "淡出结束 → 完全消失");
+        check(Fade.alpha(Fade.HOLD_MS + Fade.FADE_MS + 500) == 0f, "之后保持消失");
+        float prev = 1f;
+        boolean monotone = true;
+        for (long t = 0; t <= Fade.HOLD_MS + Fade.FADE_MS + 100; t += 10) {
+            float a = Fade.alpha(t);
+            if (a > prev + 1e-6f) {
+                monotone = false;
+            }
+            prev = a;
+        }
+        check(monotone, "透明度单调不增（不会闪回来）");
     }
 
     /** D5：坐下后视线朝桌心的 yaw（MC：0=南 / 90=西 / 180=北 / −90=东）。 */

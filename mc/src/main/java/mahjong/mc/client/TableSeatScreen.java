@@ -18,7 +18,8 @@ import mahjong.mc.net.ServerboundAction;
  * <p>补的是"入座 / 离桌"这两件事在界面上的入口：</p>
  * <ul>
  *   <li><b>没坐下</b>：对着桌子按 {@code J} → 一个有「入座」按钮的面板；</li>
- *   <li><b>坐下了</b>：显示座位 / 托管 / 阶段，一个「离桌」按钮。</li>
+ *   <li><b>坐下了</b>：显示座位 / 托管 / 阶段，一个「离开游戏」按钮；OP 在筹备期/局间
+ *       还会看到「开始游戏」（等于 {@code /mahjong start}）。</li>
  * </ul>
  *
  * <p><b>局中离桌要两次点击</b>：第一次把按钮变成"再点一次确认离桌"，第二次才发包。
@@ -33,6 +34,8 @@ public final class TableSeatScreen extends Screen {
     private final BlockPos table;
     /** 局中离桌的第一次点击。 */
     private boolean confirming;
+    /** 上次建按钮时的状态版本：OP/阶段变化后「开始游戏」要能出现/消失。 */
+    private int lastStateVersion = -1;
 
     public TableSeatScreen(BlockPos table) {
         super(Component.literal("麻将桌 · 座位"));
@@ -42,10 +45,20 @@ public final class TableSeatScreen extends Screen {
     @Override
     protected void init() {
         int cx = this.width / 2;
-        int y = this.height / 2 + 26;
+        int y = this.height / 2 + 10;
         ClientboundSeatState state = ClientSeatStates.get(table);
+        lastStateVersion = ClientSeatStates.version();
 
         if (state != null) {
+            if (state.canStart) {
+                this.addRenderableWidget(Button.builder(Component.literal("开始游戏"), b -> {
+                    if (this.minecraft != null && this.minecraft.player != null) {
+                        this.minecraft.player.connection.sendCommand("mahjong start");
+                    }
+                    this.onClose();
+                }).bounds(cx - 62, y, 124, 20).build());
+                y += 26;
+            }
             this.addRenderableWidget(Button.builder(Component.literal(leaveLabel(state)), b -> {
                 if (state.tablePhase == Table.Phase.RUNNING && !confirming) {
                     confirming = true;
@@ -67,9 +80,17 @@ public final class TableSeatScreen extends Screen {
 
     private String leaveLabel(ClientboundSeatState state) {
         if (state.tablePhase != Table.Phase.RUNNING) {
-            return "离桌";
+            return "离开游戏";
         }
-        return confirming ? "再点一次确认离桌" : "离桌（本局作废）";
+        return confirming ? "再点一次确认离开" : "离开游戏（本局作废）";
+    }
+
+    @Override
+    public void tick() {
+        if (ClientSeatStates.version() != lastStateVersion) {
+            this.clearWidgets();
+            this.init();
+        }
     }
 
     @Override

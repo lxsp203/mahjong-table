@@ -333,9 +333,17 @@ public final class Animator {
                 break;
             }
         }
+        // 点炮：和牌张本来在牌河里，所以新的一手比旧的立牌多一张。最后一张平牌
+        // （和牌张）必须从牌河那张起飞；否则它配不到旧立牌，`take` 返回 null，
+        // 结果就是"和牌张第一帧已经平放在手里，其余 13 张才一张张倒"。
+        // 自摸时 old 与 flat 等长，没有这一张，走原来的配对。
+        PlacedTile riverSource = (winKind >= 0 && old.size() < flat.size())
+                ? riverTileFor(gone, winKind) : null;
         for (int i = 0; i < flat.size(); i++) {
             PlacedTile dst = flat.get(i);
-            PlacedTile src = take(old, dst.kind());
+            boolean fromRiver = i == flat.size() - 1 && riverSource != null
+                    && dst.kind() == winKind;
+            PlacedTile src = fromRiver ? riverSource : take(old, dst.kind());
             if (src == null) {
                 continue;
             }
@@ -346,6 +354,29 @@ public final class Animator {
                     dst.sx(), dst.sy(), dst.sz(),
                     now + (long) i * AnimTuning.PUSH_STAGGER_MS, AnimTuning.PUSH_MS));
         }
+    }
+
+    /**
+     * 点炮时从"这一帧消失的牌"里找牌河上的和牌张。
+     *
+     * <p>牌河是公开信息，所以哪怕观看者看不到赢家的旧手牌（{@code kind = -1}），
+     * 这张牌的牌面仍然是对的。找不到同牌种时退回第一张牌河牌 —— 位置仍然在牌河上，
+     * 比从手牌带起飞接近事实。</p>
+     */
+    private static PlacedTile riverTileFor(List<PlacedTile> gone, int winKind) {
+        PlacedTile fallback = null;
+        for (PlacedTile t : gone) {
+            if (t.zone() != PlacedTile.Zone.RIVER) {
+                continue;
+            }
+            if (t.kind() == winKind) {
+                return t;
+            }
+            if (fallback == null) {
+                fallback = t;
+            }
+        }
+        return fallback;
     }
 
     /** 从池子里取一张同牌种的；牌种对不上（暗牌 -1）就退而求其次取第一张。 */

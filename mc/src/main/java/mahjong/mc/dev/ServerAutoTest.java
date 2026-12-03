@@ -482,7 +482,7 @@ public final class ServerAutoTest {
 
         ClientboundSeatState state = new ClientboundSeatState(TABLE_POS, 7, 2, Table.Phase.RUNNING,
                 false, GameState.Phase.SELF_ACTION, Table.Mode.MONEY, false, 123, 1,
-                Table.Waiting.RESPONSE, 45, true, false, 66,
+                Table.Waiting.RESPONSE, 45, true, false, false, 66,
                 List.of(new GameState.Option(GameState.ActionType.DISCARD, 5)));
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         ClientboundSeatState.encode(state, buf);

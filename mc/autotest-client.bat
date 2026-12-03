@@ -10,6 +10,12 @@ if not exist run\saves\shotworld (
     echo run\saves\shotworld missing - create it once with runClient --args="--quickPlaySingleplayer shotworld"
     exit /b 1
 )
+
+rem E1 restores the previous seat from the test world on startup. This test wants a
+rem clean "sit down" path, so drop the saved tables/pending data first (test world only).
+if exist run\saves\shotworld\data\mahjong_tables.dat del run\saves\shotworld\data\mahjong_tables.dat
+if exist run\saves\shotworld\data\mahjong_pending.dat del run\saves\shotworld\data\mahjong_pending.dat
+
 > run\.shot echo dev
 > run\.idle echo dev
 > run\.click echo dev

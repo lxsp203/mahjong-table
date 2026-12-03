@@ -14,7 +14,9 @@ import net.minecraftforge.fml.common.Mod;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.anim.AnimEvent;
 import mahjong.mc.anim.ArmRig;
+import mahjong.mc.anim.SoundCue;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.layout.TableGeom;
@@ -51,15 +53,29 @@ public final class ClientEvents {
     /** 已经自动弹过结算面板的局号（D4：每局只弹一次）。 */
     private static int settlementShown = -1;
 
-    // ---- D5：坐下后视角也钉在座位 ----
+    // ---- D5：坐下后的视角 ----
 
-    /** {@code -Dmahjong.seatView=off} 回退到自由视角（位置锁仍然生效）。 */
-    private static final boolean SEAT_VIEW =
-            !"off".equalsIgnoreCase(System.getProperty("mahjong.seatView", "on"));
+    /**
+     * 视角模式。
+     *
+     * <p>{@code on}（默认）：刚坐下 / 换座位时用 0.5 秒转到座位视角，**之后不再每 tick 拉回** ——
+     * 玩家想转头看对家、看牌河都行，鼠标不会被抢。<br>
+     * {@code lock}：旧行为，每 tick 硬拉回座位视角（长时间看会"弹回"，只适合演示/截图）。<br>
+     * {@code off}：连坐下那一下也不转，位置锁仍然生效。</p>
+     */
+    private enum SeatViewMode {
+        OFF, ONCE, LOCK
+    }
+
+    /** {@code -Dmahjong.seatView=on|lock|off}。 */
+    private static final SeatViewMode SEAT_VIEW_MODE = seatViewMode(
+            System.getProperty("mahjong.seatView", "on"));
     /** 从"现在看的方向"转到座位视角用多少 tick（0.5 秒）。 */
     private static final int FACE_TICKS = 10;
-    /** 当前锁定的座位；-1 = 没锁。 */
+    /** 当前座位；-1 = 没坐 / 不转。 */
     private static int faceSeat = -1;
+    /** 这一次"坐下转向"已经结束；{@code ONCE} 模式下之后不再碰鼠标。 */
+    private static boolean faceSettled;
     private static int faceStartTick;
     private static float faceFromYaw;
     private static float faceFromPitch;
@@ -73,6 +89,12 @@ public final class ClientEvents {
     /** 这一局结算面板最早什么时候可以弹；{@code -1} = 还没排。 */
     private static int settleAt = -1;
     private static int settleHand = -1;
+
+    // ---- C4：事件 → 声音 ----
+
+    /** 上一次播过声音的那张桌子和事件序号；{@code Long.MIN_VALUE} = 还没建立基线。 */
+    private static BlockPos lastSoundTable;
+    private static long lastSoundSeq = Long.MIN_VALUE;
 
     /** 开发自测：到现在为止"代码点击"了几次（`DevAutoShot` 写报告用）。 */
     public static int devClicks() {
@@ -92,6 +114,8 @@ public final class ClientEvents {
         settleAt = -1;
         settleHand = -1;
         clicks = 0;
+        lastSoundTable = null;
+        lastSoundSeq = Long.MIN_VALUE;
     }
 
     /** 玩家 Esc 关掉输入层后，同一次"该你动"不再自动弹。 */
@@ -129,23 +153,26 @@ public final class ClientEvents {
     }
 
     /**
-     * D5：坐下之后把视线也钉在座位上（朝桌心、低头看手牌）。
+     * D5：坐下后**转一次**座位视角；默认不持续抢鼠标。
      *
      * <p>位置锁已经在服务端（{@code lockSeats}），但视线是自由的 —— 轮到你时如果正看着别处，
-     * 输入层在弹、桌上的牌却不在画面里。这里在客户端每 tick 把 yaw/pitch 拉回座位视角：
-     * 换座位/刚坐下时用 0.5 秒从当前方向转过去，之后保持。</p>
+     * 输入层在弹、桌上的牌却不在画面里。这里只在刚坐下 / 换座位时用 0.5 秒从当前方向转过去，
+     * 转完就交还鼠标；想转头看对家、看牌河不会被每 tick 拉回。</p>
      *
-     * <p>回退：{@code -Dmahjong.seatView=off}（位置锁仍在，只是视角自由）。</p>
+     * <p>老的"每 tick 硬拉回"保留成 {@code -Dmahjong.seatView=lock}（演示/截图用）；
+     * {@code off} 连坐下那一下也不转，位置锁仍在。</p>
      */
     private static void lockSeatView(Minecraft mc) {
-        if (!SEAT_VIEW || !isSeated()) {
+        if (SEAT_VIEW_MODE == SeatViewMode.OFF || !isSeated()) {
             faceSeat = -1;
+            faceSettled = false;
             return;
         }
         BlockPos table = ClientSeatStates.latest();
         ClientboundSeatState state = table == null ? null : ClientSeatStates.get(table);
         if (state == null || state.seat < 0) {
             faceSeat = -1;
+            faceSettled = false;
             return;
         }
         int seat = state.seat;
@@ -153,11 +180,23 @@ public final class ClientEvents {
         float targetPitch = (float) TableGeom.lookDownDegrees();
         if (faceSeat != seat) {
             faceSeat = seat;
+            faceSettled = false;
             faceStartTick = mc.player.tickCount;
             faceFromYaw = mc.player.getYRot();
             faceFromPitch = mc.player.getXRot();
         }
+        if (faceSettled) {
+            return;                                  // ONCE：转完就不再碰鼠标
+        }
         int elapsed = mc.player.tickCount - faceStartTick;
+        if (elapsed < 0) {
+            // 重生 / 客户端实体重建：tickCount 会归零，从当前方向重新起 0.5 秒，不跳。
+            faceStartTick = mc.player.tickCount;
+            faceFromYaw = mc.player.getYRot();
+            faceFromPitch = mc.player.getXRot();
+            elapsed = 0;
+            faceSettled = false;
+        }
         float yaw;
         float pitch;
         if (elapsed < FACE_TICKS) {
@@ -168,6 +207,9 @@ public final class ClientEvents {
         } else {
             yaw = targetYaw;
             pitch = targetPitch;
+            if (SEAT_VIEW_MODE == SeatViewMode.ONCE) {
+                faceSettled = true;                  // 最后一下落到精确值，下一 tick 起自由
+            }
         }
         // 保留一帧的旧角度给渲染插值，避免相机硬跳。
         mc.player.yRotO = mc.player.getYRot();
@@ -176,9 +218,62 @@ public final class ClientEvents {
         mc.player.setXRot(pitch);
     }
 
+    /** 解析 {@code mahjong.seatView}；认不出的值按默认 {@code on}。 */
+    private static SeatViewMode seatViewMode(String raw) {
+        if (raw == null) {
+            return SeatViewMode.ONCE;
+        }
+        return switch (raw.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "off", "false", "0" -> SeatViewMode.OFF;
+            case "lock" -> SeatViewMode.LOCK;
+            default -> SeatViewMode.ONCE;
+        };
+    }
+
     /** 从 {@code from} 转到 {@code to} 的最短角度差（−180..180）。 */
     private static float shortestAngle(float from, float to) {
         return (to - from + 540f) % 360f - 180f;
+    }
+
+    /**
+     * C4：把公开视图里"新出现的事件"变成声音。
+     *
+     * <p>声音和动画共用 {@code animSeq}，但不等动画插值：收到视图就播，摸/打/碰/杠/和
+     * 才会和动作同步。第一包只建立基线（刚进世界 / 重连不放旧事件）；序号有缺口或一次
+     * 来太多条就跳过、不补播 —— 和 {@code Animator} 的背压口径一致。</p>
+     */
+    private static void playTableSounds() {
+        BlockPos table = ClientSeatStates.latest();
+        if (table == null || !ClientSeatStates.fresh(table, 1500)) {
+            lastSoundTable = null;
+            lastSoundSeq = Long.MIN_VALUE;
+            return;
+        }
+        PublicTable view = TableBlockEntity.view(table);
+        if (view == null) {
+            return;
+        }
+        long seq = view.animSeq();
+        if (!table.equals(lastSoundTable) || lastSoundSeq == Long.MIN_VALUE || seq < lastSoundSeq) {
+            lastSoundTable = table;
+            lastSoundSeq = seq;
+            return;
+        }
+        long fresh = seq - lastSoundSeq;
+        if (fresh <= 0) {
+            return;
+        }
+        int n = AnimEvent.count(view.animEvents());
+        if (fresh <= n && fresh <= 4) {
+            int from = n - (int) fresh;
+            for (int i = from; i < n; i++) {
+                AnimEvent e = AnimEvent.unpack(view.animEvents(), i);
+                if (e != null) {
+                    TableSounds.play(table, SoundCue.forEvent(e.type()));
+                }
+            }
+        }
+        lastSoundSeq = seq;
     }
 
     @SubscribeEvent
@@ -192,6 +287,8 @@ public final class ClientEvents {
         }
         // D5：坐下之后视线也锁在座位；不然轮到你时如果正在看别处，桌上的牌就不在画面里。
         lockSeatView(mc);
+        // C4：和动画共用一份事件序号，收到视图就把新事件变成声音。
+        playTableSounds();
         if (java.nio.file.Files.exists(CLICK_FLAG)) {
             maybeAutoClick(mc);
         }

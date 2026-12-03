@@ -19,7 +19,7 @@ import mahjong.mc.MahjongMod;
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "3";
+    private static final String VERSION = "5";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))
@@ -54,6 +54,11 @@ public final class ModNetwork {
                 .encoder(ServerboundAction::encode)
                 .decoder(ServerboundAction::decode)
                 .consumerMainThread(ServerboundAction::handle)
+                .add();
+        CHANNEL.messageBuilder(ClientboundOpenSeat.class, id++)
+                .encoder(ClientboundOpenSeat::encode)
+                .decoder(ClientboundOpenSeat::decode)
+                .consumerMainThread(ClientboundOpenSeat::handle)
                 .add();
     }
 }
