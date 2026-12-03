@@ -106,6 +106,17 @@ public final class ArmRig {
     }
 
     /**
+     * 坐下后视线朝桌心的 MC 偏航角（度）。
+     *
+     * <p>MC yaw：0 = 南（+Z）、90 = 西（−X）、180 = 北（−Z）、270 = 东（+X）。
+     * 座位名是<b>位置</b>：西家坐在 −X，朝桌心看是 +X（东），yaw 为 −90 / 270。</p>
+     */
+    public static float seatYaw(int seat) {
+        double[] in = inward(seat);
+        return (float) Math.toDegrees(Math.atan2(-in[0], in[1]));
+    }
+
+    /**
      * 该座位"沿桌边、朝玩家左手边"的单位方向 {@code {dx, dz}}。
      *
      * <p>和 {@code Layout.wx/wz} 的 {@code +along} 同一个方向：东 +Z、南 −X、西 −Z、北 +X。</p>
@@ -171,6 +182,42 @@ public final class ArmRig {
      */
     public static Arm reach(int seat, Point target) {
         return solve(reachShoulder(seat, target), target);
+    }
+
+    /**
+     * 桌沿上的一个点：{@code r = TABLE_HALF}，再沿桌边偏移 {@code along}（正 = 左手边）。
+     *
+     * <p>REST 的手就落在这条线上；它比手牌带（{@link TableGeom#bandCenter()}）更靠外，
+     * 也比牌心低，不会挡住立牌。</p>
+     */
+    public static Point edgePoint(int seat, double along, double y) {
+        double[] a = seatAnchor(seat);
+        double[] in = inward(seat);
+        double[] al = along(seat);
+        double forward = TableGeom.SEAT_R - TableGeom.TABLE_HALF;
+        return new Point(
+                a[0] + in[0] * forward + al[0] * along,
+                y,
+                a[1] + in[1] * forward + al[1] * along);
+    }
+
+    /** REST 的手：桌沿、玩家右手边、比桌面高 4 cm。 */
+    public static Point restTarget(int seat) {
+        return edgePoint(seat, AnimTuning.ARM_REST_ALONG, AnimTuning.ARM_REST_Y);
+    }
+
+    /**
+     * REST 的手臂：浅前探 + 肩点侧移到手的那一格，手落在桌沿，而不是手牌带中心。
+     *
+     * <p>抓牌的 {@link #reach} 用 0.60 前探；REST 的目标本来就在桌沿（比牌心近），
+     * 再探 0.60 会把手臂压到只剩 0.41 格，近景看就是一根短柱。0.30 前探时默认目标
+     * 臂长约 0.73 格，接近整根小臂。</p>
+     */
+    public static Arm rest(int seat, Point target) {
+        double lateral = Math.max(-AnimTuning.ARM_LATERAL_MAX,
+                Math.min(AnimTuning.ARM_LATERAL_MAX, alongOf(seat, target)));
+        return solve(shoulder(seat, lateral, AnimTuning.ARM_REST_LEAN_FORWARD,
+                AnimTuning.ARM_REST_LEAN_DOWN), target);
     }
 
     /**

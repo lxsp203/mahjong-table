@@ -58,6 +58,8 @@ public final class DevAutoShot {
     private static final Path IDLE_FLAG = Path.of(".idle");
     /** run/.map：D2 平面图截图（配合 .shot）。 */
     private static final Path MAP_FLAG = Path.of(".map");
+    /** run/.arm-hover：强制悬停第几张手牌，输入层一弹出就拍一张 P2.3 截图。 */
+    private static final Path ARM_HOVER_FLAG = Path.of(".arm-hover");
     /** V4：出牌超时（15 秒）→ 判离桌 → 退款。 */
     private static final Path VTEST_AFK = Path.of(".vtest-afk");
     /** V3：演示局打到一半再坐 → 排队 → 局末入座 → 下一局打起来。 */
@@ -74,6 +76,11 @@ public final class DevAutoShot {
     /** late 场景：什么时候坐下的（排队起点）。 */
     private static int vtestSatAt = -1;
     private static boolean vtestSat;
+    /** P2.3：悬停截图只拍一次；{@code hoverAt} 让手先走完平滑再拍。 */
+    private static boolean hoverShot;
+    private static int hoverAt = -1;
+    /** P2.4b：和牌推倒的中间帧（结算面板延迟 1.5s，正好拍得到）。 */
+    private static boolean pushShot;
     /** reconnect 场景的状态机。 */
     private static int reconnectPhase;
     private static int reconnectAt;
@@ -194,6 +201,16 @@ public final class DevAutoShot {
         } else if (tick == 330) {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");
+        } else if (!hoverShot && tick > 500 && Files.exists(ARM_HOVER_FLAG)
+                && mc.screen instanceof TableInputScreen) {
+            // P2.3：输入层弹出来了；等 10 tick 让手臂平滑到位再拍
+            if (hoverAt < 0) {
+                hoverAt = tick + 10;
+            } else if (tick >= hoverAt) {
+                hoverShot = true;
+                shot(mc, "hover");
+                MahjongMod.LOG.info("[mahjong] shot(hover) at tick {}", tick);
+            }
         } else if (tick > 330 && vtest.isEmpty()) {
             // D4：结算面板一出现就排一张 —— 它比"一局结束"晚几拍，而且点一下确认就关。
             // 屏幕 set 上之后的这一帧还没画 GUI，所以隔 3 tick 再截。
@@ -216,6 +233,10 @@ public final class DevAutoShot {
                     MahjongMod.LOG.info("[mahjong] 等不到本局结束，直接停（tick {}）", tick);
                     finish(mc, "等不到本局结束");
                 }
+            } else if (tick == endShot + 8 && !pushShot) {
+                // P2.4b：赢家整手正在立→平（约 0.74s），结算面板被 ClientEvents 延迟 1.5s
+                pushShot = true;
+                shot(mc, "push");
             } else if (tick == endShot + 20) {
                 shot(mc, "hand-over");
             } else if (tick == endShot + 60) {

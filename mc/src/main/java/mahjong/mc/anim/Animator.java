@@ -5,7 +5,9 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import mahjong.core.Seat;
 import mahjong.game.GameEvent;
+import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 
 /**
@@ -38,6 +40,8 @@ public final class Animator {
     private List<PlacedTile> baseline = List.of();
     /** 正在飞的牌。 */
     private final List<Motion> active = new ArrayList<>();
+    /** 正在推倒的牌（P2.4b）。 */
+    private final List<PushMotion> pushes = new ArrayList<>();
     /** 已经消费到的最后一个事件序号；{@code Long.MIN_VALUE} = 还没收到过。 */
     private long lastSeq = Long.MIN_VALUE;
     /** 因为漏包/积压而 snap 过几次（调试用）。 */
@@ -50,6 +54,7 @@ public final class Animator {
         tiles = List.of();
         baseline = List.of();
         active.clear();
+        pushes.clear();
         lastSeq = Long.MIN_VALUE;
         snaps = 0;
         built = 0;
@@ -72,6 +77,7 @@ public final class Animator {
         tiles = next;
         baseline = next;
         active.clear();
+        pushes.clear();
         lastSeq = seq;
     }
 
@@ -86,6 +92,7 @@ public final class Animator {
     public void update(List<PlacedTile> next, long seq, int[] packed, long nowMs) {
         tiles = next == null ? List.of() : next;
         active.removeIf(m -> m.done(nowMs));
+        pushes.removeIf(p -> p.done(nowMs));
 
         int n = AnimEvent.count(packed);
         if (lastSeq == Long.MIN_VALUE) {
@@ -93,6 +100,7 @@ public final class Animator {
             lastSeq = seq;
             baseline = tiles;
             active.clear();
+            pushes.clear();
             return;
         }
         long fresh = seq - lastSeq;
@@ -104,18 +112,21 @@ public final class Animator {
             snaps++;                                 // 环里没有那么多条 = 中间漏了
             baseline = tiles;
             active.clear();
+            pushes.clear();
             return;
         }
         if (fresh > AnimTuning.MAX_NEW_EVENTS) {
             snaps++;                                 // 一次来太多条 = 已经积压，直接追上
             baseline = tiles;
             active.clear();
+            pushes.clear();
             return;
         }
         List<PlacedTile> prev = baseline;
         baseline = tiles;
         if (prev.isEmpty() || tiles.isEmpty()) {
             active.clear();
+            pushes.clear();
             return;
         }
 
@@ -131,11 +142,13 @@ public final class Animator {
                 // 新的一局：把上一局的残余丢掉。注意是 continue 不是 return —— 同一条视图里
                 // 事件可能既带 HAND_START 又带"开局第一打"，return 会把后者一起吞掉。
                 active.clear();
+                pushes.clear();
                 continue;
             }
-            int before = active.size();
+            int beforeMotions = active.size();
+            int beforePushes = pushes.size();
             plan(gone, born, e, nowMs);
-            built += active.size() - before;
+            built += (active.size() - beforeMotions) + (pushes.size() - beforePushes);
         }
     }
 
@@ -156,16 +169,59 @@ public final class Animator {
         return out == null ? List.of() : out;
     }
 
-    /** 这一帧要"扣掉"的静态牌：终点正在被动画画的那些。 */
+    /** 正在推倒的牌（渲染器每帧问一次；包括还没开始的，用来画 pending）。 */
+    public List<PushMotion> pushes(long nowMs) {
+        if (pushes.isEmpty()) {
+            return List.of();
+        }
+        List<PushMotion> out = null;
+        for (PushMotion p : pushes) {
+            if (!p.done(nowMs)) {
+                if (out == null) {
+                    out = new ArrayList<>(pushes.size());
+                }
+                out.add(p);
+            }
+        }
+        return out == null ? List.of() : out;
+    }
+
+    /**
+     * 还没开始推、但已经从静态层扣掉的那些牌：这一帧要按**立牌**画出来。
+     *
+     * <p>没有它，平放的终点从第一帧就被 {@link #hidden} 扣掉，而推倒又还没开始 ——
+     * 中间会空出一块；有了它，整手才是"一张接一张"倒下去。</p>
+     */
+    public List<PlacedTile> pending(long nowMs) {
+        List<PlacedTile> out = null;
+        for (PushMotion p : pushes) {
+            if (!p.started(nowMs) && !p.done(nowMs)) {
+                if (out == null) {
+                    out = new ArrayList<>(pushes.size());
+                }
+                out.add(p.source());
+            }
+        }
+        return out == null ? List.of() : out;
+    }
+
+    /** 这一帧要"扣掉"的静态牌：终点正在被动画画的那些（飞行的 + 推倒的）。 */
     public Set<PlacedTile> hidden(long nowMs) {
         List<Motion> moving = motions(nowMs);
-        if (moving.isEmpty()) {
+        List<PushMotion> pushing = pushes(nowMs);
+        if (moving.isEmpty() && pushing.isEmpty()) {
             return Set.of();
         }
         Set<PlacedTile> out = new HashSet<>();
         for (PlacedTile t : tiles) {
             for (Motion m : moving) {
                 if (m.endsAt(t)) {
+                    out.add(t);
+                    break;
+                }
+            }
+            for (PushMotion p : pushing) {
+                if (p.endsAt(t)) {
                     out.add(t);
                     break;
                 }
@@ -203,8 +259,9 @@ public final class Animator {
                     AnimTuning.LIFT_MELD, now);
             case KONG_ADDED -> meld(gone, born, e.kind(), 1, AnimTuning.MELD_MS,
                     AnimTuning.LIFT_MELD, now);
+            case WIN -> win(gone, born, e.seat(), e.kind(), now);
             default -> {
-                // WIN / DRAW_GAME / ABORT：这一版不做位移（摊牌本来就是静态布局，先直切）
+                // DRAW_GAME / ABORT：没有"赢家整手推倒"，保持静态
             }
         }
     }
@@ -213,8 +270,8 @@ public final class Animator {
     private void draw(List<PlacedTile> gone, List<PlacedTile> born, int kind,
                       int durMs, double lift, long now) {
         PlacedTile src = first(gone, PlacedTile.Zone.WALL);
-        // 手牌从右往左是"副露 → 手牌 → 摸牌位"，所以同种牌里取最后一张就是刚摸到的那张
-        PlacedTile dst = lastByKind(born, kind, PlacedTile.Zone.HAND);
+        // 手牌从右往左是"副露 → 摸牌位 → 手牌"；摸牌位在列表里是**第一张**手牌
+        PlacedTile dst = firstByKind(born, kind, PlacedTile.Zone.HAND);
         if (src == null || dst == null) {
             return;
         }
@@ -230,11 +287,80 @@ public final class Animator {
     private void drawKong(List<PlacedTile> gone, List<PlacedTile> born, int kind,
                           int durMs, double lift, long now) {
         PlacedTile src = last(gone, PlacedTile.Zone.WALL);
-        PlacedTile dst = lastByKind(born, kind, PlacedTile.Zone.HAND);
+        PlacedTile dst = firstByKind(born, kind, PlacedTile.Zone.HAND);
         if (src == null || dst == null) {
             return;
         }
         active.add(motion(src, dst, durMs, lift, now));
+    }
+
+    /**
+     * P2.4b：和牌后赢家整手推倒。
+     *
+     * <p>旧的一手是立牌（{@code face = outward(seat)}），新的一手是平牌（{@code face = UP}）；
+     * 两边按牌种配对，从**最左**往**最右**倒（摸牌位/和牌张在最右，最后倒），每张错开
+     * {@link AnimTuning#PUSH_STAGGER_MS}。</p>
+     *
+     * <p>没开始的那些牌由 {@link #pending} 画回立牌，平放的静态终点由 {@link #hidden} 扣掉；
+     * 这样才是一张接一张的波浪，而不是整手一瞬间变平。</p>
+     */
+    private void win(List<PlacedTile> gone, List<PlacedTile> born, int seatIndex,
+                     int winKind, long now) {
+        if (seatIndex < 0) {
+            return;
+        }
+        PlacedTile.Face own = Layout.outward(seatIndex);
+        List<PlacedTile> old = new ArrayList<>();
+        for (PlacedTile t : gone) {
+            if (t.zone() == PlacedTile.Zone.HAND && t.face() == own) {
+                old.add(t);
+            }
+        }
+        List<PlacedTile> flat = new ArrayList<>();
+        for (PlacedTile t : born) {
+            if (t.zone() == PlacedTile.Zone.HAND && t.face() == PlacedTile.Face.UP) {
+                flat.add(t);
+            }
+        }
+        if (old.isEmpty() || flat.isEmpty()) {
+            return;
+        }
+        // 从最左往最右倒（+along = 玩家左手边）；和牌张挪到最后，单独强调。
+        flat.sort((a, b) -> Double.compare(along(seatIndex, b), along(seatIndex, a)));
+        for (int i = 0; i < flat.size(); i++) {
+            if (flat.get(i).kind() == winKind && i != flat.size() - 1) {
+                flat.add(flat.remove(i));
+                break;
+            }
+        }
+        for (int i = 0; i < flat.size(); i++) {
+            PlacedTile dst = flat.get(i);
+            PlacedTile src = take(old, dst.kind());
+            if (src == null) {
+                continue;
+            }
+            pushes.add(new PushMotion(dst.kind(), src.face(), dst.face(),
+                    src.cx(), src.cy(), src.cz(),
+                    dst.cx(), dst.cy(), dst.cz(),
+                    src.sx(), src.sy(), src.sz(),
+                    dst.sx(), dst.sy(), dst.sz(),
+                    now + (long) i * AnimTuning.PUSH_STAGGER_MS, AnimTuning.PUSH_MS));
+        }
+    }
+
+    /** 从池子里取一张同牌种的；牌种对不上（暗牌 -1）就退而求其次取第一张。 */
+    private static PlacedTile take(List<PlacedTile> pool, int kind) {
+        for (int i = 0; i < pool.size(); i++) {
+            if (pool.get(i).kind() == kind) {
+                return pool.remove(i);
+            }
+        }
+        return pool.isEmpty() ? null : pool.remove(0);
+    }
+
+    /** 一张手牌在座位坐标系的「沿桌边」位置（只用到 x/z）。 */
+    private static double along(int seat, PlacedTile t) {
+        return ArmRig.alongOf(seat, new ArmRig.Point(t.cx(), 0.0, t.cz()));
     }
 
     /** 打牌：手里那张 → 牌河新格。 */
@@ -366,21 +492,4 @@ public final class Animator {
         return loose;
     }
 
-    /** 同 {@link #firstByKind}，但取最后一个（手牌带里最后一张 = 摸牌位）。 */
-    static PlacedTile lastByKind(List<PlacedTile> list, int kind, PlacedTile.Zone zone) {
-        PlacedTile loose = null;
-        for (int i = list.size() - 1; i >= 0; i--) {
-            PlacedTile t = list.get(i);
-            if (t.zone() != zone) {
-                continue;
-            }
-            if (kind < 0 || t.kind() == kind) {
-                return t;
-            }
-            if (loose == null) {
-                loose = t;
-            }
-        }
-        return loose;
-    }
 }

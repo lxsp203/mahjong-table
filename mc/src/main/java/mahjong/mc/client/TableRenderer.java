@@ -300,7 +300,31 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             drawFlights(vc, m, light, ov, be, ticks, cx0, cx1, cz0, cz1);
             return;
         }
+        // P2.4b：还没开始推的那些牌，按立牌补回来（它们已经从静态层扣掉了）
+        for (PlacedTile t : frame.pending()) {
+            if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
+                continue;
+            }
+            tileBox(vc, m, light, ov, t);
+        }
         drawMotions(vc, m, light, ov, frame, cx0, cx1, cz0, cz1);
+        drawPushes(vc, m, light, ov, frame, cx0, cx1, cz0, cz1);
+    }
+
+    /** P2.4b：正在从立到平的那张，尺寸在起止之间插值。 */
+    private static void drawPushes(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
+                                   float cx0, float cx1, float cz0, float cz1) {
+        long now = frame.ms();
+        for (mahjong.mc.anim.PushMotion p : frame.pushes()) {
+            if (!p.started(now)) {
+                continue;                      // 还没开始：由 pending 画成立牌
+            }
+            PlacedTile t = p.at(now);
+            if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
+                continue;
+            }
+            tileBox(vc, m, light, ov, t);
+        }
     }
 
     /** C1：局中动画 —— 每张牌按它自己的起终点插值。 */

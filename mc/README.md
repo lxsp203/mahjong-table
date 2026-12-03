@@ -3,6 +3,24 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.15（2026-12-02）**：**D5 座位视角锁** —— 坐下后位置 + 视线都锁在座位
+> （朝桌心、低头 31.6°）；刚坐下/换座 0.5 秒平滑转过去，之后每 tick 拉回；
+> `-Dmahjong.seatView=off` 只锁位置、视角自由。`AnimTest` 103 → **108**。
+> **v0.5.14（2026-12-02）**：**P2.4b 和牌推倒** —— 纯 Java `PushMotion`（起止尺寸/朝向不同）；
+> 赢家整手 40ms 错峰从立到平（14 张 + 220ms ≈ 0.74s），`pending` 补未开始的立牌、`hidden` 扣平牌终点，
+> 和牌张最后倒；**结算面板延迟 1.5 秒**再弹（否则整手被面板盖住），输入层在局末先关掉。
+> `AnimTest` 91 → **103**。`autotest-client` PASS。
+> **v0.5.13（2026-12-02）**：**P2.4a 点击出牌** —— 输入层按钮先 `ArmRenderer.startThrow`
+> 再发包；纯 Java `ArmThrow` 三段（抓 120ms / 前送 160ms / 回 400ms，共 0.68s），手落到牌心 →
+> 朝桌心 0.18 格 → 回 REST；牌仍走 `DISCARD` 事件的飞行动画。`AnimTest` 82 → **91**。
+> **v0.5.12（2026-12-02）**：**P2.2 REST + P2.3 悬停** —— 手改搭**桌沿最右、手牌带外侧**
+> （`ARM_REST_ALONG=-0.95`、浅前探 0.33、臂长 0.725，中间手牌完全让开）；**只画靠手的一段**
+> （REST 0.38 / 悬停 0.18、横截面 0.52）；输入层 hover → 3D **同名牌** + 0.15 秒指数平滑，
+> 手停在牌**上方 0.20 格**（不压牌面）；
+> **3D 手牌顺序翻正**（数组第 0 张在左、摸牌位在最右，和 HUD 同向）。`AnimTest` 58 → **82**。
+> 见 [`docs/开发日志.md`](docs/开发日志.md) §37；
+> 截图 [`ui-p2-arm-rest.png`](docs/ui-p2-arm-rest.png) / [`ui-p2-arm-closeup.png`](docs/ui-p2-arm-closeup.png)
+> （hover 0.20 版截图待重拍）。
 > **v0.5.11（2026-12-02）**：**P2.2 手臂第一版**（世界坐标 4×12×4 直臂，坐下就画：桌沿 REST /
 > 输入层手牌带；横截面 0.65）+ **牌局进行中禁止拆桌**（`RUNNING` / `SETTLING` 挖不动、拆了弹回、
 > 不掉落）。见 [`docs/开发日志.md`](docs/开发日志.md) §35 / §36。
@@ -110,7 +128,7 @@ mc/
 ```bat
 test-logic.bat          :: 逻辑层自检 856 项，零 MC 依赖（故意不带 Forge classpath）
 test-driver.bat         :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 58 项
+test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 108 项
 test-layout.bat         :: 只有布局 150 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
@@ -120,7 +138,7 @@ autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩�
 autotest-v.bat afk      :: V4：坐下不动 -> 15 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.8.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.15.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -143,6 +161,8 @@ gradlew.bat runClient   :: 起开发客户端
 | `.autotest-dev` | 服务端自动验收剧本（`mc/dev/ServerAutoTest`） |
 | `.click` | 输入层弹出时由代码点第一个可点按钮（`ClientEvents` + `TableInputScreen.devClickFirstActive`） |
 | `.shot` / `.sit` / `.idle` / `.map` | 客户端自动摆桌 / 入座 / 挂机检查 / 平面图截图（`DevAutoShot`） |
+| `.arm-hover` | P2.3：文件里写一个数字 = 强制悬停第几张手牌；配合 `.shot` 拍 `mahjong-hover.png` |
+| `.anim-log` | 每秒一行动画 / 手臂状态（`TableBlockEntity` + `ArmRenderer`） |
 | `.vtest-afk` / `.vtest-late` / `.vtest-reconnect` | V4 / V3 / V2 场景（配合 `.shot`；`autotest-v*.bat` 自动放） |
 | `.v2-kick` / `.v2-table` / `.v2-stop` | V2 专用：允许 `/mahjong vkick` / 开服自己摆桌 / 看到就停服 |
 | `.demo` / `.autoplay-dev` / `.mock-dev` / `.mock-auto` | 演示局 / 自动托管 / 假座位 / 自动补假座位 |
@@ -249,4 +269,13 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
   离桌（局中两次点击）；排队仍走局中右键 + `/mahjong info`
 - [x] **V3 / V4（v0.5.7）**：`autotest-v.bat afk|late` 真客户端脚本 —— 超时踢人退款 / 局中排队上桌
 - [x] **V2（v0.5.8）**：`autotest-v2.bat` —— 专用服务端 + 真客户端，服务端踢线后 4 秒重连回原座位
-- [ ] V1 四人真钱 / D5 相机 / C1·C4 动画音效
+- [x] **P2.2 / P2.3（v0.5.12）**：REST 手搭桌沿最右/手牌带外侧（臂长 0.725，中间牌完全让开）；
+  只画靠手的一段（REST 0.38 / 悬停 0.18）；输入层 hover → 3D 同名牌上方 0.20 格 + 0.15s 平滑；
+  3D 手牌顺序翻正（摸牌位最右，和 HUD 同向）
+- [x] **P2.4a（v0.5.13）**：点击出牌 —— 手落到牌心 → 朝桌心送 0.18 格 → 回 REST（`ArmThrow` 三段 0.68s）；
+  牌仍走 `DISCARD` 事件的飞行动画
+- [x] **P2.4b（v0.5.14）**：和牌推倒 —— `PushMotion` 起止尺寸/朝向不同；赢家整手 40ms 错峰立→平，
+  未开始的牌 `pending` 补立牌、平牌终点 `hidden` 扣掉；和牌张最后倒
+- [x] **D5（v0.5.15）**：座位视角锁 —— 位置 + 视线都锁在座位（朝桌心、低头 31.6°），
+  `-Dmahjong.seatView=off` 只锁位置
+- [ ] **V1** 四人真钱 / **C1** 流局淡出 / **C4** 音效

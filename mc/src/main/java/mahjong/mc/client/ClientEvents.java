@@ -14,8 +14,10 @@ import net.minecraftforge.fml.common.Mod;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.anim.ArmRig;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.layout.TableGeom;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
@@ -49,6 +51,29 @@ public final class ClientEvents {
     /** 已经自动弹过结算面板的局号（D4：每局只弹一次）。 */
     private static int settlementShown = -1;
 
+    // ---- D5：坐下后视角也钉在座位 ----
+
+    /** {@code -Dmahjong.seatView=off} 回退到自由视角（位置锁仍然生效）。 */
+    private static final boolean SEAT_VIEW =
+            !"off".equalsIgnoreCase(System.getProperty("mahjong.seatView", "on"));
+    /** 从"现在看的方向"转到座位视角用多少 tick（0.5 秒）。 */
+    private static final int FACE_TICKS = 10;
+    /** 当前锁定的座位；-1 = 没锁。 */
+    private static int faceSeat = -1;
+    private static int faceStartTick;
+    private static float faceFromYaw;
+    private static float faceFromPitch;
+    /**
+     * P2.4b：结算面板延迟多少 tick 再弹。
+     *
+     * <p>和牌推倒约 0.74 秒（14 张 × 40ms + 220ms）；面板立刻弹出会把整手盖住，
+     * 所以先让牌倒完，再弹结算。1.5 秒（30 tick）留一点余量。</p>
+     */
+    private static final int SETTLE_DELAY_TICKS = 30;
+    /** 这一局结算面板最早什么时候可以弹；{@code -1} = 还没排。 */
+    private static int settleAt = -1;
+    private static int settleHand = -1;
+
     /** 开发自测：到现在为止"代码点击"了几次（`DevAutoShot` 写报告用）。 */
     public static int devClicks() {
         return clicks;
@@ -64,6 +89,8 @@ public final class ClientEvents {
         ClientSeatStates.clear();
         lastAuto = "";
         settlementShown = -1;
+        settleAt = -1;
+        settleHand = -1;
         clicks = 0;
     }
 
@@ -101,6 +128,59 @@ public final class ClientEvents {
         return state != null && state.seat >= 0 && state.tablePhase != Table.Phase.CLOSED;
     }
 
+    /**
+     * D5：坐下之后把视线也钉在座位上（朝桌心、低头看手牌）。
+     *
+     * <p>位置锁已经在服务端（{@code lockSeats}），但视线是自由的 —— 轮到你时如果正看着别处，
+     * 输入层在弹、桌上的牌却不在画面里。这里在客户端每 tick 把 yaw/pitch 拉回座位视角：
+     * 换座位/刚坐下时用 0.5 秒从当前方向转过去，之后保持。</p>
+     *
+     * <p>回退：{@code -Dmahjong.seatView=off}（位置锁仍在，只是视角自由）。</p>
+     */
+    private static void lockSeatView(Minecraft mc) {
+        if (!SEAT_VIEW || !isSeated()) {
+            faceSeat = -1;
+            return;
+        }
+        BlockPos table = ClientSeatStates.latest();
+        ClientboundSeatState state = table == null ? null : ClientSeatStates.get(table);
+        if (state == null || state.seat < 0) {
+            faceSeat = -1;
+            return;
+        }
+        int seat = state.seat;
+        float targetYaw = ArmRig.seatYaw(seat);
+        float targetPitch = (float) TableGeom.lookDownDegrees();
+        if (faceSeat != seat) {
+            faceSeat = seat;
+            faceStartTick = mc.player.tickCount;
+            faceFromYaw = mc.player.getYRot();
+            faceFromPitch = mc.player.getXRot();
+        }
+        int elapsed = mc.player.tickCount - faceStartTick;
+        float yaw;
+        float pitch;
+        if (elapsed < FACE_TICKS) {
+            float t = (elapsed + 1) / (float) FACE_TICKS;
+            float e = t * t * (3 - 2 * t);
+            yaw = faceFromYaw + shortestAngle(faceFromYaw, targetYaw) * e;
+            pitch = faceFromPitch + (targetPitch - faceFromPitch) * e;
+        } else {
+            yaw = targetYaw;
+            pitch = targetPitch;
+        }
+        // 保留一帧的旧角度给渲染插值，避免相机硬跳。
+        mc.player.yRotO = mc.player.getYRot();
+        mc.player.xRotO = mc.player.getXRot();
+        mc.player.setYRot(yaw);
+        mc.player.setXRot(pitch);
+    }
+
+    /** 从 {@code from} 转到 {@code to} 的最短角度差（−180..180）。 */
+    private static float shortestAngle(float from, float to) {
+        return (to - from + 540f) % 360f - 180f;
+    }
+
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
@@ -110,6 +190,8 @@ public final class ClientEvents {
         if (mc.player == null) {
             return;
         }
+        // D5：坐下之后视线也锁在座位；不然轮到你时如果正在看别处，桌上的牌就不在画面里。
+        lockSeatView(mc);
         if (java.nio.file.Files.exists(CLICK_FLAG)) {
             maybeAutoClick(mc);
         }
@@ -169,6 +251,12 @@ public final class ClientEvents {
             return;
         }
         if (hasSettlement(table)) {
+            // 局末已经能看到摊牌：输入层如果还开着（可能是最后一打出牌那一层），
+            // 先关掉，让结算面板接管"确认下一局"——否则 .click 会在输入层上先点掉确认，
+            // 下一局直接开始，结算面板只剩"关闭"（2026-12-02 自动验收踩到）。
+            if (mc.screen instanceof TableInputScreen) {
+                mc.setScreen(null);
+            }
             // 等"这一局"的状态包到齐再弹：公开视图（结算）比状态包早几拍，
             // 太早弹面板会读到上一拍的 confirmed，于是"确认下一局"按钮根本不出现。
             int hand = TableBlockEntity.view(table).handNumber();
@@ -177,6 +265,14 @@ public final class ClientEvents {
                     && (fresh.tablePhase == Table.Phase.SETTLING
                     || (fresh.tablePhase == Table.Phase.WAITING && fresh.handNumber > 0));
             if (ready && settlementShown != hand) {
+                // P2.4b：先让赢家整手推倒（~0.74s），再弹结算面板盖住桌面。
+                if (settleHand != hand) {
+                    settleHand = hand;
+                    settleAt = mc.player.tickCount + SETTLE_DELAY_TICKS;
+                }
+                if (mc.player.tickCount < settleAt) {
+                    return;
+                }
                 settlementShown = hand;
                 mc.setScreen(new TableSettlementScreen(table));
                 // 给自动截图留时间：面板上第一次点击至少等 10 tick

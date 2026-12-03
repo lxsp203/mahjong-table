@@ -314,7 +314,8 @@ public class TableBlockEntity extends BlockEntity {
         if (view.frame.ms() == now) {
             return view.frame;
         }
-        view.frame = new Frame(now, view.animator.motions(now), view.animator.hidden(now));
+        view.frame = new Frame(now, view.animator.motions(now), view.animator.pushes(now),
+                view.animator.pending(now), view.animator.hidden(now));
         if (now - animLogAt >= 1000 && java.nio.file.Files.exists(ANIM_LOG)) {
             animLogAt = now;
             int wallTiles = 0;

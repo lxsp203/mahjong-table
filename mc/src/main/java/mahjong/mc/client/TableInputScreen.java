@@ -1,5 +1,7 @@
 package mahjong.mc.client;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,6 +44,19 @@ public final class TableInputScreen extends Screen {
     private int actionW;
     private int actionH = 20;
     private int panelTop;
+    /** 手牌按钮，按显示顺序（index 0 = 最左）。P2.3 的悬停映射要用。 */
+    private final List<Button> handButtons = new ArrayList<>();
+    /** 鼠标停在第几张手牌上；-1 = 没停在任何一张（手回 REST）。 */
+    private int hoveredHand = -1;
+
+    /**
+     * 开发钩子：{@code run/.arm-hover} 里的数字 = 强制悬停第几张手牌。
+     *
+     * <p>只给 P2.3 的截图/调参用（人不在电脑前时也能让手伸到指定一格）。
+     * 文件不存在 = 正常跟随鼠标。</p>
+     */
+    private static final Path ARM_HOVER = Path.of(".arm-hover");
+    private static int forcedHover = -2;
 
     public TableInputScreen(BlockPos table) {
         super(Component.literal("选牌"));
@@ -83,6 +98,8 @@ public final class TableInputScreen extends Screen {
 
     @Override
     protected void init() {
+        handButtons.clear();
+        hoveredHand = -1;
         ClientboundSeatState state = ClientSeatStates.get(table);
         ClientHands.View hand = ClientHands.get(table);
         lastHandVersion = ClientHands.version();
@@ -101,14 +118,19 @@ public final class TableInputScreen extends Screen {
                 && state.hasOption(GameState.ActionType.DISCARD);
         if (hand != null) {
             for (int i = 0; i < n; i++) {
+                int slot = i;
                 int kind = hand.kinds()[i];
-                Button b = Button.builder(Component.literal(Tile.name(kind)), btn ->
-                                ServerboundAction.send(table, ServerboundAction.INTENT_GAME,
-                                        GameState.ActionType.DISCARD, kind))
+                Button b = Button.builder(Component.literal(Tile.name(kind)), btn -> {
+                            // P2.4a：先让手开始"抓 / 前送"，再发包；牌的飞行仍由服务端事件驱动。
+                            ArmRenderer.startThrow(table, slot, n);
+                            ServerboundAction.send(table, ServerboundAction.INTENT_GAME,
+                                    GameState.ActionType.DISCARD, kind);
+                        })
                         .bounds(handX + i * (bw + gap), handY, bw, handH)
                         .build();
                 b.active = canDiscard;
                 addRenderableWidget(b);
+                handButtons.add(b);
             }
         }
 
@@ -142,6 +164,11 @@ public final class TableInputScreen extends Screen {
             addRenderableWidget(b);
             x += aw + agap;
         }
+
+        int forced = forcedHover();
+        if (forced >= 0 && !handButtons.isEmpty()) {
+            hoveredHand = Math.min(forced, handButtons.size() - 1);
+        }
     }
 
     @Override
@@ -150,6 +177,11 @@ public final class TableInputScreen extends Screen {
         if (state == null || !ClientSeatStates.fresh(table, 1500) || !needsInput(state)) {
             this.onClose();
             return;
+        }
+        // 开发钩子：让世界手臂在下一帧之前就知道要伸到哪一格（截图用）。
+        int forced = forcedHover();
+        if (forced >= 0 && !handButtons.isEmpty()) {
+            hoveredHand = Math.min(forced, handButtons.size() - 1);
         }
         if (ClientHands.version() != lastHandVersion || ClientSeatStates.version() != lastStateVersion) {
             lastHandVersion = ClientHands.version();
@@ -161,6 +193,12 @@ public final class TableInputScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        // 悬停：世界手臂在 GUI 之前画，所以这里记下的是给下一帧用的；
+        // mouseMoved 也会更新，鼠标一动就能跟上。.arm-hover 存在时强制覆盖（截图/调参）。
+        int forced = forcedHover();
+        hoveredHand = forced >= 0
+                ? Math.min(forced, Math.max(0, handButtons.size() - 1))
+                : handAt(mouseX, mouseY);
         // 故意不画全屏背景：只盖住物品栏上方这一条
         ClientboundSeatState state = ClientSeatStates.get(table);
         if (state != null) {
@@ -180,6 +218,50 @@ public final class TableInputScreen extends Screen {
     @Override
     public void renderBackground(GuiGraphics g) {
         // 透明：3D 牌桌保持可见
+    }
+
+    @Override
+    public void mouseMoved(double mouseX, double mouseY) {
+        hoveredHand = handAt(mouseX, mouseY);
+        super.mouseMoved(mouseX, mouseY);
+    }
+
+    /** 鼠标停在哪张手牌上（0 = 最左）；-1 = 没有。只认可点的牌（响应窗口里不能出牌）。 */
+    private int handAt(double mouseX, double mouseY) {
+        for (int i = 0; i < handButtons.size(); i++) {
+            Button b = handButtons.get(i);
+            if (b.active
+                    && mouseX >= b.getX() && mouseX < b.getX() + b.getWidth()
+                    && mouseY >= b.getY() && mouseY < b.getY() + b.getHeight()) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 读一次的开发钩子；文件不存在或内容不是数字都当没开。 */
+    private static int forcedHover() {
+        if (forcedHover == -2) {
+            forcedHover = -1;
+            try {
+                if (Files.exists(ARM_HOVER)) {
+                    forcedHover = Integer.parseInt(Files.readString(ARM_HOVER).trim());
+                }
+            } catch (Exception ignored) {
+                // 读不到就当没开：不影响正常游玩
+            }
+        }
+        return forcedHover;
+    }
+
+    /** 输入层上有几张手牌（悬停映射的边界）。 */
+    public int handCount() {
+        return handButtons.size();
+    }
+
+    /** 现在悬停在第几张手牌上；-1 = 手回 REST。 */
+    public int hoveredHand() {
+        return hoveredHand;
     }
 
     @Override

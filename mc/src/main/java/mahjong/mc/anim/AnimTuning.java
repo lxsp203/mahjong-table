@@ -1,5 +1,7 @@
 package mahjong.mc.anim;
 
+import mahjong.mc.layout.TableGeom;
+
 /**
  * 动画的可调参数，<b>全部集中在这里</b>。
  *
@@ -74,9 +76,10 @@ public final class AnimTuning {
      *
      * <p>世界坐标的 1:1 手臂在近景太大（2026-12-02 实机：用户说"手太大"）；原版第一人称手
      * 是相机空间且缩过的。这里把 4×12×4 的横截面缩到一半，长度仍然按肩→指尖算，
-     * 所以指尖还在牌心上，只是手臂变细。调这一个数即可（0.5 = 原宽度的一半）。</p>
+     * 所以指尖还在牌心上，只是手臂变细。调这一个数即可：0.52 是 P2.2 实机对比后
+     * 取的值（0.65 太粗、0.50 又偏细；配合"只画靠手的一段"看的是这一段）。</p>
      */
-    public static final double ARM_SCALE = 0.65;
+    public static final double ARM_SCALE = 0.52;
 
     /** 肩点离地高度（格）。桌面在 0.85，站姿肩高 1.42。 */
     public static final double SHOULDER_Y = 1.42;
@@ -99,8 +102,83 @@ public final class AnimTuning {
     public static final double ARM_LATERAL_MAX = 0.70;
     /** 静止（REST）时肩点在身体侧面的偏移（沿桌边，格）。 */
     public static final double ARM_REST_LATERAL = 0.35;
+    /**
+     * REST 时肩点前探（格）。比抓牌的 {@link #ARM_LEAN_FORWARD} 浅得多：
+     * 手只搭在桌沿，不需要探到牌心；探得越深，手臂被压得越短，看起来就越像一根柱子。
+     */
+    public static final double ARM_REST_LEAN_FORWARD = 0.33;
+    /** REST 时肩点下沉（格）。 */
+    public static final double ARM_REST_LEAN_DOWN = 0.24;
+    /**
+     * REST 时手搭在桌沿上的「沿桌边」位置（格）。负数 = 玩家右手边。
+     *
+     * <p>不能是 0（正中）：那正好挡在手牌带中间。手也不该真的落到牌心高度，
+     * 而是搭在桌沿（凸边）上，比手牌带低一截。</p>
+     */
+    public static final double ARM_REST_ALONG = -0.95;
+    /** 手臂横截面的一半（格）：4 px 的模型按 {@link #ARM_SCALE} 缩放后的一半。 */
+    public static final double ARM_HALF_THICKNESS = 4.0 / 16.0 * ARM_SCALE / 2;
+    /**
+     * REST 时手的高度（离地，格）：桌沿凸边（桌面 + 4 cm）+ 半个臂厚。
+     *
+     * <p>让手臂的<b>底面正好落在桌沿上</b>，而不是插进木头里（实机截图里那一截棕色就是这个）。</p>
+     */
+    public static final double ARM_REST_Y =
+            TableGeom.TABLE_TOP_Y + 0.04 + ARM_HALF_THICKNESS;
+    /**
+     * 手在 REST / 悬停之间跟随的时间常数（秒）。
+     *
+     * <p>指数平滑：0.05 秒的时间常数约 95% 在 150 ms 内到位。悬停跳格时手不会瞬移。</p>
+     */
+    public static final double ARM_FOLLOW_TAU = 0.05;
+    /**
+     * 第一人称只画「靠近手的那一段」（格）。
+     *
+     * <p>从肩到指尖画全长（0.75）在近景太大：肩离相机只有 0.5–0.7 格，整根手臂会像一根横梁
+     * 压过半个屏幕（P2.2 实机截图）。只画离指尖 0.38 格以内的这一段 —— 看起来是小臂 + 手，
+     * 近端在画面边缘/输入层后面，不再挡视野。世界坐标/遮挡关系不变（别人的手 P4 仍可复用）。</p>
+     */
+    public static final double ARM_DRAW_LENGTH = 0.38;
+    /**
+     * 悬停时只画更短的一截（格）。
+     *
+     * <p>悬停手抬到牌上方后，如果还画 0.38 格，靠近肩的那一段会从上方压过中间的手牌；
+     * 0.18 格只剩"手 + 一小截腕"，整段都在牌顶上方，中间牌面不会被挡。</p>
+     */
+    public static final double ARM_HOVER_DRAW_LENGTH = 0.18;
+    /**
+     * P2.3 悬停时手在牌面上方多高（格）。**悬停不是抓牌**：手停在牌的上方，
+     * 不压住牌面；P2.4 点击时才落到牌心去抓。
+     *
+     * <p>0.20 让手底停在牌顶上方约 5 cm（牌心 0.935 + 0.20 - 半臂厚 0.065 ≈ 1.07），
+     * 牌面在手的下方还能看见；0.15 时手底刚贴牌顶、中间那张仍会被手本身盖住，
+     * 0.28 实机又嫌太高，最后取 0.20。</p>
+     */
+    public static final double ARM_HOVER_LIFT = 0.20;
     /** 抓取瞬间指尖到牌心的容差（格）。 */
     public static final double ARM_GRAB_EPS = 0.05;
+
+    // ---- P2.4a 点击出牌的手部时间线 ----
+
+    /** 从悬停上方落到牌心（抓）用多久（毫秒）。 */
+    public static final int THROW_GRAB_MS = 120;
+    /** 抓住后向前送（朝桌心）用多久（毫秒）。 */
+    public static final int THROW_PUSH_MS = 160;
+    /** 松手后回到桌沿 REST 用多久（毫秒）。 */
+    public static final int THROW_RETURN_MS = 400;
+    /** 前送的距离（格，朝桌心）。 */
+    public static final double THROW_PUSH_INWARD = 0.18;
+    /** 前送时略微抬起（格），避免手插进桌面。 */
+    public static final double THROW_PUSH_UP = 0.02;
+    /** 出牌动画期间的手部跟随时间常数（秒）：比悬停更跟手。 */
+    public static final double THROW_TAU = 0.02;
+
+    // ---- P2.4b 和牌推倒 ----
+
+    /** 单张牌从立到平用多久（毫秒）。 */
+    public static final int PUSH_MS = 220;
+    /** 相邻两张牌开始倒的间隔（毫秒）。 */
+    public static final int PUSH_STAGGER_MS = 40;
 
     private AnimTuning() {
     }

@@ -102,8 +102,13 @@ public final class Layout {
         }
     }
 
-    /** 该座位"朝外"（背离桌心）的世界方向，也就是自己手牌正面的朝向。 */
-    static PlacedTile.Face outward(int seat) {
+    /**
+     * 该座位"朝外"（背离桌心）的世界方向，也就是自己手牌正面的朝向。
+     *
+     * <p>P2.3 手臂要从整桌牌位里认出「自己的那 14 张」，靠的就是这个朝向
+     * （别人的手牌朝着他们自己那一侧）。</p>
+     */
+    public static PlacedTile.Face outward(int seat) {
         switch (seat) {
             case 0:
                 return PlacedTile.Face.EAST;
@@ -173,13 +178,21 @@ public final class Layout {
             }
         }
 
-        // 手牌：13 张或 14 张；14 张时最后一张是摸到的，单独隔开放在最左
+        // 手牌：13 张或 14 张。**从右往左排**：摸牌位（数组最后一张）在最右，
+        // 摸牌位和手牌之间隔一个缺口，再往左是第 n-2、n-3 … 第 0 张。
+        //
+        // 为什么反着放：HUD / 输入层的 index 0 在最左，而 +along 是玩家的左手边；
+        // 只有让数组第 0 张落在 +along 端，3D 的左右顺序才和界面一致。
+        // 以前 3D 是「摸牌位在最左」，和 HUD「摸牌位在最右」正好镜像 ——
+        // P2.3 悬停按序号找牌时会左右反，且指到的是另一张牌。
         int handCount = st.handCount();
         boolean holdingDrawn = handCount % 3 == 2;
-        for (int i = 0; i < handCount; i++) {
+        boolean gapNext = false;
+        for (int i = handCount - 1; i >= 0; i--) {
             boolean drawn = holdingDrawn && i == handCount - 1;
             int kind = (faceHand != null && i < faceHand.length) ? faceHand[i] : -1;
-            slots.add(new Slot(kind, PlacedTile.Zone.HAND, drawn ? DRAWN_GAP : 0, TILE_W));
+            slots.add(new Slot(kind, PlacedTile.Zone.HAND, gapNext ? DRAWN_GAP : 0, TILE_W));
+            gapNext = drawn;
         }
 
         if (slots.isEmpty()) {

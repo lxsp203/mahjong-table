@@ -27,6 +27,10 @@ public final class AnimTest {
         pong();
         drawKong();
         armIk();
+        restArm();
+        armThrow();
+        winPush();
+        seatYaw();
         splitPackets();
         rebaseConsumesSeq();
         backpressure();
@@ -314,6 +318,170 @@ public final class AnimTest {
         check(maxLateral <= AnimTuning.ARM_LATERAL_MAX + 1e-9,
                 String.format("肩点侧移不超过 %.2f（最大 %.3f）",
                         AnimTuning.ARM_LATERAL_MAX, maxLateral));
+    }
+
+    /**
+     * P2.2 REST + P2.3 左右顺序：手搭桌沿右手边；3D 手牌和 HUD 同向。
+     *
+     * <p>这里守的是两件能算的事：REST 臂长必须接近整根小臂（不是被前探压出来的短柱），
+     * 以及手牌数组第 0 张必须落在玩家左手边（屏幕左）—— 否则悬停第 i 颗按钮会指到另一张牌。</p>
+     */
+    private static void restArm() {
+        System.out.println("[A10] REST 手臂 + 手牌左右顺序（P2.2/P2.3）");
+        for (int seat = 0; seat < 4; seat++) {
+            ArmRig.Point target = ArmRig.restTarget(seat);
+            ArmRig.Arm arm = ArmRig.rest(seat, target);
+            check(arm.reachable(), "座位 " + seat + " 的 REST 目标可达");
+            check(arm.error() <= 1e-9,
+                    String.format("座位 %d 的 REST 指尖误差 %.4f", seat, arm.error()));
+            double len = arm.fingertip().distance(arm.shoulder());
+            check(len > 0.70 && len <= AnimTuning.ARM_REACH,
+                    String.format("座位 %d 的 REST 臂长 %.3f（>0.70，接近整根小臂）", seat, len));
+            check(Math.abs(ArmRig.alongOf(seat, target) - AnimTuning.ARM_REST_ALONG) < 1e-9,
+                    "座位 " + seat + " 的 REST 手在右手边（along = "
+                            + AnimTuning.ARM_REST_ALONG + "）");
+            check(Math.abs(target.y() - AnimTuning.ARM_REST_Y) < 1e-9,
+                    "座位 " + seat + " 的 REST 手在桌沿高度");
+        }
+
+        int[] hand = new int[14];
+        for (int i = 0; i < hand.length; i++) {
+            hand[i] = i;
+        }
+        TableSnapshot.SeatState[] states = new TableSnapshot.SeatState[4];
+        for (int s = 0; s < 4; s++) {
+            states[s] = s == 0 ? new TableSnapshot.SeatState(14, List.of(), new int[0])
+                    : TableSnapshot.SeatState.plain(0);
+        }
+        TableSnapshot snap = new TableSnapshot(states, 83, 0, hand, -1, -1, null, 0);
+        List<PlacedTile> mine = new ArrayList<>();
+        for (PlacedTile t : Layout.layout(snap)) {
+            if (t.zone() == PlacedTile.Zone.HAND && t.face() == Layout.outward(0)) {
+                mine.add(t);
+            }
+        }
+        check(mine.size() == 14, "自己的手牌 14 张（实际 " + mine.size() + "）");
+        mine.sort((a, b) -> Double.compare(
+                ArmRig.alongOf(0, new ArmRig.Point(a.cx(), 0, a.cz())),
+                ArmRig.alongOf(0, new ArmRig.Point(b.cx(), 0, b.cz()))));
+        check(mine.get(0).kind() == 13,
+                "最右（along 最小）是摸牌位 kind=13（实际 " + mine.get(0).kind() + "）");
+        check(mine.get(13).kind() == 0,
+                "最左（along 最大）是手牌第 0 张（实际 " + mine.get(13).kind() + "）");
+        double gap = ArmRig.alongOf(0, new ArmRig.Point(mine.get(1).cx(), 0, mine.get(1).cz()))
+                - ArmRig.alongOf(0, new ArmRig.Point(mine.get(0).cx(), 0, mine.get(0).cz()));
+        check(gap > TableGeom.TILE_W + 1e-9,
+                String.format("摸牌位和手牌之间有缺口（%.3f > %.3f）", gap, TableGeom.TILE_W));
+    }
+
+    /**
+     * P2.4a：点击出牌的三段（抓 → 前送 → 回 REST）是确定的，能离线断言。
+     *
+     * <p>牌不在这条时间线里：点击后 {@code Animator} 的 {@code DISCARD} 事件负责牌从手牌带飞走；
+     * 这里只守"手什么时候到牌心、送多远、什么时候回桌沿"。</p>
+     */
+    private static void armThrow() {
+        System.out.println("[A11] 点击出牌时间线（P2.4a）");
+        ArmRig.Point card = new ArmRig.Point(TableGeom.bandCenter(),
+                TableGeom.TABLE_TOP_Y + TableGeom.TILE_H / 2, 0.0);
+
+        ArmThrow.Pose start = ArmThrow.pose(0, card, 0);
+        check(start.phase() == ArmThrow.Phase.GRAB, "起点是 GRAB");
+        check(Math.abs(start.target().y()
+                        - (card.y() + AnimTuning.ARM_HOVER_LIFT)) < 1e-9,
+                "起点在牌上方（悬停高度）");
+
+        ArmThrow.Pose grab = ArmThrow.pose(0, card, AnimTuning.THROW_GRAB_MS);
+        check(grab.phase() == ArmThrow.Phase.PUSH, "抓到牌进入 PUSH");
+        check(Math.abs(grab.target().y() - card.y()) < 1e-9, "抓取时指尖到牌心高度");
+
+        ArmRig.Point push = ArmThrow.pushTarget(0, card);
+        ArmThrow.Pose pushed = ArmThrow.pose(0, card,
+                AnimTuning.THROW_GRAB_MS + AnimTuning.THROW_PUSH_MS);
+        check(pushed.phase() == ArmThrow.Phase.RETURN, "前送完进入 RETURN");
+        check(Math.abs(pushed.target().x() - push.x()) < 1e-9
+                        && Math.abs(pushed.target().z() - push.z()) < 1e-9,
+                "前送终点 = 牌心朝桌心 0.18");
+        check(push.x() < card.x(), "座位 0 的前送方向朝桌心（-X）");
+
+        ArmThrow.Pose done = ArmThrow.pose(0, card, ArmThrow.totalMs());
+        ArmRig.Point rest = ArmRig.restTarget(0);
+        check(done.phase() == ArmThrow.Phase.DONE
+                        && Math.abs(done.target().x() - rest.x()) < 1e-9
+                        && Math.abs(done.target().y() - rest.y()) < 1e-9
+                        && Math.abs(done.target().z() - rest.z()) < 1e-9,
+                "结束时回到 REST");
+        check(ArmThrow.totalMs() == 680,
+                "总时长 680ms（实际 " + ArmThrow.totalMs() + "）");
+    }
+
+    /**
+     * P2.4b：和牌推倒 —— 赢家 14 张立牌按 40ms 错峰变成平牌，和牌张最后倒。
+     *
+     * <p>起止尺寸必须不同（立：高而薄；平：矮而深），否则推到一半就看不出"倒"；
+     * 每张卡的 start 决定波浪，全部结束前静态终点要被 hidden 扣掉、未开始的那张要由 pending 补回立牌。</p>
+     */
+    private static void winPush() {
+        System.out.println("[A12] 和牌推倒（P2.4b）");
+        int[] hand = new int[14];
+        for (int i = 0; i < hand.length; i++) {
+            hand[i] = i;
+        }
+        TableSnapshot.SeatState mine = new TableSnapshot.SeatState(14, List.of(), new int[0]);
+        TableSnapshot.SeatState other = TableSnapshot.SeatState.plain(13);
+        TableSnapshot.SeatState[] states = {mine, other, other, other};
+        TableSnapshot before = new TableSnapshot(states, 83, 0, hand, -1, -1, null, 0);
+        TableSnapshot after = new TableSnapshot(states, 83, 0, hand, 0, 13, hand, 0);
+        List<PlacedTile> a = Layout.layout(before);
+        List<PlacedTile> b = Layout.layout(after);
+
+        Animator an = new Animator();
+        an.update(a, 5, new int[0], 0);
+        check(an.pushes(0).isEmpty(), "推倒前没有 Push");
+        an.update(b, 6, packed(GameEvent.Type.WIN, 0, 13), 1000);
+
+        List<PushMotion> ps = an.pushes(1000);
+        check(ps.size() == 14, "赢家 14 张都进推倒（实际 " + ps.size() + "）");
+        if (ps.size() != 14) {
+            return;
+        }
+        check(ps.get(0).startMs() == 1000, "第一张立刻开始");
+        check(ps.get(13).startMs() == 1000 + 13L * AnimTuning.PUSH_STAGGER_MS,
+                "最后一张按 40ms 错峰（实际 " + ps.get(13).startMs() + "）");
+        check(ps.stream().allMatch(p -> p.durMs() == AnimTuning.PUSH_MS),
+                "每张推倒时长 " + AnimTuning.PUSH_MS + "ms");
+        check(ps.get(0).fromFace() == Layout.outward(0) && ps.get(0).toFace() == PlacedTile.Face.UP,
+                "朝向：立牌朝外 → 平牌朝上");
+        // 座位 0 的 box 是 sx=径向厚、sz=沿桌边宽，所以水平两维是 {W,T} 的集合，不按轴断言。
+        check(Math.abs(ps.get(0).fh() - TableGeom.TILE_H) < 1e-9
+                        && Math.abs(ps.get(0).fw() * ps.get(0).fd()
+                        - TableGeom.TILE_W * TableGeom.TILE_T) < 1e-9
+                        && Math.abs(ps.get(0).fw() + ps.get(0).fd()
+                        - (TableGeom.TILE_W + TableGeom.TILE_T)) < 1e-9,
+                "起点尺寸是立牌（高×厚）");
+        check(Math.abs(ps.get(0).th() - TableGeom.TILE_T) < 1e-9
+                        && Math.abs(ps.get(0).tw() * ps.get(0).td()
+                        - TableGeom.TILE_W * TableGeom.TILE_H) < 1e-9
+                        && Math.abs(ps.get(0).tw() + ps.get(0).td()
+                        - (TableGeom.TILE_W + TableGeom.TILE_H)) < 1e-9,
+                "终点尺寸是平牌（厚×高）");
+        check(ps.get(13).kind() == 13, "和牌张（13）最后倒");
+        check(an.hidden(1000).size() == 14, "14 张平牌终点都从静态层扣掉");
+        check(an.pending(1000).size() == 13, "第一张开始后，还有 13 张立牌要补");
+        check(an.pushes(1000 + AnimTuning.PUSH_MS
+                + 13L * AnimTuning.PUSH_STAGGER_MS).isEmpty(), "全部推完就清空");
+    }
+
+    /** D5：坐下后视线朝桌心的 yaw（MC：0=南 / 90=西 / 180=北 / −90=东）。 */
+    private static void seatYaw() {
+        System.out.println("[A13] 座位视角（D5）");
+        check(Math.abs(ArmRig.seatYaw(0) - 90) < 1e-6, "东座朝西（yaw 90）");
+        check(Math.abs(ArmRig.seatYaw(1) - 180) < 1e-6, "南座朝北（yaw 180）");
+        check(Math.abs(ArmRig.seatYaw(2) + 90) < 1e-6, "西座朝东（yaw -90）");
+        check(Math.abs(ArmRig.seatYaw(3)) < 1e-6, "北座朝南（yaw 0）");
+        double down = TableGeom.lookDownDegrees();
+        check(down >= 25 && down <= 45,
+                String.format("座位俯角 %.1f° 落在 25~45", down));
     }
 
     /**
