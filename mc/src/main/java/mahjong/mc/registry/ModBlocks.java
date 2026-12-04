@@ -1,6 +1,5 @@
 package mahjong.mc.registry;
 
-import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
@@ -14,6 +13,7 @@ import net.minecraftforge.registries.RegistryObject;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.item.TableItem;
 
 /** 所有注册项。 */
 public final class ModBlocks {
@@ -44,7 +44,7 @@ public final class ModBlocks {
                     .build(null));
 
     public static final RegistryObject<Item> TABLE_ITEM = ITEMS.register("table",
-            () -> new BlockItem(TABLE.get(), new Item.Properties()));
+            () -> new TableItem(TABLE.get(), new Item.Properties()));
 
     private ModBlocks() {
     }

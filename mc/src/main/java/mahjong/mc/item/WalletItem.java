@@ -1,5 +1,7 @@
 package mahjong.mc.item;
 
+import java.util.List;
+
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
@@ -11,6 +13,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.level.Level;
 
 import mahjong.economy.Wallet;
@@ -59,6 +62,20 @@ public class WalletItem extends Item {
                     Component.translatable("item.mahjong.wallet")));
         }
         return InteractionResultHolder.sidedSuccess(stack, level.isClientSide());
+    }
+
+    /**
+     * 物品提示（D 组）：一句"只收钻石"，Shift 展开容量与托管规则。
+     *
+     * <p>"入座时整包托管"这条一定要写在物品上 —— 第一次玩的人看到钱包被清空，
+     * 第一反应是钱没了。</p>
+     */
+    @Override
+    public void appendHoverText(ItemStack stack, Level level, List<Component> tooltip,
+                                TooltipFlag flag) {
+        Tips.desc(tooltip, "item.mahjong.wallet.desc");
+        Tips.shift(tooltip, "item.mahjong.wallet.more");
+        super.appendHoverText(stack, level, tooltip, flag);
     }
 
     // ------------------------------------------------------------------
