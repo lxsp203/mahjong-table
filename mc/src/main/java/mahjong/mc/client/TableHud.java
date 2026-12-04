@@ -71,12 +71,13 @@ public final class TableHud {
         }
         boolean confirm = TableInputScreen.needsConfirm(state);
 
-        int handH = 18;
-        int handY = sh - 44;
         int gap = 2;
         int n = hand == null ? 0 : hand.kinds().length;
         int maxHandW = sw - 20;
-        int tw = n == 0 ? 18 : Math.max(14, Math.min(22, maxHandW / n - gap));
+        int tw = n == 0 ? 18 : Math.max(12, Math.min(22, maxHandW / n - gap));
+        // 和输入层同一个比例（128:176），牌底离屏幕底边 26px（物品栏上方）
+        int handH = TileButton.heightFor(tw);
+        int handY = sh - 26 - handH;
         int handW = n * tw + Math.max(0, n - 1) * gap;
         int handX = (sw - handW) / 2;
 
@@ -119,7 +120,11 @@ public final class TableHud {
         if (hand != null) {
             x = handX;
             for (int kind : hand.kinds()) {
-                drawButton(g, font, x, handY, tw, handH, Tile.name(kind), canDiscard);
+                TileButton.drawTile(g, x, handY, tw, handH, kind);
+                if (!canDiscard) {
+                    // 不是自己回合：牌面照样看得见，压一层暗表示"现在点不了"
+                    g.fill(x, handY, x + tw, handY + handH, 0xA0000000);
+                }
                 x += tw + gap;
             }
         }

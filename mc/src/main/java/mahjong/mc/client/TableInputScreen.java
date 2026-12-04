@@ -109,25 +109,26 @@ public final class TableInputScreen extends Screen {
         }
 
         int n = hand == null ? 0 : hand.kinds().length;
-        int bw = n == 0 ? 18 : Math.max(16, Math.min(40, (this.width - 30) / n - 2));
         int gap = 2;
+        // 牌面是 128×176（≈0.727），宽度定了高度就得跟着走，否则牌会被拉扁 ——
+        // 一眼就能看出"这张牌和桌上那张不是同一个东西"。
+        int bw = n == 0 ? 18 : Math.max(14, Math.min(34, (this.width - 30) / n - gap));
+        handH = TileButton.heightFor(bw);
         handW = n * bw + Math.max(0, n - 1) * gap;
         handX = (this.width - handW) / 2;
-        handY = this.height - 46;
+        handY = this.height - 14 - handH;
         boolean canDiscard = state.gamePhase == GameState.Phase.SELF_ACTION
                 && state.hasOption(GameState.ActionType.DISCARD);
         if (hand != null) {
             for (int i = 0; i < n; i++) {
                 int slot = i;
                 int kind = hand.kinds()[i];
-                Button b = Button.builder(Component.literal(Tile.name(kind)), btn -> {
+                TileButton b = TileButton.of(handX + i * (bw + gap), handY, bw, handH, kind, btn -> {
                             // P2.4a：先让手开始"抓 / 前送"，再发包；牌的飞行仍由服务端事件驱动。
                             ArmRenderer.startThrow(table, slot, n);
                             ServerboundAction.send(table, ServerboundAction.INTENT_GAME,
                                     GameState.ActionType.DISCARD, kind);
-                        })
-                        .bounds(handX + i * (bw + gap), handY, bw, handH)
-                        .build();
+                        });
                 b.active = canDiscard;
                 addRenderableWidget(b);
                 handButtons.add(b);
