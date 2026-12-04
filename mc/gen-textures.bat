@@ -7,7 +7,7 @@ cd /d "%~dp0"
 if exist out-tools rmdir /s /q out-tools
 mkdir out-tools
 
-javac -encoding UTF-8 -d out-tools src\main\java\mahjong\mc\layout\*.java tools\GenTableTextures.java
+javac -encoding UTF-8 -sourcepath src\main\java -d out-tools src\main\java\mahjong\mc\layout\*.java tools\GenTableTextures.java tools\TileArt.java
 if errorlevel 1 (
     echo BUILD FAILED
     exit /b 1

@@ -6,7 +6,7 @@ cd /d "%~dp0"
 if exist out-tiles rmdir /s /q out-tiles
 mkdir out-tiles
 
-javac -encoding UTF-8 -d out-tiles src\main\java\mahjong\mc\layout\*.java tools\PreviewTiles.java
+javac -encoding UTF-8 -sourcepath src\main\java -d out-tiles src\main\java\mahjong\mc\layout\*.java tools\PreviewTiles.java
 if errorlevel 1 (
     echo BUILD FAILED
     exit /b 1

@@ -487,7 +487,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     private static void drawDie(MultiBufferSource buffers, PoseStack pose, int light, int ov,
                                 int value, float x, float z, float t) {
-        float h = 0.085f;
+        // M3：原来 0.085 → 0.17 格的立方，和一张牌一样高（真骰子约 2.5 cm，
+        // 牌高 16.9 cm，比例约 1:6）。0.058 → 0.116 格，落在牌高的一半以内。
+        float h = 0.058f;
         float ease = (1f - t) * (1f - t);
         float rx = settleX(value) + 720f * ease;
         float rz = settleZ(value) + 360f * ease;

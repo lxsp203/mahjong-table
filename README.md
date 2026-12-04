@@ -1,4 +1,4 @@
-# 麻将 Mod（Forge 1.20.1）
+﻿# 麻将 Mod（Forge 1.20.1）
 
 一个能真的打牌的四副麻将桌。**一个源码树、一个 jar、三套离线自检。**
 
@@ -24,7 +24,21 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.24）
+## 现在能做什么（v0.5.25）
+
+- **玉石牌面 + 牌桌细节（v0.5.25，B/C）**：34 张牌面重画成**青玉** —— 左上亮 / 右下暗的玉
+  渐变、三组正弦叠出的石纹（**每张牌用 kind 做种子**，34 张各不相同）、细脉、2px 倒角、
+  斜向抛光、凹刻的字；**条改成竖着的卡通鱼**（圆头/大眼/咧嘴/分叉尾；1 条大鱼 + 水纹/气泡，
+  2–9 条**完全按饼的 `PIPS` 排列**：3 斜、5 2-1-2、6 2×3、7 3-2-2、8 2-2-2-2、9 3×3）；
+  **7/8/9 饼**的半径按张数缩（7 是 3-2-2、8 是 2×4、9 是 3×3，不再叠在一起）；白改成传统**空框 + 蓝边**（框放大到 88×128）；
+  牌背换成**玉璧方孔 + 双金框 + 四角云**（四角用镜像变换，实测对称）；牌侧是浅玉倒角；
+  骰子玉白 + 朱红点。牌桌：更深的绒布 + 1px 织纹、格位线加粗到 2px、
+  每个座位的牌河加金框、三条金线、中央玉璧、四角如意云、木料改成**可平铺**的深胡桃
+  （去掉每格一道亮线）、金料拉丝，骰子从 0.17 格缩到 0.116 格。
+  验收图：`docs/tiles-faces.png`、`docs/tiles-24x33.png`、`docs/table-tiles-preview.png`、
+  `docs/ui-v0525-*.png`。**B 之后必须再跑 `gen-ui-textures.bat`**（`ui.png` 的小牌面是从
+  `table_atlas.png` 裁的），否则 HUD / 输入层 / M 面板还是旧牌。自检 4224 不变，
+  `gradlew build` → `mahjong-0.5.25.jar`。
 
 - **入座免伤（v0.5.24，F）**：坐下就是**完全免伤** —— 近战 / 弹射物 / 爆炸 / 岩浆 / 火 /
   摔落 / 溺水 / 饥饿都不吃，也**不被击退**；只保留 `/kill` 与虚空（都走 `fellOutOfWorld`），
@@ -158,7 +172,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.24.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.25.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -218,6 +232,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 9 | **D 物品贴图 + tooltip**（施工单 D 组）：`GenItemTextures` 三个 16×16 像素图标 + `Tips` / `TableItem` / `DiceItem` + 中英文 tooltip（v0.5.22） | ✅ 4224 项；`gradlew build` |
 | 10 | **A 组收口**（v0.5.23）：HUD 换 `UiKit` + `UiButton.face`；N 页脚 / M 的 `—` / 结算卡宽；854×480、1280×720、最大化三档截图 | ✅ 4224 项；`docs/ui-v0523-*.png` |
 | 11 | **F 入座免伤**（v0.5.24）：`SeatProtection`（Attack/Hurt/KnockBack）+ `/kill`·虚空白名单 + 开关 | ✅ 真集成服务端 7 项 PASS（`run/protect-report.txt`） |
+| **v0.5.25** | 2026-12-04 | **B/C · 玉石牌面 + 卡通鱼 + 牌桌细节**：新 `tools/TileArt.java`（青玉四层：渐变/石纹/抛光/凹刻，每张牌用 kind 做种子）；**条 = 竖着的卡通鱼**（圆头、大眼、咧嘴带牙、背鳍/胸鳍、分叉长尾），**排法完全按饼 `PIPS`**（3 斜、5 2-1-2、6 2×3、7 3-2-2、8 2-2-2-2、9 3×3）；7/8/9 饼半径按张数缩（7 3-2-2、8 2×4、9 3×3）；白=空框蓝边 88×128；牌背=玉璧方孔 + 双金框 + 四角镜像云纹（实测左右/上下翻折最大差 1/255）；牌侧浅玉倒角；骰子玉白 + 朱红点。牌桌：2px 格位线、牌河金框、三条金线、中央玉璧、四角如意云、可平铺深胡桃、拉丝金料；骰子 0.17 → 0.116 格。`TileArt.writeSheets` 出 `docs/tiles-faces.png` + `docs/tiles-24x33.png`；**B 之后必须再跑 `gen-ui-textures.bat`**；`preview-tiles` 台面顶从 atlas 采样；`gen-textures`/`preview-*`/`test-layout` 补 `-sourcepath`。自检 **4224** 不变；`gradlew build` → `mahjong-0.5.25.jar`（1.78 MB）；实机 `docs/ui-v0525-*.png`（320×240）。**牌侧 S6 只做到"贴图可平铺"，没改 UV；HUD 盖血条 / 聊天栏重叠仍在** |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
 > 区块 = 局中强制加载（§11.2，Q21）· 门槛 = 统一「不足 4」（§14 · 52b，Q22）·
@@ -238,6 +253,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.25** | 2026-12-04 | **B/C · 玉石牌面 + 牌桌细节**：新 `tools/TileArt.java`（牌面/牌背/牌侧/骰子），`GenTableTextures` 重写桌面（2px 格位线、牌河金框、三条金线、中央玉璧、四角如意云、可平铺木料），`TileArt.writeSheets` 出 `docs/tiles-faces.png` + `docs/tiles-24x33.png`；`gen-ui-textures` 必须在 B 之后跑；`preview-tiles` 的台面顶改成从 atlas 采样；`gen-textures`/`preview-*`/`test-layout` 补 `-sourcepath`；骰子 0.17 → 0.116 格（M3）。自检 **4224** 不变；`gradlew build` → `mahjong-0.5.25.jar`；实机 `docs/ui-v0525-*.png`（320×240）。**牌侧 S6 只做到"贴图可平铺"，没改 UV；HUD 盖血条 / 聊天栏重叠仍在** |
 | **v0.5.24** | 2026-12-04 | **F · 入座完全免伤**：新 `mc/server/SeatProtection`，订阅 `LivingAttackEvent` + `LivingHurtEvent`（任何伤害都取消）和 `LivingKnockBackEvent`（爆炸/击退附魔也不推）；只放行 `FELL_OUT_OF_WORLD` / `GENERIC_KILL`（`/kill` 与虚空）。判据是服务端 `seatedTable` + `seatOf`，不看客户端状态；`-Dmahjong.seatedProtection=off` 可关。验收：`DevSeatProtect`（`run\.protect-test` + `.autoplay-dev`）在真实集成服务端里切生存，dispatch 通用/魔法/爆炸伤害、量爆炸击退、离桌后再打、最后 `fellOutOfWorld` 杀 —— **7 项 PASS**，报告 `run/protect-report.txt`。自检 **4224** 不变；`gradlew build` → `mahjong-0.5.24.jar`。**真僵尸/骷髅/玩家/苦力怕的人工观感仍未点** |
 | **v0.5.23** | 2026-12-04 | **A 组收口 —— 六屏一套皮**：`TableHud` 换成 `UiKit.panel` + 新静态 `UiButton.face`（HUD 不是 `Screen`，挂不了 widget）；N 页脚从屏幕底挪到卡片上方（240 逻辑时不再压物品栏）、M 在 AI 回合显示"牌局进行中"而不是一个 `—`、结算卡宽度 `min(344, 窗口-16)`。**三档截图**：854×480（427×240，7 张）、1280×720（640×360）、最大化（1080×667），`docs/ui-v0523-*.png`。另新增 `run\.item-shot` 钩子（`DevItemShot` + `ItemShowcaseScreen`）：塞三个物品 → 拍 tooltip（中英文两套）与手持；**手持偏大且右边缘被裁**（全出血图标 + 默认 transform，试过 `display` 缩放会把物品移出画面，已回退）——记为已知。自检 **4224**；`gradlew build` → `mahjong-0.5.23.jar`。**真钱桌结算三列仍未验** |
 | **v0.5.22** | 2026-12-04 | **D · 物品贴图 + tooltip**：麻将桌 / 钱包 / 骰子换成 **16×16 纯像素画**（新 `tools/GenItemTextures` 直接写像素矩阵，不抗锯齿；`gen-item-textures.bat` 重生成；预览 `docs/items-preview.png`），旧的 64×64 `block/table_icon.png` 删除；`TableItem` / `DiceItem` / `WalletItem` 挂 tooltip（常显一句 + Shift 展开，中英文各 7 个 lang 键）。**同时修**：局末从存档恢复成 `SETTLING` 时，33b 只踢**在线且未确认**的人，5 分钟恢复宽限不再被 30 秒越过（`[D16]`，驱动 167 → 185）。自检 **4224**；`gradlew build` → `mahjong-0.5.22.jar`。**物品栏/手持/tooltip 的实机截图仍未拍** |

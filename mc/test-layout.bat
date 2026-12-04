@@ -7,7 +7,9 @@ cd /d "%~dp0"
 if exist out-layout rmdir /s /q out-layout
 mkdir out-layout
 
-javac -encoding UTF-8 -d out-layout src\main\java\mahjong\mc\layout\*.java
+rem -sourcepath: LayoutTest / HandOrder import mahjong.core.Tile, which is not in
+rem mc\layout. Without it javac can't find the source and this script fails.
+javac -encoding UTF-8 -sourcepath src\main\java -d out-layout src\main\java\mahjong\mc\layout\*.java
 if errorlevel 1 (
     echo BUILD FAILED
     exit /b 1

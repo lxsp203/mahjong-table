@@ -6,7 +6,7 @@ cd /d "%~dp0"
 if exist out-preview rmdir /s /q out-preview
 mkdir out-preview
 
-javac -encoding UTF-8 -d out-preview src\main\java\mahjong\mc\layout\*.java tools\PreviewTable.java
+javac -encoding UTF-8 -sourcepath src\main\java -d out-preview src\main\java\mahjong\mc\layout\*.java tools\PreviewTable.java
 if errorlevel 1 (
     echo BUILD FAILED
     exit /b 1

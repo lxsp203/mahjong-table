@@ -38,9 +38,9 @@ public final class PreviewTiles {
     private static final int H = 1100;
     private static final double SCALE = 132.0;
 
-    private static final Color C_WOOD = new Color(0x5C, 0x3B, 0x22);
-    private static final Color C_GOLD = new Color(0xC9, 0xA9, 0x63);
-    private static final Color C_FELT = new Color(0x1E, 0x5E, 0x4F);
+    private static final Color C_WOOD = new Color(0x4A, 0x2F, 0x1C);
+    private static final Color C_GOLD = new Color(0xC9, 0xA9, 0x61);
+    private static final Color C_FELT = new Color(0x17, 0x50, 0x3F);
 
     private static BufferedImage atlas;
 
@@ -51,7 +51,7 @@ public final class PreviewTiles {
     private record Box(double x0, double y0, double z0,
                        double x1, double y1, double z1,
                        Color top, Color east, Color south,
-                       PlacedTile tile) {
+                       PlacedTile tile, boolean topTexture) {
         /** 等距投影下越靠 +x/+z 越近，画家算法按它排。 */
         double depth() {
             return x0 + z0;
@@ -93,7 +93,7 @@ public final class PreviewTiles {
 
         g.setColor(new Color(0xE8, 0xD9, 0xB8));
         g.setFont(new Font("Microsoft YaHei", Font.BOLD, 22));
-        g.drawString("牌桌 + 牌的离线预览 · " + label + "（牌贴图集，桌体纯色）", 40, 44);
+        g.drawString("牌桌 + 牌的离线预览 · " + label + "（桌体 / 牌都读 table_atlas.png）", 40, 44);
 
         List<PlacedTile> tiles = Layout.layout(snap);
 
@@ -138,7 +138,7 @@ public final class PreviewTiles {
             };
             Color side = p.kind() == TableParts.Kind.TOP ? C_WOOD : base;
             out.add(new Box(p.x0(), p.y0(), p.z0(), p.x1(), p.y1(), p.z1(),
-                    base, side, side, null));
+                    base, side, side, null, p.kind() == TableParts.Kind.TOP));
         }
         return out;
     }
@@ -149,7 +149,7 @@ public final class PreviewTiles {
             double y0 = TableGeom.TABLE_TOP_Y + t.minY();
             double y1 = TableGeom.TABLE_TOP_Y + t.maxY();
             out.add(new Box(t.minX(), y0, t.minZ(), t.maxX(), y1, t.maxZ(),
-                    null, null, null, t));
+                    null, null, null, t, false));
         }
         return out;
     }
@@ -163,12 +163,21 @@ public final class PreviewTiles {
             drawTile(g, b);
             return;
         }
-        // 顶面
-        fill(g, b.top(), 1.00,
-                b.x0(), b.y1(), b.z0(),
-                b.x1(), b.y1(), b.z0(),
-                b.x1(), b.y1(), b.z1(),
-                b.x0(), b.y1(), b.z1());
+        if (b.topTexture()) {
+            // 台面顶：直接把 atlas 的 (0,0)512² 铺到 5×5 上（和 TableRenderer.topFace 同一块）
+            texQuad(g, 0, 0, 512, 512, 1.00,
+                    b.x0(), b.y1(), b.z0(),
+                    b.x1(), b.y1(), b.z0(),
+                    b.x1(), b.y1(), b.z1(),
+                    b.x0(), b.y1(), b.z1());
+        } else {
+            // 顶面
+            fill(g, b.top(), 1.00,
+                    b.x0(), b.y1(), b.z0(),
+                    b.x1(), b.y1(), b.z0(),
+                    b.x1(), b.y1(), b.z1(),
+                    b.x0(), b.y1(), b.z1());
+        }
         // 南面 +Z
         fill(g, b.south(), 0.82,
                 b.x0(), b.y0(), b.z1(),
@@ -181,6 +190,52 @@ public final class PreviewTiles {
                 b.x1(), b.y0(), b.z1(),
                 b.x1(), b.y1(), b.z1(),
                 b.x1(), b.y1(), b.z0());
+    }
+
+    /**
+     * 一块任意贴图矩形贴到四个世界点上（等距是平行投影，仿射变换精确）。
+     * 四个点按 {@code (sx0,sy0) → (sx1,sy0) → (sx1,sy1) → (sx0,sy1)} 对应。
+     */
+    private static void texQuad(Graphics2D g, int sx0, int sy0, int sx1, int sy1, double light,
+                                double ax, double ay, double az,
+                                double bx, double by, double bz,
+                                double cx, double cy, double cz,
+                                double dx, double dy, double dz) {
+        double[] p0 = proj(ax, ay, az);
+        double[] p1 = proj(bx, by, bz);
+        double[] p3 = proj(dx, dy, dz);
+
+        double du = sx1 - sx0;
+        double dv = sy1 - sy0;
+        double a = (p1[0] - p0[0]) / du;
+        double bb = (p1[1] - p0[1]) / du;
+        double c = (p3[0] - p0[0]) / dv;
+        double d = (p3[1] - p0[1]) / dv;
+        double e = p0[0] - a * sx0 - c * sy0;
+        double f = p0[1] - bb * sx0 - d * sy0;
+
+        Polygon poly = new Polygon();
+        add(poly, ax, ay, az);
+        add(poly, bx, by, bz);
+        add(poly, cx, cy, cz);
+        add(poly, dx, dy, dz);
+
+        AffineTransform old = g.getTransform();
+        Shape oldClip = g.getClip();
+        g.setClip(poly);
+        g.transform(new AffineTransform(a, bb, c, d, e, f));
+        g.drawImage(atlas, sx0, sy0, sx1, sy1, sx0, sy0, sx1, sy1, null);
+        g.setTransform(old);
+        g.setClip(oldClip);
+
+        int shade = (int) Math.round((1.0 - light) * 150);
+        if (shade > 0) {
+            g.setColor(new Color(0, 0, 0, shade));
+            g.fill(poly);
+        }
+        g.setColor(new Color(0, 0, 0, 55));
+        g.setStroke(new BasicStroke(0.7f));
+        g.draw(poly);
     }
 
     /** 一张牌：顶面、南面、东面，每面从图集取 UV。 */
@@ -306,7 +361,7 @@ public final class PreviewTiles {
         g.setFont(new Font("Microsoft YaHei", Font.PLAIN, 15));
         Color[] cs = {new Color(0xEF, 0xE7, 0xD2), new Color(0x1D, 0x4A, 0x4D),
                 new Color(0xB9, 0xB4, 0xA4), C_WOOD, C_GOLD, C_FELT};
-        String[] names = {"牌面（34 种）", "牌背（3 号参考图）", "牌侧", "木料", "金料", "绒布"};
+        String[] names = {"牌面（34 种·玉）", "牌背（玉璧）", "牌侧", "木料", "金料", "绒布"};
         int y = H - 150;
         for (int i = 0; i < cs.length; i++) {
             g.setColor(cs[i]);
