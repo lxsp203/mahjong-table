@@ -16,6 +16,9 @@ import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.game.GameState;
 import mahjong.game.Table;
+import mahjong.mc.client.ui.UiButton;
+import mahjong.mc.client.ui.UiKit;
+import mahjong.mc.layout.UiTheme;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
@@ -42,7 +45,7 @@ public final class TableInputScreen extends Screen {
     private int actionX;
     private int actionY;
     private int actionW;
-    private int actionH = 20;
+    private int actionH = 18;
     private int panelTop;
     /** 手牌按钮，按显示顺序（index 0 = 最左）。P2.3 的悬停映射要用。 */
     private final List<Button> handButtons = new ArrayList<>();
@@ -158,10 +161,8 @@ public final class TableInputScreen extends Screen {
 
         int x = actionX;
         for (Act a : actions) {
-            Button b = Button.builder(Component.literal(a.label), btn ->
-                            ServerboundAction.send(table, a.intent, a.type, a.kind))
-                    .bounds(x, actionY, aw, actionH)
-                    .build();
+            UiButton b = UiButton.of(x, actionY, aw, actionH, Component.literal(a.label), btn ->
+                    ServerboundAction.send(table, a.intent, a.type, a.kind));
             addRenderableWidget(b);
             x += aw + agap;
         }
@@ -202,18 +203,20 @@ public final class TableInputScreen extends Screen {
                 : handAt(mouseX, mouseY);
         // 故意不画全屏背景：只盖住物品栏上方这一条
         ClientboundSeatState state = ClientSeatStates.get(table);
+        int top = panelTop - 4;
+        int bottom = handY + handH + 8;
         if (state != null) {
-            int left = Math.min(handX, actionX) - 6;
-            int right = Math.max(handX + handW, actionX + actionW) + 6;
-            g.fill(left, panelTop, right, handY + handH + 4, 0x90000000);
-            g.fill(left, panelTop, right, panelTop + 1, 0x60FFFFFF);
+            int left = Math.min(handX, actionX) - 8;
+            int right = Math.max(handX + handW, actionX + actionW) + 8;
+            UiKit.panel(g, left, top, right - left, bottom - top);
             String status = statusText(state);
             if (!status.isEmpty()) {
-                g.drawCenteredString(this.font, status, this.width / 2, panelTop + 2, 0xFFFFFF80);
+                g.drawCenteredString(this.font, status, this.width / 2, top + 6, UiTheme.TEXT_GOLD);
             }
         }
         super.render(g, mouseX, mouseY, partialTick);
-        g.drawCenteredString(this.font, "Esc 取消（本轮不再自动弹出）", this.width / 2, panelTop - 12, 0x808080);
+        g.drawCenteredString(this.font, "Esc 取消（本轮不再自动弹出）", this.width / 2,
+                top - 11, UiTheme.TEXT_DIM);
     }
 
     @Override

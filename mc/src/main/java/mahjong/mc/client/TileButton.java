@@ -3,10 +3,9 @@ package mahjong.mc.client;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 
 import mahjong.core.Tile;
-import mahjong.mc.MahjongMod;
+import mahjong.mc.client.ui.UiKit;
 import mahjong.mc.layout.TileAtlas;
 
 /**
@@ -31,13 +30,8 @@ import mahjong.mc.layout.TileAtlas;
 public final class TileButton extends Button {
 
     /**
-     * 牌图集。和 {@code TableMapScreen} / {@code TableRenderer} 用的是同一个文件
-     * （{@code table_atlas.png}，2048²）。
+     * 这个按钮代表哪一张牌；{@code < 0} 会画成牌背（{@link TileAtlas#slot} 兜底）。
      */
-    public static final ResourceLocation ATLAS =
-            new ResourceLocation(MahjongMod.MODID, "textures/block/table_atlas.png");
-
-    /** 这个按钮代表哪一张牌；{@code < 0} 会画成牌背（{@link TileAtlas#slot} 兜底）。 */
     private final int kind;
 
     private TileButton(int x, int y, int w, int h, int kind, OnPress onPress) {
@@ -53,7 +47,7 @@ public final class TileButton extends Button {
 
     /** 宽度固定时，按牌面比例算出来的高度。 */
     public static int heightFor(int width) {
-        return Math.max(16, Math.round(width * TileAtlas.FACE_H / (float) TileAtlas.FACE_W));
+        return UiKit.tileHeight(width);
     }
 
     @Override
@@ -88,11 +82,12 @@ public final class TileButton extends Button {
     /**
      * 把一张牌面画进任意矩形（HUD 也用这个，所以单独暴露成静态方法）。
      *
+     * <p>取的是 {@code ui.png} 里 32×44 的<b>小牌面</b>，不是 {@code table_atlas} 的 128×176 ——
+     * 界面上只画 18–30 px，用 128×176 现缩会糊。</p>
+     *
      * @param kind 牌种；{@code < 0} 画牌背
      */
     public static void drawTile(GuiGraphics g, int x, int y, int w, int h, int kind) {
-        int[] r = TileAtlas.rect(TileAtlas.slot(kind));
-        g.blit(ATLAS, x, y, w, h, r[0], r[1],
-                TileAtlas.FACE_W, TileAtlas.FACE_H, TileAtlas.SIZE, TileAtlas.SIZE);
+        UiKit.tileIcon(g, x, y, w, h, kind);
     }
 }

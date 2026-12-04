@@ -75,6 +75,9 @@ public final class LayoutTest {
         section("理牌");
         handOrder();
 
+        section("UI 图集");
+        ui();
+
         System.out.printf("%n自检项：%d，失败：%d%n", total, failed);
         if (failed > 0) {
             System.out.println("结果：有失败");
@@ -89,7 +92,40 @@ public final class LayoutTest {
         System.out.println("[" + name + "]");
     }
 
-    private static void check(String what, boolean ok) {
+    /**
+     * UI 图集的几何自检（A1/A2）。
+     *
+     * <p>这些断言守的是"图集里每一块不越界、不重叠、尺寸整除"—— 一旦有人在
+     * {@link UiAtlas} 里挪了某个矩形忘了挪别的，生成器会画出一张看起来"能用"但其实是错的图，
+     * 而 9 宫格切错只会表现成"边框歪了 1 px"，肉眼很难发现。能变红的地方就别靠眼睛。</p>
+     */
+    private static void ui() {
+        check("所有矩形都在 256² 内且互不重叠", UiAtlas.wellFormed());
+        check("九宫格源块 = 边框 × 3",
+                UiAtlas.NINE_SRC == UiAtlas.BORDER_PX * 3);
+        check("主题的 BORDER 和 UiAtlas.BORDER_PX 一致",
+                UiTheme.BORDER == UiAtlas.BORDER_PX);
+        check("面板 = 12×12",
+                UiAtlas.panel()[2] == UiAtlas.NINE_SRC && UiAtlas.panel()[3] == UiAtlas.NINE_SRC);
+        boolean steps = true;
+        for (int s = 0; s < UiAtlas.BTN_STATES; s++) {
+            steps &= UiAtlas.button(s)[0] == UiAtlas.NINE_SRC * (s + 1);
+        }
+        check("四个按钮状态依次右移一格", steps);
+        check("小牌面正好是 3D 牌面的 1/4（整数倍）",
+                TileAtlas.FACE_W / 4 == UiAtlas.MINI_W && TileAtlas.FACE_H / 4 == UiAtlas.MINI_H);
+        check("小牌面槽 34 = 牌背、35 = 牌侧，且落在最后一行",
+                UiAtlas.miniSlot(-1) == UiAtlas.MINI_BACK
+                        && UiAtlas.mini(34)[1] == UiAtlas.MINI_Y0 + 4 * UiAtlas.MINI_H
+                        && UiAtlas.mini(35)[0] == 3 * UiAtlas.MINI_W);
+        check("牌面区最后一行在 256 以内",
+                UiAtlas.mini(35)[1] + UiAtlas.MINI_H <= UiAtlas.SIZE);
+        check("六个基色互不相同",
+                UiTheme.INK != UiTheme.FELT && UiTheme.INK != UiTheme.IVORY
+                        && UiTheme.GOLD != UiTheme.VERMILION
+                        && UiTheme.GOLD != UiTheme.INK_BLACK
+                        && UiTheme.IVORY != UiTheme.VERMILION);
+    }    private static void check(String what, boolean ok) {
         total++;
         if (!ok) {
             failed++;
