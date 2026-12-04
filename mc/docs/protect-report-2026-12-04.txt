@@ -1,0 +1,10 @@
+[seat-protect] dev test · property=all
+seated: yes @5, 100, 1 hp=20.0
+PASS 通用/实体伤害（坐着）：hp 20.0 -> 20.0
+PASS 魔法伤害（坐着）：hp 20.0 -> 20.0
+PASS 爆炸伤害（坐着）：hp 20.0 -> 20.0
+PASS 爆炸击退：位移 0.00
+PASS 离桌后登记已清
+PASS 离桌后通用伤害生效：hp 20.0 -> 16.0
+PASS /kill 白名单（fellOutOfWorld）
+RESULT: PASS
