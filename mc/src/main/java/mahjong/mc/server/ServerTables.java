@@ -406,6 +406,12 @@ public final class ServerTables {
             } else if (event instanceof TableDriver.Event.HandStarted h) {
                 MahjongMod.LOG.info("[mahjong] {} 第 {} 局开始，庄家 {}",
                         key.pos().toShortString(), h.handNumber(), h.dealer());
+                // E：开局也走中央大标题。它出现在发牌动画（约 2.8 秒）的同一个窗口里，
+                // 所以玩家看到的是"第 1 局 · 庄家 东"压着牌墙长出来的过程。
+                String headline = "第 " + h.handNumber() + " 局 · 庄家 " + h.dealer();
+                for (ServerPlayer p : playersAt(key)) {
+                    banner(p, headline);
+                }
             }
         }
     }
