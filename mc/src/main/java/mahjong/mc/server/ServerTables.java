@@ -105,11 +105,12 @@ public final class ServerTables {
     private static final int RESPONSE_SECONDS = Integer.getInteger("mahjong.responseSeconds", 12);
     private static final int RESPONSE_TICKS = RESPONSE_SECONDS * 20;
     /**
-     * 自己回合出牌超时（规则 19b：15 秒）。
+     * 自己回合出牌超时（规则 19b 的参数）。**2026-12-03 起默认 40 秒**
+     * （原来 15 秒，用户实机后要求放宽）。
      *
-     * <p>V1 单人控四个客户端时可用 {@code -Dmahjong.discardSeconds=120} 放宽；规则值不变。</p>
+     * <p>V1 单人控四个客户端时可用 {@code -Dmahjong.discardSeconds=120} 放宽。</p>
      */
-    private static final int DISCARD_SECONDS = Integer.getInteger("mahjong.discardSeconds", 15);
+    private static final int DISCARD_SECONDS = Integer.getInteger("mahjong.discardSeconds", 40);
     private static final int DISCARD_TICKS = DISCARD_SECONDS * 20;
     /** 掉线宽限（规则 19b：60 秒）。 */
     private static final int OFFLINE_TICKS = 60 * 20;

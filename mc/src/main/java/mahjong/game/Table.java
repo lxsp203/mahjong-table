@@ -746,7 +746,7 @@ public final class Table {
     /**
      * 现在是不是在等某个真人。
      *
-     * <p>逻辑层不持有时钟 —— 多久算超时由驱动方决定（{@code ServerTables} 里是 12 / 15 秒），
+     * <p>逻辑层不持有时钟 —— 多久算超时由驱动方决定（{@code ServerTables} 里是 12 / 40 秒），
      * 这里只回答"等的是谁、等的是什么"，以及判决方法。</p>
      */
     public Waiting waitingFor() {

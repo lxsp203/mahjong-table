@@ -54,13 +54,13 @@ public final class DevAutoShot {
     private static final Path FLAG = Path.of(".shot");
     /** 额外开关：run/.sit 存在时，开发钩子会替玩家入座一次（验证 B1.4 的托管流程）。 */
     private static final Path SIT_FLAG = Path.of(".sit");
-    /** run/.idle：入座后什么都不做，验证 B1.6 的出牌超时（15 秒判离桌 + 退钱）。 */
+    /** run/.idle：入座后什么都不做，验证 B1.6 的出牌超时（40 秒判离桌 + 退钱）。 */
     private static final Path IDLE_FLAG = Path.of(".idle");
     /** run/.map：D2 平面图截图（配合 .shot）。 */
     private static final Path MAP_FLAG = Path.of(".map");
     /** run/.arm-hover：强制悬停第几张手牌，输入层一弹出就拍一张 P2.3 截图。 */
     private static final Path ARM_HOVER_FLAG = Path.of(".arm-hover");
-    /** V4：出牌超时（15 秒）→ 判离桌 → 退款。 */
+    /** V4：出牌超时（40 秒）→ 判离桌 → 退款。 */
     private static final Path VTEST_AFK = Path.of(".vtest-afk");
     /** V3：演示局打到一半再坐 → 排队 → 局末入座 → 下一局打起来。 */
     private static final Path VTEST_LATE = Path.of(".vtest-late");
@@ -171,7 +171,7 @@ public final class DevAutoShot {
             vtestLate(server);
         } else if ("afk".equals(vtest) && tick == 1300) {
             vtestAfk(server);
-        } else if (tick == 600 && Files.exists(IDLE_FLAG)) {
+        } else if (tick == 1000 && Files.exists(IDLE_FLAG)) {
             devIdleCheck(server);
         } else if (discardAt > 0 && tick >= discardAt) {
             discardAt = -1;
@@ -275,7 +275,7 @@ public final class DevAutoShot {
         mc.stop();
     }
 
-    /** 挂机检查：15 秒没出牌，应该已经被判离桌、托管退回。 */
+    /** 挂机检查：40 秒没出牌，应该已经被判离桌、托管退回。 */
     private static void devIdleCheck(MinecraftServer server) {
         ServerPlayer player = server.getPlayerList().getPlayers().get(0);
         mahjong.game.Table table = mahjong.mc.server.ServerTables.seatedTable(player);
@@ -377,7 +377,7 @@ public final class DevAutoShot {
     }
 
     /**
-     * V4：坐下之后**什么都不做** → 15 秒出牌超时 → 判离桌 → 托管退回。
+     * V4：坐下之后**什么都不做** → 40 秒出牌超时 → 判离桌 → 托管退回。
      *
      * <p>这是一条只有真客户端才能走的链：超时判定的输入是"人没动作"，
      * 服务端自动验收里的假座位没有连接，只能验驱动层、验不到"客户端不动"。</p>

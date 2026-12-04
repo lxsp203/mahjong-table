@@ -24,7 +24,13 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.17）
+## 现在能做什么（v0.5.18）
+
+- **手臂按皮肤模型渲染 + 原版粗细（v0.5.18）**：`ArmRenderer` 按 `player.getModelName()` 选
+  **slim 3×12×3 / wide 4×12×4**（以前固定按 wide 的 4×12×4 画，slim 皮肤整块 UV 错开一列 ——
+  袖口和手都会画到错误的位置）；从肩画到指尖（12 px UV 与 0.75 格 **1:1**，不再把整条 UV
+  压进 0.38 格）；`ARM_SCALE` 0.52 → **1.0（原版比例）**。**出牌超时 15 → 40 秒**
+  （`-Dmahjong.discardSeconds` 可调）。
 
 - **手感修正（v0.5.17）**：坐下后视角**只转一次**（0.5 秒），之后鼠标完全自由，不再每 tick 弹回；
   想看旧行为用 `-Dmahjong.seatView=lock`，完全不想转用 `off`。潜行右键**不再直接离桌**，
@@ -40,8 +46,8 @@ mc/src/main/java/mahjong/
   （20 次点击 PASS），但声音听感 / 流局淡出观感还没人工确认
 - **第一人称手（P2.2/P2.3，v0.5.12）**：坐下且第一人称时一直画一条右手（贴自己皮肤）：
   平时搭在**桌沿、右手边**（不挡手牌带），输入层悬停某张手牌时伸到桌面**对应的那一张上方**
-  （`ARM_HOVER_LIFT=0.20`，手底停在牌顶上方约 5 cm，不压住牌面），约 0.15 秒指数平滑跟随；只画靠手的一段
-  （`ARM_DRAW_LENGTH=0.38`）、横截面 0.52，会被桌子挡。
+  （`ARM_HOVER_LIFT=0.20`，手底停在牌顶上方约 5 cm，不压住牌面），约 0.15 秒指数平滑跟随；
+  整条手臂从肩画到指尖（皮肤 UV 1:1），粗细就是原版比例（slim 3 px / wide 4 px），会被桌子挡。
   **点击手牌会走 P2.4a**：手落下去抓 → 朝桌心前送 → 松手回桌沿（0.68 秒），牌继续走服务端的
   `DISCARD` 飞行动画；**和牌后赢家整手推倒**（P2.4b：立→平，40ms 错峰，和牌张最后倒；
   结算面板延迟 1.5 秒，先看推倒）。截图 [REST](mc/docs/ui-p2-arm-rest.png) ·
@@ -55,7 +61,7 @@ mc/src/main/java/mahjong/
 - **能坐下自己打**：右键入座（按你站的一侧认东南西北）、潜行右键离桌；`/mahjong d 1m` 出牌、`pong` / `kong` / `win` / `pass` / `confirm` / `start` / `reset` / `info`
 - **能看见自己那 13 张**：per-player 包只发给"坐在这个座位"的人，旁观者一张都收不到
 - **等人 / 排队**：坐下后 20 秒筹备期（`/mahjong start` 跳过，需 OP）；一局打完 10 秒局间窗口；局中右键 = 排队，局末自动入座
-- **超时不会死锁**：响应 12 秒=过、出牌 15 秒=判离桌、掉线 60 秒宽限；重连回原座位
+- **超时不会死锁**：响应 12 秒=过、出牌 40 秒=判离桌、掉线 60 秒宽限；重连回原座位
 - **一局结束会摊牌**：赢家整手推倒、和牌张抬高一档；每人收到一条结算战报（谁胡、什么牌、多少倍、谁付谁收）
 - **钱能押上桌**：`mahjong:wallet` 只收钻石，入座时整包托管（钱包清零）、离桌退回
 - **手牌/动作在物品栏上方**：常驻 HUD + 轮到你时自动弹透明输入层（露出鼠标）——
@@ -121,7 +127,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 15 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.17.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.18.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -196,6 +202,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.18** | 2026-12-03 | **手臂按皮肤模型渲染 + 原版粗细 + 出牌 40 秒**：`ArmRenderer` 按 `player.getModelName()` 选 **slim 3×12×3 / wide 4×12×4**（以前固定 4×12×4，slim 皮肤整块 UV 错一列）；从肩画到指尖（UV 1:1，不再压进 0.38 格）；`ARM_SCALE` 0.52 → **1.0**（原版比例）；`DISCARD_SECONDS` **15 → 40**（`-Dmahjong.discardSeconds` 可调），`Config.of` 800 tick、V4 检查点 1000 tick、规则表 §11.2 / README / 逻辑层说明同步。全源码 `javac`（Forge classpath）通过；**`gradlew build` 未跑、自检 4179 待复跑**（本会话 shell 写不了 `mc`） |
 | **v0.5.17** | 2026-12-03 | **手感三条**：D5 视角默认只转一次（0.5 秒），之后不再每 tick 拉回，`-Dmahjong.seatView=lock` 回旧行为、`off` 不转；潜行右键（和 `J`）**直接打开座位面板 GUI**，不再往聊天栏发按钮 —— 面板里有真正的 **「开始游戏」**（OP，筹备期/局间，= `/mahjong start`）和 **「离开游戏」**（局中两次确认，= `/mahjong leave`）按钮；局间等待 **20 → 10 秒**（`-Dmahjong.betweenSeconds`），筹备期仍 20 秒。自检仍 **4179**；`gradlew build` → `mahjong-0.5.17.jar` |
 | **v0.5.16** | 2026-12-03 | **点炮和牌张从牌河起飞 + C4 音效第一版 + C1 流局淡出**：`Animator.win` 在点炮时把牌河里消失的和牌张作为第 14 条 `PushMotion` 的起点（自摸仍是 13→13 按牌种配对）；**旁观者的按位置配对仍未做**。C4 用原版音效给摸/打/碰/杠/和/流局/骰子配音（`-Dmahjong.sound=off` 回退，无自定义 ogg）；C1 流局后牌保持 300ms + 1000ms 淡出，早于结算面板 1.5s。`AnimTest` 108 → **135**（[A14] 8 + [A15] 12 + [A16] 7）；总自检 856 + 150 + 3038 + 135 = **4179**；完整 Forge classpath 编译 + `gradlew build` 通过（`mahjong-0.5.16.jar`）；`autotest-client` 20 次点击 PASS；**声音/淡出尚未人工听看** |
 | **v0.5.15** | 2026-12-02 | **D5 座位视角锁**：坐下后位置 + 视线都锁在座位（朝桌心、低头 31.6°），刚坐下/换座 0.5 秒平滑转过去，之后每 tick 拉回；`ArmRig.seatYaw` 纯 Java 四座位断言（东 90 / 南 180 / 西 −90 / 北 0）；`-Dmahjong.seatView=off` 只锁位置。`AnimTest` 103 → **108**；总自检 856 + 150 + 3038 + 108 = **4152** |
@@ -317,7 +324,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | V1 | 4 个真人客户端坐满 → 真钱桌端到端（押注、结算、余额变化） | 🔶 **钱那半边已验通**：1 真人 + 3 假座位跑完整局（`/mahjong mock`，见开发日志 §21），四人余额守恒 400；**4 个真人同时在线**未验（18G 机器开不了 4 客户端） |
 | V2 | 断线重连实测：客户端断开 → 60 秒内重连 | ✅ **v0.5.8**（`autotest-v2.bat`）：专用服务端 + 1 客户端，坐下打到**第 1 局 RUNNING** → 服务端踢线 → 客户端 **4 秒后重连** → 回到东座、**牌局还在**（RUNNING，第 1 局）；服务端日志有「已回到 东 座（牌局还在）」 |
 | V3 | 迟到玩家：筹备期坐进来 / 局间窗口坐进来 / 局中排队 | ✅ **局中排队**（v0.5.7，`autotest-v.bat late`）：演示局打到一半坐下 → 排队 400 tick → 局末上桌 → **第 1 局真的开打**（座位 东）。筹备期/局间的路径由 `TableTest [T19]` 覆盖 |
-| V4 | AFK / 拔线：出牌超时判离桌、掉线 60 秒后判离桌、托管退回 | ✅ **出牌超时**（v0.5.7，`autotest-v.bat afk`）：坐下不动 → 15 秒判离桌 → **钱包退回 576** → 桌子关闭；掉线 60 秒由 `TableDriverTest [D9]` 覆盖 |
+| V4 | AFK / 拔线：出牌超时判离桌、掉线 60 秒后判离桌、托管退回 | ✅ **出牌超时**（v0.5.7，`autotest-v.bat afk`）：坐下不动 → 15 秒判离桌 → **钱包退回 576** → 桌子关闭；掉线 60 秒由 `TableDriverTest [D9]` 覆盖（2026-12-03 起默认改成 **40 秒**，脚本按 40 秒跑） |
 
 > **V1 踩坑**：1.20.1 移除了 `--server` / `--port`，必须用 `--quickPlayMultiplayer`；
 > 4 客户端 + 服务端 + Gradle 进程在 16G 机器上会登录超时，下一步直连 `java` 或换 32G。
@@ -364,7 +371,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | C1 | ✅ **v0.5.9 位移 + v0.5.16 流局淡出**：摸/打/碰/杠有位移（事件驱动、按距离定时长）；和牌推倒是 v0.5.14，流局淡出是 v0.5.16（保持 300ms + 淡出 1000ms） |
 | C2 | ✅ **（2026-12-02）**：杠补牌的缺口画在**尾端**（`TableSnapshot.wallTailDrawn` → `PublicTable.wallTail`），`DRAW_KONG` 从上一帧最后一张墙牌起飞；`LayoutTest` +23、`AnimTest` +6 |
 | P2.1 | ✅ **（2026-12-02）**：直臂瞄准 `ArmRig`（**MC 的一根 4×12×4，没有肘**；A 方案肩点沿桌边侧移 ≤0.70，四座位 × 14 格 56/56、指尖误差 0.0000）+ `AnimTest [A9]` 19 项。注：v0.5.10 提交时是两段 IK，P2.2 实机后按 MC 观感改回单段（见开发日志 §35）。**P2.3 已接（v0.5.12）；P2.4a/b 已接（v0.5.13/14）** |
-| P2.2 | ✅ **v0.5.12 收口**：世界坐标手臂 pass（`ArmRenderer`）；**REST 改到桌沿最右、手牌带外侧**（`ARM_REST_ALONG=-0.95`，浅前探 0.33，臂长 0.725，中间手牌完全让开）；**只画靠手的一段**（REST 0.38 / 悬停 0.18，`ARM_SCALE=0.52`）——全长会把半个屏幕压成横梁；输入层 hover 伸到 3D 同名牌**上方 0.20 格**，指数平滑 0.05s。截图 [REST](mc/docs/ui-p2-arm-rest.png) / [35°](mc/docs/ui-p2-arm-closeup.png)（hover 版待重拍） |
+| P2.2 | ✅ **v0.5.12 收口**：世界坐标手臂 pass（`ArmRenderer`）；**REST 改到桌沿最右、手牌带外侧**（`ARM_REST_ALONG=-0.95`，浅前探 0.33，臂长 0.725，中间手牌完全让开）；**整条手臂从肩画到指尖**（12 px UV 1:1；2026-12-03 修 slim/wide 模型 + 原版粗细 `ARM_SCALE=1.0`）；输入层 hover 伸到 3D 同名牌**上方 0.20 格**，指数平滑 0.05s。截图 [REST](mc/docs/ui-p2-arm-rest.png) / [35°](mc/docs/ui-p2-arm-closeup.png)（hover 版待重拍） |
 | C4 | ✅ **v0.5.16 第一版**：摸/打/碰/杠/和/流局/骰子用**原版音效**（`-Dmahjong.sound=off` 回退）；自定义 ogg 与音量细调待下一轮 |
 
 ### S · 已知缺陷（评审里挂起的）

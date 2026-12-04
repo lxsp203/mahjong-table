@@ -74,14 +74,14 @@ public final class TableDriver {
         }
 
         /**
-         * 生产默认值：一步 6 tick、筹备 20 秒、局间 10 秒、确认 30 秒、响应 12 秒、出牌 15 秒、
+         * 生产默认值：一步 6 tick、筹备 20 秒、局间 10 秒、确认 30 秒、响应 12 秒、出牌 40 秒、
          * 掉线 60 秒、**恢复后未登录 5 分钟**。
          *
          * @param dealPauseTicks 由 MC 侧传入（{@code DealPlan.PRESENT_TICKS + 20}）——
          *                       常量仍然只有 {@code DealPlan} 一份
          */
         public static Config of(int dealPauseTicks) {
-            return new Config(6, dealPauseTicks, 400, 200, 600, 240, 300, 1200, 6000);
+            return new Config(6, dealPauseTicks, 400, 200, 600, 240, 800, 1200, 6000);
         }
 
         /** 测试/工具用：只关心节奏时的小数字。 */
@@ -397,7 +397,7 @@ public final class TableDriver {
     }
 
     /**
-     * 一条人类动作。发牌门内一律拒绝（15 秒计时也从门外才开始）。
+     * 一条人类动作。发牌门内一律拒绝（40 秒计时也从门外才开始）。
      *
      * @return 真的走了这一步
      */
@@ -739,7 +739,7 @@ public final class TableDriver {
         }
     }
 
-    /** 超时：响应 12 秒 → 过；出牌 15 秒 → 判离桌（托管由调用方退）。 */
+    /** 超时：响应 12 秒 → 过；出牌 40 秒 → 判离桌（托管由调用方退）。 */
     private void tickTurnTimeout(long now) {
         if (presenting(now)) {
             turn = null;                      // 发牌动画期间不计时，放完再从头算

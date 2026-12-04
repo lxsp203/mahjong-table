@@ -63,8 +63,10 @@ import mahjong.mc.net.ClientboundSeatState;
  * （不放在手牌带正中，避免挡住立牌）；输入层打开且鼠标停在某张手牌上时，手伸到桌面上
  * 对应的那一张**上方**（P2.3，`ARM_HOVER_LIFT`，不压住牌面；P2.4 点击才落下去抓）。
  * 手的端点用指数平滑跟随，换格子不会瞬移。
- * 近景粗细由 {@code AnimTuning.ARM_SCALE} 控制（0.52），并且只画靠手的那一段
- * （{@link AnimTuning#ARM_DRAW_LENGTH}）。P2.4 才做拿起/甩出/推倒。</p>
+ * 近景粗细由 {@code AnimTuning.ARM_SCALE} 控制（1.0 = 原版比例：slim 3 px、wide 4 px）。
+ * <b>整条手臂从肩画到指尖</b>：皮肤纹理的 12 px 与模型的 0.75 格 1:1 对应 ——
+ * 袖口在肩那一端、手在指尖那一端。以前只画靠手的 0.38 格，却把整条 12 px 的 UV
+ * 压进这 6 px，袖口就被画到了手腕上（默认皮肤 Efe 是长袖，看起来是一条青带）。</p>
  *
  * <p>回退：{@code -Dmahjong.arm=off} 时两条事件都不动，行为和没开这个 pass 时完全一致
  * （原版第一人称手照常显示）。</p>
@@ -80,8 +82,16 @@ public final class ArmRenderer {
     /** 手臂模型高 12 px = 0.75 格（一段骨按它缩放）。 */
     private static final double MODEL_ARM = 12.0 / 16.0;
 
-    /** 4×12×4 的右臂（UV 40,16）；懒加载，全局一份。 */
-    private static ModelPart ARM;
+    /**
+     * 右臂模型：<b>wide 是 4×12×4，slim 是 3×12×3</b>，UV 都是 (40,16)。
+     *
+     * <p>皮肤分 wide / slim 两种模型，<b>手臂纹理的 UV 布局跟着宽度变</b>（slim 的侧面从
+     * u+3 开始、不是 u+4）。以前固定按 wide 的 4×12×4 画，遇到 slim 皮肤（比如默认皮肤
+     * Efe）整块纹理就错位一列 —— 袖口和手的边界都会被画到错误的位置。用
+     * {@code player.getModelName()} 选模型，两种皮肤各用各的布局。</p>
+     */
+    private static ModelPart ARM_WIDE;
+    private static ModelPart ARM_SLIM;
 
     /** 正在显示的手臂端点（指数平滑后的值；没画时是 null）。 */
     private static ArmRig.Point shownShoulder;
@@ -206,13 +216,12 @@ public final class ArmRenderer {
                 mc.level.getBrightness(LightLayer.BLOCK, lightPos),
                 mc.level.getBrightness(LightLayer.SKY, lightPos));
 
-        ModelPart model = armModel();
-        // 只画靠手的那一段：全长在近景太大，会把半个屏幕压成一根横梁。
-        // 悬停时更短：手抬到牌上方后，靠近肩的那段仍会从上方压过中间的手牌。
-        // 点击出牌时恢复正常长度，看得出"抓 + 送"。
-        double drawLen = (hovering && !throwing)
-                ? AnimTuning.ARM_HOVER_DRAW_LENGTH : AnimTuning.ARM_DRAW_LENGTH;
-        ArmRig.Point drawnFrom = toward(arm.shoulder(), arm.fingertip(), drawLen);
+        boolean slim = "slim".equals(mc.player.getModelName());
+        ModelPart model = armModel(slim);
+        // 从肩画到指尖：纹理 1:1，袖口在肩端（通常在画面外），手在指尖。
+        // 以前在这里截到"靠手的 0.38 格"，但 UV 仍是整条 12 px —— 袖口被压到手腕上，
+        // 那条青带就是这么来的（默认皮肤 Efe 是长袖，更明显）。
+        ArmRig.Point drawnFrom = arm.shoulder();
         drawSegment(pose, buffers, type, model, drawnFrom, arm.fingertip(), cam, center, light);
         buffers.endBatch(type);
     }
@@ -280,19 +289,6 @@ public final class ArmRenderer {
                 shownTip.distance(desired.fingertip()));
     }
 
-    /** 从 {@code from} 朝 {@code to} 走到离 {@code to} 最多 {@code maxLen} 的位置。 */
-    private static ArmRig.Point toward(ArmRig.Point from, ArmRig.Point to, double maxLen) {
-        double len = from.distance(to);
-        if (len <= maxLen || len < 1e-9) {
-            return from;
-        }
-        double k = (len - maxLen) / len;
-        return new ArmRig.Point(
-                from.x() + (to.x() - from.x()) * k,
-                from.y() + (to.y() - from.y()) * k,
-                from.z() + (to.z() - from.z()) * k);
-    }
-
     private static ArmRig.Point lerp(ArmRig.Point a, ArmRig.Point b, double t) {
         return new ArmRig.Point(
                 a.x() + (b.x() - a.x()) * t,
@@ -349,20 +345,28 @@ public final class ArmRenderer {
     // ------------------------------------------------------------------
 
     /**
-     * 一个 4×12×4 的手臂盒子，UV (40,16)，从枢轴沿 +Y 延伸 12 px。
+     * 右臂盒子：wide 4×12×4 / slim 3×12×3，UV 都是 (40,16)。
      *
-     * <p>注意这是 <b>wide</b> 手臂；slim 皮肤是 3×12×3，UV 也不同。P2.2 先按 wide 画，
-     * slim 的模型在后面跟着补（这一版先看位置和遮挡对不对）。</p>
+     * <p>尺寸决定 UV 布局（宽度 = 2·(w+d)，slim 的侧面和端面都窄 1 px），所以必须按
+     * 玩家皮肤的模型来选，不能两种皮肤共用一个盒子。</p>
      */
-    private static ModelPart armModel() {
-        if (ARM == null) {
-            MeshDefinition mesh = new MeshDefinition();
-            mesh.getRoot().addOrReplaceChild("arm",
-                    CubeListBuilder.create().texOffs(40, 16).addBox(-2, 0, -2, 4, 12, 4),
-                    PartPose.ZERO);
-            ARM = LayerDefinition.create(mesh, 64, 64).bakeRoot();
+    private static ModelPart armModel(boolean slim) {
+        ModelPart cached = slim ? ARM_SLIM : ARM_WIDE;
+        if (cached != null) {
+            return cached;
         }
-        return ARM;
+        MeshDefinition mesh = new MeshDefinition();
+        CubeListBuilder cube = slim
+                ? CubeListBuilder.create().texOffs(40, 16).addBox(-1.5f, 0, -1.5f, 3, 12, 3)
+                : CubeListBuilder.create().texOffs(40, 16).addBox(-2, 0, -2, 4, 12, 4);
+        mesh.getRoot().addOrReplaceChild("arm", cube, PartPose.ZERO);
+        ModelPart built = LayerDefinition.create(mesh, 64, 64).bakeRoot();
+        if (slim) {
+            ARM_SLIM = built;
+        } else {
+            ARM_WIDE = built;
+        }
+        return built;
     }
 
     /**
@@ -388,7 +392,7 @@ public final class ArmRenderer {
                 center.z + from.z() - cam.z);
         pose.mulPose(new Quaternionf().rotationTo(0f, 1f, 0f,
                 (float) (dx / len), (float) (dy / len), (float) (dz / len)));
-        // 横截面缩到 ARM_SCALE（第一人称近景太大），长度仍按"肩→指尖"缩放，指尖不离开牌心
+        // 横截面按模型原始比例（ARM_SCALE=1.0 就是原版手臂的粗细），长度按"肩→指尖"缩放
         pose.scale((float) AnimTuning.ARM_SCALE, (float) (len / MODEL_ARM),
                 (float) AnimTuning.ARM_SCALE);
         VertexConsumer vc = buffers.getBuffer(type);
@@ -405,7 +409,7 @@ public final class ArmRenderer {
      * 输入层打开且悬停某张手牌时伸到那一张）。
      *
      * <p>一开始想"只在输入层画"，实机反馈是"手臂没了" —— 平时没有手反而更奇怪。现在一直都画，
-     * 只用 {@code ARM_SCALE} 控制近景大小（0.65 = 原宽度的 65%）。</p>
+     * 粗细就是皮肤原版的比例（{@code ARM_SCALE=1.0}，slim 3 px / wide 4 px）。</p>
      */
     private static boolean shouldDraw(Minecraft mc) {
         return ENABLED && isSeated(mc) && mc.options.getCameraType().isFirstPerson();

@@ -60,3 +60,13 @@ run-v1-*/
 .acl-recovery/
 
 run-v2/
+
+# ---- local scratch dirs (session artifacts, never commit) ----
+_patch/
+_patchsrc/
+_probe/
+_runmc/
+_buildcheck/
+out-check/
+newdir-test/
+.lwjgl/

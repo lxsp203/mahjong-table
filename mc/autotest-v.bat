@@ -1,6 +1,6 @@
 @echo off
 rem V-group scenario runner (real client window). Usage: autotest-v.bat afk^|late
-rem   afk  : sit and do nothing -> 15s discard timeout -> kicked + refund (V4)
+rem   afk  : sit and do nothing -> 40s discard timeout -> kicked + refund (V4)
 rem   late : demo hand already running -> sit -> queue -> seated next hand (V3)
 rem Requires run\saves\shotworld. Opens a client window; takes ~1-2 minutes.
 rem Keep this file ASCII-only: cmd decodes .bat as the system codepage.

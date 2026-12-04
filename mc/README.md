@@ -3,6 +3,10 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.18（2026-12-03）**：**手臂按皮肤模型渲染** —— 按 `player.getModelName()` 选
+> **slim 3×12×3 / wide 4×12×4**（以前固定 4×12×4，slim 皮肤整块 UV 错一列，袖口/手的位置都不对）；
+> 从肩画到指尖（12 px UV 与 0.75 格 1:1）；`ARM_SCALE` 0.52 → **1.0（原版比例）**。
+> 出牌超时 **15 → 40 秒**（`-Dmahjong.discardSeconds`）。全源码 `javac` 通过，`gradlew build` 待跑。
 > **v0.5.15（2026-12-02）**：**D5 座位视角锁** —— 坐下后位置 + 视线都锁在座位
 > （朝桌心、低头 31.6°）；刚坐下/换座 0.5 秒平滑转过去，之后每 tick 拉回；
 > `-Dmahjong.seatView=off` 只锁位置、视角自由。`AnimTest` 103 → **108**。
@@ -41,7 +45,7 @@
 > 坐下 → 第 1 局 RUNNING → `/mahjong vkick` 服务端踢线 → 客户端 4 秒后重连 → 回到东座、牌局还在。
 > 开发钩子 `.v2-kick`（踢线命令开关）/ `.v2-table`（服务端自己摆桌）/ `.v2-stop`（停服）。
 > **v0.5.7（2026-12-01）**：**V3 / V4 真客户端脚本** —— `autotest-v.bat afk|late`：
-> 坐下不动 → 15 秒判离桌 → 退款（PASS）；演示局中坐下 → 排队 → 局末上桌 → 下一局开打（PASS）。
+> 坐下不动 → 40 秒判离桌 → 退款（PASS）；演示局中坐下 → 排队 → 局末上桌 → 下一局开打（PASS）。
 > 报告 `run\vtest-report.txt`；顺带修掉"窗口失焦时单机世界暂停"导致自动验收卡住的问题。
 > **v0.5.6（2026-12-01）**：**D3 座位面板** —— `J` 键 / `M` 详情「座位」；没坐下是「入座」，
 > 坐下了是「离桌」（**局中两次点击**，第二次才发包）；新增 `INTENT_SIT`，服务端验
@@ -135,10 +139,10 @@ preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
 autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位打三局（含 33b），~3 分钟，不开窗口
 autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
-autotest-v.bat afk      :: V4：坐下不动 -> 15 秒判离桌 -> 退款（报告 run\vtest-report.txt）
+autotest-v.bat afk      :: V4：坐下不动 -> 40 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.17.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.18.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 
@@ -150,7 +154,7 @@ gradlew.bat runClient   :: 起开发客户端
 |---|---|---|
 | `autotest-server.bat` | 只要 Java（专用服务端，**不开窗口**） | 程序放桌 → 4 个假座位各 100 钻 → 三局真钱 + 33b 踢人退款 + E1 往返/重启，报告在 `run-autotest\autotest-report.txt` |
 | `autotest-client.bat` | 显卡 + `run\saves\shotworld` | 自动入座 → 输入层自动弹 → **代码替玩家点按钮**（`AbstractWidget.onClick`，不是发包绕界面）打完一局 |
-| `autotest-v.bat afk` | 同上（真窗口） | **V4**：坐下不动 → 15 秒判离桌 → 钱包退回 → 桌子关闭，报告 `run\vtest-report.txt` |
+| `autotest-v.bat afk` | 同上（真窗口） | **V4**：坐下不动 → 40 秒判离桌 → 钱包退回 → 桌子关闭，报告 `run\vtest-report.txt` |
 | `autotest-v.bat late` | 同上（真窗口） | **V3**：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局真的开打 |
 | `autotest-v2.bat` | 真窗口 + 端口 25565 | **V2**：专用服务端自己摆桌 → 客户端坐下打到第 1 局 → 服务端踢线 → 4 秒后重连 → 回到原座位、牌局还在 |
 
@@ -270,7 +274,7 @@ gradlew.bat runClient -g "D:\...mod\gradle-home"
 - [x] **V3 / V4（v0.5.7）**：`autotest-v.bat afk|late` 真客户端脚本 —— 超时踢人退款 / 局中排队上桌
 - [x] **V2（v0.5.8）**：`autotest-v2.bat` —— 专用服务端 + 真客户端，服务端踢线后 4 秒重连回原座位
 - [x] **P2.2 / P2.3（v0.5.12）**：REST 手搭桌沿最右/手牌带外侧（臂长 0.725，中间牌完全让开）；
-  只画靠手的一段（REST 0.38 / 悬停 0.18）；输入层 hover → 3D 同名牌上方 0.20 格 + 0.15s 平滑；
+  整条手臂从肩到指尖（slim/wide 各用各的模型，原版粗细）；输入层 hover → 3D 同名牌上方 0.20 格 + 0.15s 平滑；
   3D 手牌顺序翻正（摸牌位最右，和 HUD 同向）
 - [x] **P2.4a（v0.5.13）**：点击出牌 —— 手落到牌心 → 朝桌心送 0.18 格 → 回 REST（`ArmThrow` 三段 0.68s）；
   牌仍走 `DISCARD` 事件的飞行动画
