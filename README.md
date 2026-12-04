@@ -197,6 +197,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 5i | **E1 持久化**：`TableNbt`（座位/模式/庄家/局号/骰子/钱包）+ 恢复座位登记 + 恢复宽限（v0.5.4） | ✅ TableTest 198 / 驱动 149 / 自动验收 66 项 |
 | 6 | UI：D0/D1（HUD + 输入层 + `M` 详情）+ **D2 平面图（`N`）** + **D4 结算面板** + **D6 理牌（`R`）** + **D3 座位面板（`J`）** + **D5 座位视角锁** | ✅ |
 | 7 | **E · 聊天栏静音**（施工单第一条）：四通道 + `ClientboundNotice` + 自绘 toast/banner（v0.5.19） | ✅ 驱动 167 项；一局聊天栏 0 条 |
+| 8 | **A0–A3 美化**（施工单 A 组）：`UiTheme` / `UiAtlas` / 程序化 `ui.png` / `UiKit` / `UiButton`；六屏换皮 + `run\.gui-shot` 自动截图 | ✅ v0.5.21，4206 项，六张图 `docs/ui-v0521-*.png` |
+| 8 | **A0–A3 美化**（施工单 A 组）：`UiTheme` / `UiAtlas` / 程序化 `ui.png` / `UiKit` / `UiButton`；六屏换皮 + `run\.gui-shot` 自动截图 | ✅ v0.5.21，4206 项，六张图 `docs/ui-v0521-*.png` |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
 > 区块 = 局中强制加载（§11.2，Q21）· 门槛 = 统一「不足 4」（§14 · 52b，Q22）·
