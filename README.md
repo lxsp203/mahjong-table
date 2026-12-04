@@ -24,7 +24,14 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.19）
+## 现在能做什么（v0.5.21）
+
+- **界面统一成国风卡片（v0.5.21，A1–A3）**：六块界面（HUD / 选牌 / M / N / J / 结算）全部换成
+  同一套 **墨绿 + 象牙 + 金** 的九宫格卡片，手牌画成**真牌面**（32×44 小图，4 倍整数面积平均，
+  比把 128×176 现缩清楚一档），按钮带图标、三态自绘。图集是**程序化生成**的
+  （`gen-ui-textures.bat` → `ui.png` 256²），颜色和坐标只有一份（`UiTheme` / `UiAtlas`），
+  生成器和界面读同一份数字。另外有 `run\.gui-shot` 自动截图钩子：放一个空文件就跑起来
+  拍六屏给自己看，不用人肉进游戏。
 
 - **聊天栏不再刷屏（v0.5.19，E）**：所有提示分成四个通道 —— **聊天栏只留命令回执和报错**，
   "轮到你 / 还剩 N 秒 / 还在发牌"走**物品栏上方的行动条**，入座 / 离桌 / 退款 / 排队 / 重连
@@ -127,14 +134,14 @@ mc/src/main/java/mahjong/
 cd mc
 test-logic.bat      :: 逻辑层 874 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-driver.bat     :: 只跑驱动层 167 项（座位/计时/队列/退款事件/恢复宽限/消息通道），比 test-logic 更快
-test-link.bat       :: 布局 150 + 接缝 3038 + 动画 135 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
+test-link.bat       :: 布局 159 + 接缝 3038 + 动画 135 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
 test-layout.bat     :: 只有布局 150 项
 autotest-server.bat :: 服务端自动验收：放桌 + 4 个假座位打三局（含 33b 踢人退款 + E1 往返/重启），~3 分钟，不开窗口
 autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.19.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.21.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -210,6 +217,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.21** | 2026-12-04 | **A3 · 六屏统一换皮**：M / N / J / 结算 全部改成 `UiKit` 卡片 —— 六屏再没有一个自己写 `g.fill` + 硬编码颜色。M 的手牌改成**牌面**（14 张写成文字会顶出面板）；N 改成"卡片正好框住地图"，`东南西北` 留在框外；结算卡片 218 → 192（240 的 GUI 上原来压住物品栏）。**截图抓出**：`GenUiTextures` 里 `new Color(0xRRGGBB, true)` 被当 ARGB 解析 → alpha=0 → **六个图标全透明**（图集生成成功、零报错），补 `| 0xFF000000` 修好。自检 **4206**；`gradlew build` → `mahjong-0.5.21.jar`；六张图 `docs/ui-v0521-*.png` |
+| **v0.5.20** | 2026-12-04 | **A0 自动截图 + 截图抓出三个真问题**：新 `client/DevGuiShot`（`run\.gui-shot` → 自动坐到你**现有的**桌子、拍 HUD/选牌/M/N/J 五屏、自己退出；**绝不 `buildScene`**，不会铲掉玩家的桌子）。第一版拍到的是错的 —— `Screenshot.grab` 读**上一帧** framebuffer，`setScreen` 同一 tick 调用拿到的是"还没有这个界面"的帧，改成等 3 tick。修：toast 太长（按屏宽 46% 省略号截断 + 缩短两条文案）；toast 盖住 M 界面的按钮（有界面时不画、**冻结寿命**不丢）；**「轮到你」说了两遍**（HUD 一行 + 原版行动条一行，位置还插进面板中间 → 驱动层不再发那两条，`[D15]` 改成反向断言）。自检 **4206**；`mahjong-0.5.20.jar` |
 | **v0.5.19** | 2026-12-04 | **E · 聊天栏静音**：新 `game/NoticeKind` 四通道（`CHAT` / `ACTION_BAR` / `TOAST` / `BANNER`）；`TableDriver.Event.Message` 带 `kind`，**删掉 `Event.ActionBar`** 收编成 `Message(ACTION_BAR)`；`ServerTables` 的 31 处调用逐条归类（`chat`/`bar`/`toast`/`banner`）；新 S2C `ClientboundNotice`（协议 **5 → 6**）+ 客户端自绘 `UiNotice`（右上角 toast 队列 / 中央大标题，无贴图）；`announceSettlement` 的两行聊天改成 banner + toast，明细仍在 D4 面板。`TableDriverTest` 149 → **167**（[D14] 8 + [D15] 4，含"一整局聊天栏 0 条"）；总自检 **4197**；`gradlew build` → `mahjong-0.5.19.jar`。**实机（08:34–08:36）**：聊天栏全程只有 3 条报错，入座/离桌/开局/拆桌退款全部走 toast，退出干净、钱全退；实机抓到"开局没有提示"并补上（`676f61b`，`HandStarted` → 大标题）。**观感与"和牌 banner"路径仍未验** |
 | **v0.5.18** | 2026-12-03 | **手臂按皮肤模型渲染 + 原版粗细 + 出牌 40 秒**：`ArmRenderer` 按 `player.getModelName()` 选 **slim 3×12×3 / wide 4×12×4**（以前固定 4×12×4，slim 皮肤整块 UV 错一列）；从肩画到指尖（UV 1:1，不再压进 0.38 格）；`ARM_SCALE` 0.52 → **1.0**（原版比例）；`DISCARD_SECONDS` **15 → 40**（`-Dmahjong.discardSeconds` 可调），`Config.of` 800 tick、V4 检查点 1000 tick、规则表 §11.2 / README / 逻辑层说明同步。自检 **4179** 全绿、`autotest-server` **67 项 PASS**、`gradlew build` → `mahjong-0.5.18.jar` |
 | **v0.5.17** | 2026-12-03 | **手感三条**：D5 视角默认只转一次（0.5 秒），之后不再每 tick 拉回，`-Dmahjong.seatView=lock` 回旧行为、`off` 不转；潜行右键（和 `J`）**直接打开座位面板 GUI**，不再往聊天栏发按钮 —— 面板里有真正的 **「开始游戏」**（OP，筹备期/局间，= `/mahjong start`）和 **「离开游戏」**（局中两次确认，= `/mahjong leave`）按钮；局间等待 **20 → 10 秒**（`-Dmahjong.betweenSeconds`），筹备期仍 20 秒。自检仍 **4179**；`gradlew build` → `mahjong-0.5.17.jar` |
