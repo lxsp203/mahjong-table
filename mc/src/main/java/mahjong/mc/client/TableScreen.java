@@ -6,21 +6,34 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 
 import mahjong.core.Seat;
-import mahjong.core.Tile;
 import mahjong.game.Table;
+import mahjong.mc.client.ui.UiButton;
+import mahjong.mc.client.ui.UiKit;
+import mahjong.mc.layout.UiTheme;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 
 /**
- * D1 的详细信息面板（M 键）。
+ * D1 的详细信息面板（M 键）—— <b>A3 之后换成了国风卡片</b>。
  *
- * <p>真正的操作已经常驻在物品栏上方的 {@link TableHud}：手牌点击、碰/杠/胡/过、确认。
- * 这个面板只负责“看”：局号、座位、模式、托管、牌墙、回合状态、完整手牌文本。</p>
+ * <p>以前是"左上角一行行左对齐堆文字"，六个界面里最不像界面的一个。现在是一张
+ * 居中卡片：标题 + 三行信息 + <b>手牌直接画成牌面</b> + 底部三颗按钮。</p>
+ *
+ * <p>手牌从文字改成牌面不只是好看：14 张写成"2万 2万 5万…"大约 50 个字符，
+ * 在 854×480 下会顶到面板外面；画成 16×22 的牌面正好一行放下，而且和桌面上、
+ * 和选牌层里是同一张图。</p>
  */
 public final class TableScreen extends Screen {
 
+    /** 卡片尺寸。 */
+    private static final int CARD_W = 300;
+    private static final int CARD_H = 122;
+
     private final BlockPos table;
+
+    private int cardLeft;
+    private int cardTop;
 
     public TableScreen(BlockPos table) {
         super(Component.literal("麻将桌 · 详情"));
@@ -29,62 +42,87 @@ public final class TableScreen extends Screen {
 
     @Override
     protected void init() {
-        // 详情的"操作"在 TableHud；这里只放入口：理牌（D6）+ 平面图（D2）。
-        // （不靠 N / R 键：Screen 打开时按键不会触发 KeyMapping。）
-        this.addRenderableWidget(net.minecraft.client.gui.components.Button
-                .builder(Component.literal("理牌：" + ClientHands.mode().label()), b -> {
+        cardLeft = (this.width - CARD_W) / 2;
+        cardTop = (this.height - CARD_H) / 2;
+
+        // 三颗大小一致的按钮排在卡片底部
+        int bw = 92;
+        int gap = 4;
+        int x = cardLeft + (CARD_W - (bw * 3 + gap * 2)) / 2;
+        int y = cardTop + CARD_H - 26;
+
+        // 理牌（D6）：不靠 R 键 —— Screen 打开时按键不会触发 KeyMapping
+        UiButton sort = UiButton.of(x, y, bw, 18,
+                Component.literal("理牌：" + ClientHands.mode().label()), b -> {
                     var mode = ClientHands.cycleMode();
-                    b.setMessage(Component.literal("理牌：" + mode.label()));
-                })
-                .bounds(this.width - 162, 8, 82, 18)
-                .build());
-        this.addRenderableWidget(net.minecraft.client.gui.components.Button
-                .builder(Component.literal("平面图"), b -> {
+                    ((UiButton) b).relabel("理牌：" + mode.label());
+                });
+        addRenderableWidget(sort);
+
+        x += bw + gap;
+        addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("平面图"),
+                mahjong.mc.layout.UiAtlas.ICON_TILE, b -> {
                     if (this.minecraft != null) {
                         this.minecraft.setScreen(new TableMapScreen(this.table));
                     }
-                })
-                .bounds(this.width - 76, 8, 68, 18)
-                .build());
-        // D3：座位面板（入座 / 离桌）也放一个入口，别让玩家记 J
-        this.addRenderableWidget(net.minecraft.client.gui.components.Button
-                .builder(Component.literal("座位"), b -> {
+                }));
+
+        x += bw + gap;
+        addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("座位"),
+                mahjong.mc.layout.UiAtlas.ICON_SEAT, b -> {
                     if (this.minecraft != null) {
                         this.minecraft.setScreen(new TableSeatScreen(this.table));
                     }
-                })
-                .bounds(8, this.height - 28, 60, 18)
-                .build());
+                }));
     }
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(g);
-        super.render(g, mouseX, mouseY, partialTick);
+        UiKit.panel(g, cardLeft, cardTop, CARD_W, CARD_H);
 
-        int cx = this.width / 2;
-        g.drawCenteredString(this.font, this.title, cx, 8, 0xFFFFFF);
+        int cx = cardLeft + CARD_W / 2;
+        UiKit.title(g, this.font, "麻将桌 · 详情", cx, cardTop + 8, CARD_W - 24);
 
         ClientboundSeatState state = ClientSeatStates.get(table);
+        int x = cardLeft + 14;
+        int y = cardTop + 28;
         if (state == null || !ClientSeatStates.fresh(table, 1500)) {
-            g.drawCenteredString(this.font, Component.literal("还没收到牌桌状态"), cx, 30, 0xFFFF80);
+            UiKit.label(g, this.font, "还没收到牌桌状态", x, y, UiTheme.TEXT_DIM);
+            super.render(g, mouseX, mouseY, partialTick);
             return;
         }
 
-        int y = 30;
-        g.drawString(this.font, "第 " + state.handNumber + " 局 · " + Seat.of(state.seat).label()
-                + " · " + modeName(state.mode) + (state.scoreLocked ? "（锁只记分）" : ""), 12, y, 0xE0E0E0);
-        y += 14;
-        g.drawString(this.font, "托管 " + state.escrow + " 钻 · 牌墙 " + state.wall + " 张", 12, y, 0xE0E0E0);
-        y += 14;
-        g.drawString(this.font, turnText(state), 12, y, 0xFFFF80);
-        y += 14;
-
-        ClientHands.View hand = ClientHands.get(table);
-        if (hand != null) {
-            g.drawString(this.font, "手牌：" + handText(hand.kinds()), 12, y, 0xA0FFA0);
+        UiKit.label(g, this.font,
+                "第 " + state.handNumber + " 局 · " + Seat.of(state.seat).label()
+                        + " · " + modeName(state.mode) + (state.scoreLocked ? "（锁只记分）" : ""),
+                x, y, UiTheme.TEXT_BODY);
+        y += UiTheme.ROW_H;
+        UiKit.label(g, this.font, "托管 " + state.escrow + " 钻 · 牌墙 " + state.wall + " 张",
+                x, y, UiTheme.TEXT_BODY);
+        y += UiTheme.ROW_H;
+        if (state.presenting) {
+            UiKit.label(g, this.font, "发牌中…", x, y, UiTheme.TEXT_GOLD);
+        } else {
+            UiKit.label(g, this.font, turnText(state), x, y,
+                    state.waitingSeat == state.seat ? UiTheme.TEXT_GOLD : UiTheme.TEXT_DIM);
         }
-        g.drawString(this.font, "操作按钮在物品栏上方 · Esc 关闭", 12, this.height - 14, 0x808080);
+
+        // 手牌：直接画牌面（16 宽 × 22 高，14 张 + 13 个 2px 缝 = 250，正好放得下）
+        y += UiTheme.ROW_H + 4;
+        ClientHands.View hand = ClientHands.get(table);
+        if (hand != null && hand.kinds().length > 0) {
+            int tw = 16;
+            int gap = 2;
+            int th = UiKit.tileHeight(tw);
+            int startX = cardLeft + (CARD_W - (tw * hand.kinds().length + gap * (hand.kinds().length - 1))) / 2;
+            for (int i = 0; i < hand.kinds().length; i++) {
+                UiKit.tileIcon(g, startX + i * (tw + gap), y, tw, th, hand.kinds()[i]);
+            }
+        }
+
+        super.render(g, mouseX, mouseY, partialTick);
+        g.drawCenteredString(this.font, "Esc 关闭", cx, cardTop + CARD_H + 6, UiTheme.TEXT_DIM);
     }
 
     @Override
@@ -99,9 +137,6 @@ public final class TableScreen extends Screen {
     }
 
     private static String turnText(ClientboundSeatState state) {
-        if (state.presenting) {
-            return "发牌中…";
-        }
         String seconds = state.remainingTicks >= 0
                 ? "（还剩 " + ((state.remainingTicks + 19) / 20) + " 秒）" : "";
         if (state.tablePhase == Table.Phase.WAITING) {
@@ -122,16 +157,5 @@ public final class TableScreen extends Screen {
             return "等 " + Seat.of(state.waitingSeat).label() + " 家 " + what;
         }
         return "—";
-    }
-
-    private static String handText(int[] kinds) {
-        StringBuilder sb = new StringBuilder();
-        for (int kind : kinds) {
-            if (sb.length() > 0) {
-                sb.append(' ');
-            }
-            sb.append(Tile.name(kind));
-        }
-        return sb.toString();
     }
 }

@@ -13,8 +13,10 @@ import mahjong.core.Tile;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.client.ui.UiKit;
 import mahjong.mc.layout.TableSnapshot;
 import mahjong.mc.layout.TileAtlas;
+import mahjong.mc.layout.UiTheme;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.wire.PublicTable;
@@ -68,12 +70,13 @@ public final class TableMapScreen extends Screen {
     private static final int MELD_DEPTH = 28;
     private static final int RIVER_DEPTH = 48;
 
-    private static final int BG = 0xF0141110;
-    private static final int BORDER = 0xFF6B5A44;
-    private static final int TEXT = 0xFFE8E0D0;
-    private static final int DIM = 0xFF9A9080;
-    private static final int HILITE = 0xFFFFC24A;
-    private static final int MINE = 0xFF67C26B;
+    // A3：颜色统一走 UiTheme，不再自带一套
+    private static final int BG = 0xE612201B;                      // 地图内层底：比面板更深一档
+    private static final int BORDER = UiTheme.PANEL_BORDER;
+    private static final int TEXT = UiTheme.TEXT_BODY;
+    private static final int DIM = UiTheme.TEXT_DIM;
+    private static final int HILITE = UiTheme.TEXT_GOLD;
+    private static final int MINE = UiTheme.TEXT_GOOD;
 
     private final BlockPos table;
 
@@ -125,9 +128,9 @@ public final class TableMapScreen extends Screen {
         computeGeometry();
         int viewer = snap.viewerSeat() < 0 ? 0 : snap.viewerSeat();
 
-        // 桌面
+        // 卡片：正好框住地图（4px 边框画在地图外面，不占任何牌位）
+        UiKit.panel(g, this.left - 4, this.top - 4, this.side + 8, this.side + 8);
         g.fill(this.left, this.top, this.left + this.side, this.top + this.side, BG);
-        outline(g, this.left, this.top, this.left + this.side, this.top + this.side, BORDER);
 
         // 四家
         for (Seat s : Seat.values()) {
@@ -146,7 +149,7 @@ public final class TableMapScreen extends Screen {
     }
 
     private void computeGeometry() {
-        int avail = Math.min(this.width - 32, this.height - 64);
+        int avail = Math.min(this.width - 70, this.height - 80);
         this.side = Math.max(150, Math.min(360, avail));
         this.left = (this.width - this.side) / 2;
         this.top = (this.height - this.side) / 2 + 2;
@@ -248,10 +251,10 @@ public final class TableMapScreen extends Screen {
         int color = winner ? HILITE : (mine ? MINE : DIM);
         int w = this.font.width(sb.toString());
         switch (rel) {
-            case 0 -> g.drawString(this.font, sb.toString(), this.cx - w / 2, this.top + this.side + 4, color, false);
-            case 2 -> g.drawString(this.font, sb.toString(), this.cx - w / 2, this.top - 12, color, false);
-            case 1 -> g.drawString(this.font, sb.toString(), this.left - w - 2, this.cy - 4, color, false);
-            default -> g.drawString(this.font, sb.toString(), this.left + this.side + 4, this.cy - 4, color, false);
+            case 0 -> g.drawString(this.font, sb.toString(), this.cx - w / 2, this.top + this.side + 8, color, false);
+            case 2 -> g.drawString(this.font, sb.toString(), this.cx - w / 2, this.top - 15, color, false);
+            case 1 -> g.drawString(this.font, sb.toString(), this.left - w - 7, this.cy - 4, color, false);
+            default -> g.drawString(this.font, sb.toString(), this.left + this.side + 7, this.cy - 4, color, false);
         }
         // 当前在等这一家：在它那条带子内侧画一道亮边
         if (state != null && state.waitingSeat == s.index() && state.waitingSeat >= 0) {
@@ -296,7 +299,8 @@ public final class TableMapScreen extends Screen {
                     + (state.mode == Table.Mode.MONEY ? "真钱" : "只记分");
         }
         g.drawCenteredString(this.font, hint, this.width / 2, this.height - 12, DIM);
-        g.drawCenteredString(this.font, this.title, this.width / 2, this.top - 12, TEXT);
+        // 标题放在卡片左上角的外面一行 —— 和"上家"那个标签同一行，但一个靠左、一个居中，不会撞
+        g.drawString(this.font, this.title.getString(), this.left - 4, this.top - 15, TEXT, false);
     }
 
     private static String turnText(ClientboundSeatState state) {

@@ -199,8 +199,16 @@ public final class DevGuiShot {
             }
             case 8 -> {
                 shot(mc, "gui-5-seat");
-                mc.setScreen(null);
+                // 结算面板：这一局还没打完，所以只会画"还没有结算数据"那一支 ——
+                // 但足以验它的卡片尺寸/标题/按钮布局不崩、不溢出。
+                mc.setScreen(new TableSettlementScreen(table));
                 step = 9;
+                waitUntil = tick + 4;
+            }
+            case 9 -> {
+                shot(mc, "gui-6-settlement");
+                mc.setScreen(null);
+                step = 10;
                 waitUntil = tick + 4;
             }
             default -> {

@@ -170,7 +170,10 @@ public final class GenUiTextures {
         int[] r = UiAtlas.icon(id);
         Graphics2D c = (Graphics2D) g.create();
         c.translate(r[0], r[1]);
-        c.setColor(new Color(UiTheme.IVORY, true));
+        // 注意：new Color(int, true) 把这个 int 当 **ARGB** 解析，高字节是 alpha。
+        // UiTheme 里的颜色是 0xRRGGBB（高字节 0），直接传进去会变成"全透明"——
+        // 第一版就是这样：图集生成成功、零报错、图标位置一片空。必须补上不透明的 alpha。
+        c.setColor(new Color(UiTheme.IVORY | 0xFF000000, true));
         painter.paint(c);
         c.dispose();
     }
@@ -193,7 +196,7 @@ public final class GenUiTextures {
     /** 一张牌：竖着的圆角矩形 + 一条横纹。 */
     private static void iconTile(Graphics2D g) {
         g.fill(new RoundRectangle2D.Double(5.0, 1.5, 6, 13, 1.6, 1.6));
-        g.setColor(new Color(UiTheme.INK, true));
+        g.setColor(new Color(UiTheme.INK | 0xFF000000, true));
         g.fill(new RoundRectangle2D.Double(6.6, 3.6, 2.8, 2.8, 1.0, 1.0));
         g.fill(new RoundRectangle2D.Double(6.6, 8.4, 2.8, 2.8, 1.0, 1.0));
     }
@@ -202,7 +205,7 @@ public final class GenUiTextures {
     private static void iconWallet(Graphics2D g) {
         g.fill(new Ellipse2D.Double(2.5, 5.5, 11, 9.5));
         g.fill(new RoundRectangle2D.Double(6.0, 2.0, 4, 4.5, 2, 2));
-        g.setColor(new Color(UiTheme.INK, true));
+        g.setColor(new Color(UiTheme.INK | 0xFF000000, true));
         g.fill(new RoundRectangle2D.Double(5.6, 7.6, 4.8, 1.6, 0.8, 0.8));
     }
 

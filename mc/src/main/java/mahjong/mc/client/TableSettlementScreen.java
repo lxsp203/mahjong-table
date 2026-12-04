@@ -12,24 +12,33 @@ import mahjong.core.Tile;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.block.TableBlockEntity;
+import mahjong.mc.client.ui.UiButton;
+import mahjong.mc.client.ui.UiKit;
+import mahjong.mc.layout.UiTheme;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.net.ServerboundAction;
 import mahjong.mc.wire.PublicTable;
 
 /**
- * D4：**结算面板**。
+ * D4：<b>结算面板</b> —— A3 之后换成了国风卡片。
  *
- * <p>以前一局打完只有聊天栏一行字："谁胡的、多少倍、收付多少"。倍数怎么来的（碰碰胡 ×2、
- * 清一色 ×4…）、谁付谁收、自己余额变成多少，全要玩家自己算。这个面板把
- * {@link PublicTable.Settlement} 摊开：标题一行，四家一张表，下面是番种明细和截断说明。</p>
+ * <p>一局打完自动摊开：谁胡的、什么牌、几倍、番种明细、四家「收 / 付 / 净」、
+ * 自己的余额、截断说明，加一颗「确认下一局」。数据仍然走公开视图的 NBT（没新开包）。</p>
  *
- * <p><b>数据来源</b>：公开视图（方块实体 NBT）里的结算块 + 本人的状态包（确认没确认、托管多少）。
- * 别人的<b>钱包余额</b>不在公开视图里，所以这里只显示"收 / 付 / 净"，只有自己那行显示余额。</p>
- *
- * <p>局末自动弹一次（见 {@link ClientEvents}），也可以按 {@code M} 重新打开。</p>
+ * <p>别人的<b>钱包余额</b>不在公开视图里，所以这里只显示"收 / 付 / 净"，只有自己那行显示托管。</p>
  */
 public final class TableSettlementScreen extends Screen {
+
+    private static final int CARD_W = 344;
+    /**
+     * 卡片高度。
+     *
+     * <p>不能太贪：GUI 缩放到 2 时窗口只有 240 逻辑像素高，218 的卡片会压到物品栏
+     * （实机截图确认过）。192 刚好在物品栏上方留出缝。</p>
+     */
+    private static final int CARD_H = 192;
+    private static final int PAD = 14;
 
     private final BlockPos table;
 
@@ -37,10 +46,8 @@ public final class TableSettlementScreen extends Screen {
     private PublicTable.Settlement settlement;
     private ClientboundSeatState state;
 
-    private int panelLeft;
-    private int panelTop;
-    private int panelRight;
-    private int panelBottom;
+    private int cardLeft;
+    private int cardTop;
     /** 上一次建按钮时的状态版本：状态包晚到几拍，到了要重建按钮（否则"确认"永远不出现）。 */
     private int lastStateVersion = -1;
 
@@ -56,22 +63,22 @@ public final class TableSettlementScreen extends Screen {
         state = ClientSeatStates.get(table);
         lastStateVersion = ClientSeatStates.version();
 
-        int w = 336;
-        int h = 214;
-        panelLeft = (width - w) / 2;
-        panelTop = (height - h) / 2;
-        panelRight = panelLeft + w;
-        panelBottom = panelTop + h;
+        cardLeft = (this.width - CARD_W) / 2;
+        cardTop = (this.height - CARD_H) / 2;
 
-        int center = (panelLeft + panelRight) / 2;
+        int y = cardTop + CARD_H - 26;
         if (needsConfirm()) {
-            addRenderableWidget(Button.builder(Component.literal("确认下一局"), b -> {
-                ServerboundAction.send(table, ServerboundAction.INTENT_CONFIRM, null, -1);
-                onClose();
-            }).bounds(center - 106, panelBottom - 28, 100, 20).build());
+            addRenderableWidget(UiButton.of(cardLeft + PAD, y, 100, 18,
+                    Component.literal("确认下一局"), b -> {
+                        ServerboundAction.send(table, ServerboundAction.INTENT_CONFIRM, null, -1);
+                        onClose();
+                    }));
+            addRenderableWidget(UiButton.of(cardLeft + CARD_W - PAD - 100, y, 100, 18,
+                    Component.literal("关闭"), b -> onClose()));
+        } else {
+            addRenderableWidget(UiButton.of(cardLeft + (CARD_W - 100) / 2, y, 100, 18,
+                    Component.literal("关闭"), b -> onClose()));
         }
-        addRenderableWidget(Button.builder(Component.literal("关闭"), b -> onClose())
-                .bounds(center + 6, panelBottom - 28, 100, 20).build());
     }
 
     /**
@@ -98,68 +105,74 @@ public final class TableSettlementScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
-        g.fill(panelLeft, panelTop, panelRight, panelBottom, 0xE0141414);
-        g.fill(panelLeft, panelTop, panelRight, panelTop + 1, 0x60FFFFFF);
+        this.renderBackground(g);
+        UiKit.panel(g, cardLeft, cardTop, CARD_W, CARD_H);
 
-        int x = panelLeft + 14;
-        int y = panelTop + 10;
-        g.drawString(font, title(), x, y, 0xFFFFFF80, false);
-        y += 16;
+        int cx = cardLeft + CARD_W / 2;
+        int x = cardLeft + PAD;
+        int y = cardTop + 8;
+
+        UiKit.title(g, this.font, title(), cx, y, CARD_W - 2 * PAD);
+        y += this.font.lineHeight + 8;
 
         if (settlement == null) {
-            g.drawString(font, "这一局还没结束（没有结算数据）", x, y, 0xFFAAAAAA, false);
+            UiKit.label(g, this.font, "这一局还没结束（没有结算数据）", x, y + 6, UiTheme.TEXT_DIM);
             super.render(g, mouseX, mouseY, partialTick);
             return;
         }
 
         // 真钱桌流局时 settlement() 是空的（账本被 voidHand 丢掉），这时不能按"得分"显示 ——
         // 以状态包里的模式为准，缺了才退回结算自己的标记。
-        boolean money = settlement.money()
-                || (state != null && state.mode == Table.Mode.MONEY);
+        boolean money = settlement.money() || (state != null && state.mode == Table.Mode.MONEY);
+
+        // 表头
+        int cSeat = x;
+        int cName = x + 26;
+        int cA = x + 130;
+        int cB = x + 180;
+        int cC = x + 230;
+        int dim = UiTheme.TEXT_DIM;
+        UiKit.label(g, this.font, "座位", cSeat, y, dim);
+        UiKit.label(g, this.font, "名字", cName, y, dim);
         if (money) {
-            g.drawString(font, "座位", x, y, 0xFFB0B0B0, false);
-            g.drawString(font, "名字", x + 34, y, 0xFFB0B0B0, false);
-            g.drawString(font, "收", x + 150, y, 0xFFB0B0B0, false);
-            g.drawString(font, "付", x + 200, y, 0xFFB0B0B0, false);
-            g.drawString(font, "净", x + 250, y, 0xFFB0B0B0, false);
+            UiKit.label(g, this.font, "收", cA, y, dim);
+            UiKit.label(g, this.font, "付", cB, y, dim);
+            UiKit.label(g, this.font, "净", cC, y, dim);
         } else {
-            g.drawString(font, "座位", x, y, 0xFFB0B0B0, false);
-            g.drawString(font, "名字", x + 34, y, 0xFFB0B0B0, false);
-            g.drawString(font, "本局得分", x + 150, y, 0xFFB0B0B0, false);
+            UiKit.label(g, this.font, "本局得分", cA, y, dim);
         }
-        y += 12;
-        g.fill(panelLeft + 12, y, panelRight - 12, y + 1, 0x30FFFFFF);
+        y += 11;
+        UiKit.divider(g, x, y, CARD_W - 2 * PAD);
         y += 4;
 
         for (Seat s : Seat.values()) {
             int i = s.index();
             boolean mine = state != null && state.seat == i;
-            int color = mine ? 0xFFFFE080 : 0xFFE0E0E0;
-            String who = (mine ? "▶ " : "  ") + s.label();
-            g.drawString(font, who, x, y, color, false);
-            g.drawString(font, clamp(settlement.names()[i], 10), x + 34, y,
-                    settlement.winner() == i ? 0xFF80FF80 : color, false);
+            int color = mine ? UiTheme.TEXT_GOLD : UiTheme.TEXT_BODY;
+            UiKit.label(g, this.font, (mine ? "▶ " : "  ") + s.label(), cSeat, y, color);
+            UiKit.label(g, this.font, clamp(settlement.names()[i], 9), cName, y,
+                    settlement.winner() == i ? UiTheme.TEXT_GOOD : color);
             if (money) {
                 String received = settlement.received()[i] == 0 ? "—" : "+" + settlement.received()[i];
                 String paid = settlement.paid()[i] == 0 ? "—" : "-" + settlement.paid()[i];
                 int net = settlement.net(i);
                 String netText = net == 0 ? "0" : (net > 0 ? "+" + net : String.valueOf(net));
-                int netColor = net > 0 ? 0xFF80FF80 : (net < 0 ? 0xFFFF8080 : color);
-                g.drawString(font, received, x + 150, y, color, false);
-                g.drawString(font, paid, x + 200, y, color, false);
-                g.drawString(font, netText, x + 250, y, netColor, false);
+                int netColor = net > 0 ? UiTheme.TEXT_GOOD : (net < 0 ? UiTheme.TEXT_BAD : color);
+                UiKit.label(g, this.font, received, cA, y, color);
+                UiKit.label(g, this.font, paid, cB, y, color);
+                UiKit.label(g, this.font, netText, cC, y, netColor);
             } else {
                 int score = settlement.scores()[i];
-                g.drawString(font, score == 0 ? "—" : "+" + score, x + 150, y,
-                        score > 0 ? 0xFF80FF80 : color, false);
+                UiKit.label(g, this.font, score == 0 ? "—" : "+" + score, cA, y,
+                        score > 0 ? UiTheme.TEXT_GOOD : color);
             }
-            y += 13;
+            y += 12;
         }
 
-        y += 4;
+        y += 3;
         if (settlement.parts().length > 0) {
-            g.drawString(font, "倍数明细：" + String.join(" · ", settlement.parts()),
-                    x, y, 0xFFA0D0FF, false);
+            UiKit.label(g, this.font, "倍数明细：" + String.join(" · ", settlement.parts()),
+                    x, y, UiTheme.TEXT_GOLD);
             y += 12;
         }
         if (money && settlement.owed().length == 4) {
@@ -170,17 +183,17 @@ public final class TableSettlementScreen extends Screen {
                 }
             }
             if (truncated) {
-                g.drawString(font, "有人的应付被余额截断（见下方说明）", x, y, 0xFFFFA0A0, false);
+                UiKit.label(g, this.font, "有人的应付被余额截断（见下方说明）", x, y, UiTheme.TEXT_BAD);
                 y += 12;
             }
         }
         if (settlement.notes().length > 0) {
             for (String note : settlement.notes()) {
-                if (y > panelBottom - 52) {
+                if (y > cardTop + CARD_H - 48) {
                     break;
                 }
-                g.drawString(font, "· " + clamp(note, 44), x, y, 0xFFB0B0B0, false);
-                y += 11;
+                UiKit.label(g, this.font, "· " + clamp(note, 42), x, y, UiTheme.TEXT_DIM);
+                y += UiTheme.LINE_H;
             }
         }
 
@@ -189,8 +202,9 @@ public final class TableSettlementScreen extends Screen {
             String mine = money
                     ? "你（" + Seat.of(state.seat).label() + "）：托管 " + state.escrow + " 钻"
                     : "你（" + Seat.of(state.seat).label() + "）：记分桌";
-            g.drawString(font, mine, x, panelBottom - 44, 0xFFFFE080, false);
+            UiKit.label(g, this.font, mine, x, cardTop + CARD_H - 42, UiTheme.TEXT_GOLD);
         }
+
         super.render(g, mouseX, mouseY, partialTick);
     }
 
@@ -199,8 +213,6 @@ public final class TableSettlementScreen extends Screen {
         return false;
     }
 
-    // ------------------------------------------------------------------
-    // 文本
     // ------------------------------------------------------------------
 
     private String title() {
