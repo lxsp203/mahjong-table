@@ -10,7 +10,8 @@
 > 声明寻路 `BLOCKED`，修掉"卡桌角"。专用服务端 `.mob-test` / `.mob-test-cross` /
 > `.mob-restore-test` 全 PASS；自检 **4230**；`gradlew build` → `mahjong-0.5.26.jar`。
 > **同时修 E1**：`TableStore` 按 `Table.version()` 标脏，真实 `mahjong_tables.dat` 现在会写座位/局号/钱包。
-> **TLM 1.5.3 的 dev mixin 与 Forge 47.4.20 userdev 不兼容，女仆自动化只到代码路径，需正式客户端点一次**。
+> **2026-12-04 晚补验**：正式客户端（Forge 47.4.22 + TLM 1.5.3）女仆「博丽灵梦」3/3 到座 +
+> 同世界重启 3/3；E1 正常写盘 4 座位 / hand=1 / phase=RUNNING；见 `docs/verify-2026-12-04.md`。
 >
 > **v0.5.25（2026-12-04）**：**B/C —— 玉石牌面 + 卡通鱼 + 牌桌细节**。新 `tools/TileArt.java`
 > 把 34 面画成青玉（渐变 / 石纹 / 抛光 / 凹刻，每张牌用 kind 做种子）；**条 = 竖着的卡通鱼**
@@ -96,8 +97,8 @@ mc/
 │   ├── game/                   ⭐ 单局状态机 + 多局层 + 驱动层
 │   │   ├── TableDriver.java       ⭐ 座位 / 计时 / 队列 / 退款事件（纯 Java，注入时钟）
 │   │   └── DealGate.java          开牌门（开局后压住人类动作）
-│   ├── test/                   ⭐ 五套自检（856 项，test-logic.bat 跑）
-│   │   └── TableDriverTest.java   驱动层 149 项（test-driver.bat 单独跑）
+│   ├── test/                   ⭐ 五套自检（898 项，test-logic.bat 跑）
+│   │   └── TableDriverTest.java   驱动层 191 项（test-driver.bat 单独跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
 │   │   ├── block/                  方块 + 方块实体（5×5 多块）
@@ -135,7 +136,7 @@ mc/
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── HandOrder.java       D6：理牌（三种显示顺序，摸牌位不动）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      150 项自检
+│   │       └── LayoutTest.java      159 项自检
 ├── src/main/resources/assets/mahjong/
 │   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
 │   ├── blockstates/ models/ lang/
@@ -147,10 +148,10 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 856 项，零 MC 依赖（故意不带 Forge classpath）
-test-driver.bat         :: 只跑驱动层 149 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 150 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 135 项
-test-layout.bat         :: 只有布局 150 项（test-link 已包含，单独跑更快）
+test-logic.bat          :: 逻辑层自检 898 项，零 MC 依赖（故意不带 Forge classpath）
+test-driver.bat         :: 只跑驱动层 191 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
+test-link.bat           :: 接缝自检：布局 159 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 135 项
+test-layout.bat         :: 只有布局 159 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
@@ -159,7 +160,7 @@ autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩�
 autotest-v.bat afk      :: V4：坐下不动 -> 40 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.18.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.26.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 

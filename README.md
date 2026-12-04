@@ -34,10 +34,14 @@ mc/src/main/java/mahjong/
   `-Dmahjong.mobSeats=off` 可关；`-Dmahjong.mobRadius=16` / `-Dmahjong.mobSpeed=0.6` 可调。
   专用服务端验收：`.mob-test` 南/西/北三村民 **3/3 到座**；`.mob-test-cross` 三村民全在东侧
   **绕桌 3/3 到座**；重启后 **3/3 重新绑定**（`mob-report.txt` / `mob-restore-report.txt`）。
-  女仆走同一条 `TamableAnimal` + `Mob.getNavigation()` 路径；本机 TLM 1.5.3 的 dev mixin
-  与 Forge 47.4.20 userdev 不兼容，自动化只验到村民，女仆需在正式客户端点一次。
+  女仆走同一条 `TamableAnimal` + `Mob.getNavigation()` 路径；2026-12-04 晚已在**正式客户端**
+  （Forge 47.4.22 + TLM 1.5.3）补验：女仆「博丽灵梦」+ 2 村民 **3/3 到座**，
+  同世界重启 **3/3 重新绑定**（`mc/docs/mob-report-2026-12-04-tlm.txt` /
+  `mob-restore-report-2026-12-04-tlm.txt`）。dev 环境的 dev mixin 不兼容只影响 userdev 自动化。
   **E1 写盘同时修了**：`TableStore` 按 `Table.version()` 标脏，真实 `mahjong_tables.dat` 现在
-  会写入座位 / 局号 / 钱包；自检 **4230**（逻辑 898 + 布局 159 + 接缝 3038 + 动画 135）。
+  会写入座位 / 局号 / 钱包；2026-12-04 晚补验：正常坐下 → 开局 → 停服后 **4 座位 / hand=1 /
+  phase=RUNNING**（`mc/docs/e1-write-report-2026-12-04.txt`）。自检 **4230**
+  （逻辑 898 + 布局 159 + 接缝 3038 + 动画 135）。
 
 - **玉石牌面 + 牌桌细节（v0.5.25，B/C）**：34 张牌面重画成**青玉** —— 左上亮 / 右下暗的玉
   渐变、三组正弦叠出的石纹（**每张牌用 kind 做种子**，34 张各不相同）、细脉、2px 倒角、
@@ -185,7 +189,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.25.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.26.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -245,8 +249,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 9 | **D 物品贴图 + tooltip**（施工单 D 组）：`GenItemTextures` 三个 16×16 像素图标 + `Tips` / `TableItem` / `DiceItem` + 中英文 tooltip（v0.5.22） | ✅ 4224 项；`gradlew build` |
 | 10 | **A 组收口**（v0.5.23）：HUD 换 `UiKit` + `UiButton.face`；N 页脚 / M 的 `—` / 结算卡宽；854×480、1280×720、最大化三档截图 | ✅ 4224 项；`docs/ui-v0523-*.png` |
 | 11 | **F 入座免伤**（v0.5.24）：`SeatProtection`（Attack/Hurt/KnockBack）+ `/kill`·虚空白名单 + 开关 | ✅ 真集成服务端 7 项 PASS（`run/protect-report.txt`） |
-| 12 | **G 女仆/村民入座**（v0.5.26）：`mc/mob/MobSeats` + `TableDriver.lobbyRemaining` + `TableBlock` 寻路 BLOCKED + 实体 NBT 标记 | ✅ 专用服务端 3/3 同侧、3/3 绕桌、重启 3/3；女仆 dev mixin 未跑 |
-| **v0.5.26** | 2026-12-04 | **G · 女仆/村民在筹备期最后 10 秒寻路入座**：新 `MobSeats`（女仆按注册名 `touhou_little_maid:maid` 识别，不引入 TLM 编译依赖；村民 `instanceof Villager`）；`TableDriver.lobbyRemaining`；到座后 `setNoAi` 定格 + 免伤 + 防推；真人顶座 / 拆桌 / 关桌释放；实体 `mahjong:seat` 标记 + `EntityJoinLevelEvent` 重启恢复；`TableBlock.getBlockPathType = BLOCKED` 修掉"卡桌角"；失败 15 秒放弃、被推 40 次释放。同时修 E1：`TableStore` 按 `Table.version` 标脏。真实专用服务端 `.mob-test`/`.mob-test-cross`/`.mob-restore-test` 全 PASS；自检 **4230**；`gradlew build` → `mahjong-0.5.26.jar`（1.80 MB）。**TLM 1.5.3 的 dev mixin 与 47.4.20 userdev 不兼容，女仆自动化只到代码路径，需正式客户端点一次** |
+| 12 | **G 女仆/村民入座**（v0.5.26）：`mc/mob/MobSeats` + `TableDriver.lobbyRemaining` + `TableBlock` 寻路 BLOCKED + 实体 NBT 标记 | ✅ 专用 3/3 同侧、3/3 绕桌、重启 3/3；**TLM 真机 3/3 + 重启 3/3** |
+| **v0.5.26** | 2026-12-04 | **G · 女仆/村民在筹备期最后 10 秒寻路入座**：新 `MobSeats`（女仆按注册名 `touhou_little_maid:maid` 识别，不引入 TLM 编译依赖；村民 `instanceof Villager`）；`TableDriver.lobbyRemaining`；到座后 `setNoAi` 定格 + 免伤 + 防推；真人顶座 / 拆桌 / 关桌释放；实体 `mahjong:seat` 标记 + `EntityJoinLevelEvent` 重启恢复；`TableBlock.getBlockPathType = BLOCKED` 修掉"卡桌角"；失败 15 秒放弃、被推 40 次释放。同时修 E1：`TableStore` 按 `Table.version` 标脏。真实专用服务端 `.mob-test`/`.mob-test-cross`/`.mob-restore-test` 全 PASS；自检 **4230**；`gradlew build` → `mahjong-0.5.26.jar`（1.80 MB）。**2026-12-04 晚补验：正式客户端 TLM 1.5.3 女仆 3/3 + 重启 3/3；E1 正常写盘 PASS（`mc/docs/verify-2026-12-04.md`）** |
 | **v0.5.25** | 2026-12-04 | **B/C · 玉石牌面 + 卡通鱼 + 牌桌细节**：新 `tools/TileArt.java`（青玉四层：渐变/石纹/抛光/凹刻，每张牌用 kind 做种子）；**条 = 竖着的卡通鱼**（圆头、大眼、咧嘴带牙、背鳍/胸鳍、分叉长尾），**排法完全按饼 `PIPS`**（3 斜、5 2-1-2、6 2×3、7 3-2-2、8 2-2-2-2、9 3×3）；7/8/9 饼半径按张数缩（7 3-2-2、8 2×4、9 3×3）；白=空框蓝边 88×128；牌背=玉璧方孔 + 双金框 + 四角镜像云纹（实测左右/上下翻折最大差 1/255）；牌侧浅玉倒角；骰子玉白 + 朱红点。牌桌：2px 格位线、牌河金框、三条金线、中央玉璧、四角如意云、可平铺深胡桃、拉丝金料；骰子 0.17 → 0.116 格。`TileArt.writeSheets` 出 `docs/tiles-faces.png` + `docs/tiles-24x33.png`；**B 之后必须再跑 `gen-ui-textures.bat`**；`preview-tiles` 台面顶从 atlas 采样；`gen-textures`/`preview-*`/`test-layout` 补 `-sourcepath`。自检 **4224** 不变；`gradlew build` → `mahjong-0.5.25.jar`（1.78 MB）；实机 `docs/ui-v0525-*.png`（320×240）。**牌侧 S6 只做到"贴图可平铺"，没改 UV；HUD 盖血条 / 聊天栏重叠仍在** |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·

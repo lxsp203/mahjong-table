@@ -1,0 +1,44 @@
+﻿E1 正常写盘验证（v0.5.26，2026-12-04）
+========================================
+场景：专用服务端 `.mob-test`（table 0,100,0；1 个 mock 真人 + 3 个 bot 座位；
+      筹备期 20 秒后开第 1 局；第 30 秒 server.halt(false) 正常停服）
+命令：cd D:\majiang\mc
+      .\gradlew.bat runServer -PrunDir=run-server --args="--nogui"
+文件：mc\run-server\world\data\mahjong_tables.dat
+      327 bytes，mtime 2026-12-04 20:52:51（run 结束后由 SavedData 正常写盘）
+
+解析结果（format 1）：
+  tables = 1
+  table x/y/z = 0/100/0
+  hand = 1
+  phase = 1  (Table.Phase.RUNNING；恢复时会转 SETTLING)
+  mode = 1   (Table.Mode.SCORE，1 mock + 3 bot)
+  locked = 1
+  dealer = 0 (EAST)
+  seats = 4
+    seat=0 id=-1001 human=1 wallet=100 score=0 confirmed=0 name='假人1' uuid=...
+    seat=1 id=-2    human=0 wallet=0   score=0 confirmed=0 name='人机南' uuid=None
+    seat=2 id=-3    human=0 wallet=0   score=0 confirmed=0 name='人机西' uuid=None
+    seat=3 id=-4    human=0 wallet=0   score=0 confirmed=0 name='人机北' uuid=None
+
+对照（修复前）：
+  mc\run\saves\shotworld\data\mahjong_tables.dat  mtime 2026-12-04 08:36:06
+  同样有 tables/table 字段，但 seats 为空 —— 坐下/开局的 version 变化没有触发 SavedData 写盘。
+  16:45 的 gui-shot 坐下后该文件也没有更新（mtime 仍是 08:36），mahjong_pending.dat 则正常更新。
+
+结论：v0.5.26 的 `ServerTables.onLevelTick` 按 `Table.version()` 标脏后，
+      正常“坐下 → 开局 → 停服”路径已把座位 / 局号 / 钱包写入 `mahjong_tables.dat`。
+      E1 正常写盘这一项，PASS。
+
+---
+
+## 干净可复核副本（2026-12-04 21:13:51）
+
+同一 `.mob-test` 场景在独立 `run-e1` 目录重跑，避免 `run-server` 世界随后被
+`.mob-restore-test` 覆盖成 `phase=SETTLING`：
+
+- 产物：`mc/run-e1/world/data/mahjong_tables.dat`（327 bytes，21:13:51）
+- 解析：tables=1，table 0/100/0，hand=1，phase=1（RUNNING），mode=1（SCORE），
+  locked=1，dealer=0，seats=4（seat0 human wallet=100，seat1–3 bot wallet=0）
+- `.dat` 本体已复制到：`mc/docs/mahjong_tables-e1-2026-12-04.dat`
+- 同次 `.mob-test` 报告：`spawned=3 bound=3 arrived=3`，RESULT PASS
