@@ -60,20 +60,18 @@ public final class TableScreen extends Screen {
         addRenderableWidget(sort);
 
         x += bw + gap;
-        addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("平面图"),
-                mahjong.mc.layout.UiAtlas.ICON_TILE, b -> {
-                    if (this.minecraft != null) {
-                        this.minecraft.setScreen(new TableMapScreen(this.table));
-                    }
-                }));
+        addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("平面图"), b -> {
+            if (this.minecraft != null) {
+                this.minecraft.setScreen(new TableMapScreen(this.table));
+            }
+        }));
 
         x += bw + gap;
-        addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("座位"),
-                mahjong.mc.layout.UiAtlas.ICON_SEAT, b -> {
-                    if (this.minecraft != null) {
-                        this.minecraft.setScreen(new TableSeatScreen(this.table));
-                    }
-                }));
+        addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("座位"), b -> {
+            if (this.minecraft != null) {
+                this.minecraft.setScreen(new TableSeatScreen(this.table));
+            }
+        }));
     }
 
     @Override

@@ -42,7 +42,16 @@ public final class UiButton extends Button {
         return new UiButton(x, y, w, h, text, -1, onPress);
     }
 
-    /** 带图标的按钮。 */
+    /**
+     * 带图标的按钮 —— <b>目前没有任何界面在用</b>（2026-12-04 去掉的）。
+     *
+     * <p>原因看图就明白：{@code GenUiTextures} 里的图标是 AWT 抗锯齿画的矢量图形，
+     * 缩到 16×16 就是一团糊边，和 Minecraft 的像素风格也不搭。用户实机看过之后直接要求去掉。</p>
+     *
+     * <p>接口和 {@code UiAtlas} 里的图标资源都留着：以后要重做成**像素画**（不做抗锯齿、
+     * 一像素一像素摆）再挂回来，改的是生成器里的 {@code iconSeat/iconDice/...} 那几个方法，
+     * 这一层的调用方式不用动。</p>
+     */
     public static UiButton icon(int x, int y, int w, int h, Component text, int iconId, OnPress onPress) {
         return new UiButton(x, y, w, h, text, iconId, onPress);
     }

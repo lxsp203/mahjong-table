@@ -65,17 +65,16 @@ public final class TableSeatScreen extends Screen {
             int n = state.canStart ? 3 : 2;
             int x = cardLeft + (CARD_W - (bw * n + gap * (n - 1))) / 2;
             if (state.canStart) {
-                addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("开始游戏"),
-                        UiAtlas.ICON_DICE, b -> {
-                            if (this.minecraft != null && this.minecraft.player != null) {
-                                this.minecraft.player.connection.sendCommand("mahjong start");
-                            }
-                            this.onClose();
-                        }));
+                addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("开始游戏"), b -> {
+                    if (this.minecraft != null && this.minecraft.player != null) {
+                        this.minecraft.player.connection.sendCommand("mahjong start");
+                    }
+                    this.onClose();
+                }));
                 x += bw + gap;
             }
-            addRenderableWidget(UiButton.icon(x, y, bw, 18,
-                    Component.literal(leaveLabel(state)), UiAtlas.ICON_SEAT, b -> {
+            addRenderableWidget(UiButton.of(x, y, bw, 18,
+                    Component.literal(leaveLabel(state)), b -> {
                         if (state.tablePhase == Table.Phase.RUNNING && !confirming) {
                             confirming = true;
                             ((UiButton) b).relabel(leaveLabel(state));
@@ -88,7 +87,7 @@ public final class TableSeatScreen extends Screen {
             addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("关闭"), b -> this.onClose()));
         } else {
             int x = cardLeft + (CARD_W - (bw * 2 + gap)) / 2;
-            addRenderableWidget(UiButton.icon(x, y, bw, 18, Component.literal("入座"), UiAtlas.ICON_SEAT, b -> {
+            addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("入座"), b -> {
                 ServerboundAction.send(table, ServerboundAction.INTENT_SIT, null, -1);
                 this.onClose();
             }));
