@@ -76,6 +76,15 @@ public final class DevGuiShot {
     private static final int FIND_TABLE_BY = 200;
     /** 等"轮到你"最多等这么多 tick（筹备期 20 秒 + 发牌门约 3 秒，留一倍余量）。 */
     private static final int WAIT_INPUT_BY = 1400;
+    /**
+     * 等一局自然打完最多等这么多 tick（约 3 分钟）。
+     *
+     * <p>只有同时放了 {@code .autoplay-dev} 才会走到这一步 —— 那时 AI 替玩家打完整局，
+     * 结算面板才会带真数据弹出来。</p>
+     */
+    private static final int WAIT_HAND_END_BY = 6000;
+    /** 存在时：AI 代打，可以拍到"有数据的结算面板"。 */
+    private static final Path AUTOPLAY_FLAG = Path.of(".autoplay-dev");
 
     private DevGuiShot() {
     }
@@ -208,7 +217,26 @@ public final class DevGuiShot {
             case 9 -> {
                 shot(mc, "gui-6-settlement");
                 mc.setScreen(null);
-                step = 10;
+                // 如果同时放了 .autoplay-dev，AI 会替玩家把这一局打完，结算面板（带真数据）
+                // 会在 1.5 秒后自己弹出来 —— 那才是真正要验的那一支。不然只拍到空态。
+                step = Files.exists(AUTOPLAY_FLAG) ? 10 : 12;
+                waitUntil = tick + 4;
+            }
+            case 10 -> {
+                // 等一局自然结束（4 个 AI 打完大约 60–90 秒，给足余量）
+                if (mc.screen instanceof TableSettlementScreen) {
+                    step = 11;
+                    waitUntil = tick + 4;
+                    return;
+                }
+                if (tick > WAIT_HAND_END_BY) {
+                    MahjongMod.LOG.info("[mahjong] gui-shot：等不到结算面板（tick {}），收工", tick);
+                    step = 12;
+                }
+            }
+            case 11 -> {
+                shot(mc, "gui-7-settlement-data");
+                step = 12;
                 waitUntil = tick + 4;
             }
             default -> {
