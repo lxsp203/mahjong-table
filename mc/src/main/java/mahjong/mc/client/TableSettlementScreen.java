@@ -30,7 +30,8 @@ import mahjong.mc.wire.PublicTable;
  */
 public final class TableSettlementScreen extends Screen {
 
-    private static final int CARD_W = 344;
+    /** 卡片的最大宽度；实际宽度会按窗口收窄（见 {@link #init()}）。 */
+    private static final int CARD_MAX_W = 344;
     /**
      * 卡片高度。
      *
@@ -48,6 +49,14 @@ public final class TableSettlementScreen extends Screen {
 
     private int cardLeft;
     private int cardTop;
+    /**
+     * 这一帧的卡片宽度。
+     *
+     * <p>以前写死 344：GUI 逻辑宽 < 344 时（例如 640×480 窗口、scale 2 → 320 逻辑像素）
+     * 卡片会左右各被裁掉 12px，按钮和"收/付/净"一起露在屏幕外。现在按窗口收窄，
+     * 列宽本来就是从卡片左边算的，所以 304 宽也放得下。</p>
+     */
+    private int cardW;
     /** 上一次建按钮时的状态版本：状态包晚到几拍，到了要重建按钮（否则"确认"永远不出现）。 */
     private int lastStateVersion = -1;
 
@@ -63,7 +72,8 @@ public final class TableSettlementScreen extends Screen {
         state = ClientSeatStates.get(table);
         lastStateVersion = ClientSeatStates.version();
 
-        cardLeft = (this.width - CARD_W) / 2;
+        cardW = Math.min(CARD_MAX_W, this.width - 16);
+        cardLeft = (this.width - cardW) / 2;
         cardTop = (this.height - CARD_H) / 2;
 
         int y = cardTop + CARD_H - 26;
@@ -73,10 +83,10 @@ public final class TableSettlementScreen extends Screen {
                         ServerboundAction.send(table, ServerboundAction.INTENT_CONFIRM, null, -1);
                         onClose();
                     }));
-            addRenderableWidget(UiButton.of(cardLeft + CARD_W - PAD - 100, y, 100, 18,
+            addRenderableWidget(UiButton.of(cardLeft + cardW - PAD - 100, y, 100, 18,
                     Component.literal("关闭"), b -> onClose()));
         } else {
-            addRenderableWidget(UiButton.of(cardLeft + (CARD_W - 100) / 2, y, 100, 18,
+            addRenderableWidget(UiButton.of(cardLeft + (cardW - 100) / 2, y, 100, 18,
                     Component.literal("关闭"), b -> onClose()));
         }
     }
@@ -106,13 +116,13 @@ public final class TableSettlementScreen extends Screen {
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         this.renderBackground(g);
-        UiKit.panel(g, cardLeft, cardTop, CARD_W, CARD_H);
+        UiKit.panel(g, cardLeft, cardTop, cardW, CARD_H);
 
-        int cx = cardLeft + CARD_W / 2;
+        int cx = cardLeft + cardW / 2;
         int x = cardLeft + PAD;
         int y = cardTop + 8;
 
-        UiKit.title(g, this.font, title(), cx, y, CARD_W - 2 * PAD);
+        UiKit.title(g, this.font, title(), cx, y, cardW - 2 * PAD);
         y += this.font.lineHeight + 8;
 
         if (settlement == null) {
@@ -142,7 +152,7 @@ public final class TableSettlementScreen extends Screen {
             UiKit.label(g, this.font, "本局得分", cA, y, dim);
         }
         y += 11;
-        UiKit.divider(g, x, y, CARD_W - 2 * PAD);
+        UiKit.divider(g, x, y, cardW - 2 * PAD);
         y += 4;
 
         for (Seat s : Seat.values()) {

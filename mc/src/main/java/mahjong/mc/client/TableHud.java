@@ -19,6 +19,10 @@ import mahjong.core.Tile;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.client.ui.UiButton;
+import mahjong.mc.client.ui.UiKit;
+import mahjong.mc.layout.UiAtlas;
+import mahjong.mc.layout.UiTheme;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
@@ -28,6 +32,10 @@ import mahjong.mc.net.ClientboundSeatState;
  *
  * <p>它只负责"看得见"；Minecraft 没开 Screen 时鼠标是锁住的，所以真正可点的
  * 那一层是 {@link TableInputScreen}——轮到你时自动弹出、带光标，点完自动收起。</p>
+ *
+ * <p><b>A 组收尾之后它也是 UiKit 的一套</b>：面板走 {@link UiKit#panel}，动作按钮走
+ * {@link UiButton#face}（和输入层同一张九宫格底）。HUD 不是 Screen，用不了 widget，
+ * 所以这里只画"长得一样"，点击仍由输入层负责。</p>
  */
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class TableHud {
@@ -59,7 +67,7 @@ public final class TableHud {
 
         if (state.presenting) {
             // 发牌动画还没放完：只提示，不显示可点的手牌/动作
-            g.drawCenteredString(font, "发牌中…", sw / 2, sh - 40, 0xFFFFFF80);
+            g.drawCenteredString(font, "发牌中…", sw / 2, sh - 40, UiTheme.TEXT_GOLD);
             return;
         }
 
@@ -93,26 +101,26 @@ public final class TableHud {
         }
         int actionX = (sw - actionW) / 2;
 
-        int panelTop = actionCount > 0 ? actionY - 16 : handY - 16;
+        // A 组收尾：面板和输入层用同一张九宫格（4px 边框），所以四周留 6px 内边距，
+        // 牌和按钮都不压在描边上；底边只留 4px，保证不碰到物品栏。
+        int panelTop = actionCount > 0 ? actionY - 20 : handY - 20;
         int panelBottom = handY + handH + 4;
-        int panelLeft = Math.min(handX, actionX) - 4;
-        int panelRight = Math.max(handX + handW, actionX + actionW) + 4;
-        g.fill(panelLeft, panelTop, panelRight, panelBottom, 0x70000000);
-        g.fill(panelLeft, panelTop, panelRight, panelTop + 1, 0x40FFFFFF);
-        g.fill(panelLeft, panelBottom - 1, panelRight, panelBottom, 0x40000000);
+        int panelLeft = Math.min(handX, actionX) - 6;
+        int panelRight = Math.max(handX + handW, actionX + actionW) + 6;
+        UiKit.panel(g, panelLeft, panelTop, panelRight - panelLeft, panelBottom - panelTop);
 
         String status = statusText(state);
         if (!status.isEmpty()) {
-            g.drawCenteredString(font, status, sw / 2, panelTop + 1, 0xFFFFFF80);
+            g.drawCenteredString(font, status, sw / 2, panelTop + 4, UiTheme.TEXT_GOLD);
         }
 
         int x = actionX;
         for (GameState.Option o : actions) {
-            drawButton(g, font, x, actionY, aw, actionH, actionLabel(o), true);
+            UiButton.face(g, x, actionY, aw, actionH, actionLabel(o), UiAtlas.BTN_NORMAL);
             x += aw + agap;
         }
         if (confirm) {
-            drawButton(g, font, x, actionY, aw, actionH, "确认下一局", true);
+            UiButton.face(g, x, actionY, aw, actionH, "确认下一局", UiAtlas.BTN_NORMAL);
         }
 
         boolean canDiscard = state.gamePhase == GameState.Phase.SELF_ACTION
@@ -131,19 +139,6 @@ public final class TableHud {
     }
 
     // ------------------------------------------------------------------
-
-    private static void drawButton(GuiGraphics g, Font font, int x, int y, int w, int h,
-                                   String text, boolean active) {
-        int base = active ? 0xCC5A5A5A : 0x80303030;
-        int edge = active ? 0x80FFFFFF : 0x40FFFFFF;
-        g.fill(x, y, x + w, y + h, base);
-        g.fill(x, y, x + w, y + 1, edge);
-        g.fill(x, y, x + 1, y + h, edge);
-        g.fill(x, y + h - 1, x + w, y + h, 0x90000000);
-        g.fill(x + w - 1, y, x + w, y + h, 0x90000000);
-        g.drawCenteredString(font, text, x + w / 2, y + (h - 8) / 2,
-                active ? 0xFFFFFFFF : 0xFF808080);
-    }
 
     private static String actionLabel(GameState.Option o) {
         return switch (o.type) {

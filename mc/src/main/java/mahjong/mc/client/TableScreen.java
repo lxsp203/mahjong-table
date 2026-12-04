@@ -154,6 +154,6 @@ public final class TableScreen extends Screen {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
             return "等 " + Seat.of(state.waitingSeat).label() + " 家 " + what;
         }
-        return "—";
+        return "牌局进行中";
     }
 }

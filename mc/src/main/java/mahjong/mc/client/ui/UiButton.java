@@ -90,4 +90,21 @@ public final class UiButton extends Button {
         setMessage(Component.literal(text));
         return this;
     }
+
+    /**
+     * 只画"按钮底 + 居中文案"的静态版本 —— 给 {@code TableHud} 用。
+     *
+     * <p>HUD 不是 {@code Screen}，挂不了 widget，但它上面那些动作按钮必须和输入层里的
+     * 按钮长得一模一样，否则"看得见的"和"点得到的"就成了两套皮。这里把底和字的画法
+     * 抽出来，HUD 直接按状态调用。</p>
+     *
+     * @param state {@link UiAtlas#BTN_NORMAL}（可点）或 {@link UiAtlas#BTN_DISABLED}（灰）
+     */
+    public static void face(GuiGraphics g, int x, int y, int w, int h, String text, int state) {
+        UiKit.nineSlice(g, x, y, w, h, UiAtlas.button(state));
+        var font = UiKit.font();
+        int color = state == UiAtlas.BTN_DISABLED ? UiTheme.TEXT_DIM : UiTheme.TEXT_BODY;
+        g.drawString(font, text, x + (w - font.width(text)) / 2,
+                y + (h - font.lineHeight) / 2 + 1, color, false);
+    }
 }

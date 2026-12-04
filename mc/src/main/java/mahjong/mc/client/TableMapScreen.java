@@ -292,14 +292,24 @@ public final class TableMapScreen extends Screen {
         g.drawCenteredString(this.font, turn, this.cx, y, HILITE);
     }
 
+    /**
+     * 页脚：<b>放到卡片上方的右侧</b>，不再钉在窗口底部。
+     *
+     * <p>以前固定画在 {@code height - 12}，GUI 缩放到 2 时窗口只有 240 逻辑像素高，
+     * 这一行正好压在物品栏上（截图里能看到）。现在和标题同一行：标题在卡片左上角外，
+     * 页脚右对齐到窗口右边 —— 两段都在卡片上方，永远不会碰到物品栏。</p>
+     *
+     * <p>文案也缩短了：模式（真钱/只记分）已经在 M / J 里，这里只留"Esc + 托管"，
+     * 免得 320 逻辑宽时和中间的方位字撞上。</p>
+     */
     private void drawFooter(GuiGraphics g, ClientboundSeatState state) {
         String hint = "Esc 关闭";
         if (state != null) {
-            hint += "   ·   托管 " + state.escrow + " 钻   ·   "
-                    + (state.mode == Table.Mode.MONEY ? "真钱" : "只记分");
+            hint += " · 托管 " + state.escrow + " 钻";
         }
-        g.drawCenteredString(this.font, hint, this.width / 2, this.height - 12, DIM);
-        // 标题放在卡片左上角的外面一行 —— 和"上家"那个标签同一行，但一个靠左、一个居中，不会撞
+        int w = this.font.width(hint);
+        g.drawString(this.font, hint, this.width - 8 - w, this.top - 15, DIM, false);
+        // 标题放在卡片左上角的外面一行 —— 和上方方位字同一个高度，但一个靠左、一个居中
         g.drawString(this.font, this.title.getString(), this.left - 4, this.top - 15, TEXT, false);
     }
 

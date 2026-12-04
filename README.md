@@ -24,7 +24,12 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.22）
+## 现在能做什么（v0.5.23）
+
+- **六屏一套皮（v0.5.23，A 组收口）**：HUD 也换成 `UiKit` 面板 + 同款按钮（HUD 不是
+  `Screen`，用不了 widget，所以抽了一个静态 `UiButton.face` 给它）；N 的页脚不再压物品栏、
+  M 在 AI 回合不再只剩一个 `—`、结算卡宽度按窗口收窄。三档截图：854×480（427×240）、
+  1280×720（640×360）、最大化（1080×667），见 `docs/ui-v0523-*.png`。
 
 - **物品图标 + tooltip（v0.5.22，D）**：麻将桌 / 钱包 / 骰子换成 **16×16 纯像素画**
   （`GenItemTextures` 直接往像素矩阵写颜色，不抗锯齿、不用字体；`gen-item-textures.bat`
@@ -33,13 +38,12 @@ mc/src/main/java/mahjong/
   另外修掉 E1 的一个老问题：局末从存档恢复时，33b 只踢**在线且未确认**的人，5 分钟恢复宽限
   不再被 30 秒的确认超时越过（`TableDriverTest [D16]`）。
 
-- **界面统一成国风卡片（v0.5.21，A1–A3）**：选牌 / M / N / J / 结算五块界面全部换成
+- **界面统一成国风卡片（v0.5.21，A1–A3）**：六块界面（HUD / 选牌 / M / N / J / 结算）全部换成
   同一套 **墨绿 + 象牙 + 金** 的九宫格卡片，手牌画成**真牌面**（32×44 小图，4 倍整数面积平均，
   比把 128×176 现缩清楚一档），按钮带图标、三态自绘。图集是**程序化生成**的
   （`gen-ui-textures.bat` → `ui.png` 256²），颜色和坐标只有一份（`UiTheme` / `UiAtlas`），
   生成器和界面读同一份数字。另外有 `run\.gui-shot` 自动截图钩子：放一个空文件就跑起来
   拍六屏给自己看，不用人肉进游戏。
-  > HUD 的手牌已是牌面，但**面板本身还是旧的半透明黑条**（A 组收尾待做）。
 
 - **聊天栏不再刷屏（v0.5.19，E）**：所有提示分成四个通道 —— **聊天栏只留命令回执和报错**，
   "轮到你 / 还剩 N 秒 / 还在发牌"走**物品栏上方的行动条**，入座 / 离桌 / 退款 / 排队 / 重连
@@ -149,7 +153,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.22.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.23.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -205,8 +209,9 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 5i | **E1 持久化**：`TableNbt`（座位/模式/庄家/局号/骰子/钱包）+ 恢复座位登记 + 恢复宽限（v0.5.4） | ✅ TableTest 198 / 驱动 149 / 自动验收 66 项 |
 | 6 | UI：D0/D1（HUD + 输入层 + `M` 详情）+ **D2 平面图（`N`）** + **D4 结算面板** + **D6 理牌（`R`）** + **D3 座位面板（`J`）** + **D5 座位视角锁** | ✅ |
 | 7 | **E · 聊天栏静音**（施工单第一条）：四通道 + `ClientboundNotice` + 自绘 toast/banner（v0.5.19） | ✅ 驱动 167 项；一局聊天栏 0 条 |
-| 8 | **A0–A3 美化**（施工单 A 组）：`UiTheme` / `UiAtlas` / 程序化 `ui.png` / `UiKit` / `UiButton`；五屏换皮（HUD 待换皮）+ `run\.gui-shot` 自动截图 | ✅ v0.5.21，4206 项，六张图 `docs/ui-v0521-*.png` |
+| 8 | **A0–A3 美化**（施工单 A 组）：`UiTheme` / `UiAtlas` / 程序化 `ui.png` / `UiKit` / `UiButton`；五屏换皮（HUD 在 v0.5.23 补）+ `run\.gui-shot` 自动截图 | ✅ v0.5.21，4206 项，六张图 `docs/ui-v0521-*.png` |
 | 9 | **D 物品贴图 + tooltip**（施工单 D 组）：`GenItemTextures` 三个 16×16 像素图标 + `Tips` / `TableItem` / `DiceItem` + 中英文 tooltip（v0.5.22） | ✅ 4224 项；`gradlew build` |
+| 10 | **A 组收口**（v0.5.23）：HUD 换 `UiKit` + `UiButton.face`；N 页脚 / M 的 `—` / 结算卡宽；854×480、1280×720、最大化三档截图 | ✅ 4224 项；`docs/ui-v0523-*.png` |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
 > 区块 = 局中强制加载（§11.2，Q21）· 门槛 = 统一「不足 4」（§14 · 52b，Q22）·
@@ -227,6 +232,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.23** | 2026-12-04 | **A 组收口 —— 六屏一套皮**：`TableHud` 换成 `UiKit.panel` + 新静态 `UiButton.face`（HUD 不是 `Screen`，挂不了 widget）；N 页脚从屏幕底挪到卡片上方（240 逻辑时不再压物品栏）、M 在 AI 回合显示"牌局进行中"而不是一个 `—`、结算卡宽度 `min(344, 窗口-16)`。**三档截图**：854×480（427×240，7 张）、1280×720（640×360）、最大化（1080×667），`docs/ui-v0523-*.png`。另新增 `run\.item-shot` 钩子（`DevItemShot` + `ItemShowcaseScreen`）：塞三个物品 → 拍 tooltip（中英文两套）与手持；**手持偏大且右边缘被裁**（全出血图标 + 默认 transform，试过 `display` 缩放会把物品移出画面，已回退）——记为已知。自检 **4224**；`gradlew build` → `mahjong-0.5.23.jar`。**真钱桌结算三列仍未验** |
 | **v0.5.22** | 2026-12-04 | **D · 物品贴图 + tooltip**：麻将桌 / 钱包 / 骰子换成 **16×16 纯像素画**（新 `tools/GenItemTextures` 直接写像素矩阵，不抗锯齿；`gen-item-textures.bat` 重生成；预览 `docs/items-preview.png`），旧的 64×64 `block/table_icon.png` 删除；`TableItem` / `DiceItem` / `WalletItem` 挂 tooltip（常显一句 + Shift 展开，中英文各 7 个 lang 键）。**同时修**：局末从存档恢复成 `SETTLING` 时，33b 只踢**在线且未确认**的人，5 分钟恢复宽限不再被 30 秒越过（`[D16]`，驱动 167 → 185）。自检 **4224**；`gradlew build` → `mahjong-0.5.22.jar`。**物品栏/手持/tooltip 的实机截图仍未拍** |
 | **v0.5.21** | 2026-12-04 | **A3 · 六屏统一换皮**：M / N / J / 结算 全部改成 `UiKit` 卡片 —— 六屏再没有一个自己写 `g.fill` + 硬编码颜色。M 的手牌改成**牌面**（14 张写成文字会顶出面板）；N 改成"卡片正好框住地图"，`东南西北` 留在框外；结算卡片 218 → 192（240 的 GUI 上原来压住物品栏）。**截图抓出**：`GenUiTextures` 里 `new Color(0xRRGGBB, true)` 被当 ARGB 解析 → alpha=0 → **六个图标全透明**（图集生成成功、零报错），补 `| 0xFF000000` 修好。自检 **4206**；`gradlew build` → `mahjong-0.5.21.jar`；六张图 `docs/ui-v0521-*.png` |
 | **v0.5.20** | 2026-12-04 | **A0 自动截图 + 截图抓出三个真问题**：新 `client/DevGuiShot`（`run\.gui-shot` → 自动坐到你**现有的**桌子、拍 HUD/选牌/M/N/J 五屏、自己退出；**绝不 `buildScene`**，不会铲掉玩家的桌子）。第一版拍到的是错的 —— `Screenshot.grab` 读**上一帧** framebuffer，`setScreen` 同一 tick 调用拿到的是"还没有这个界面"的帧，改成等 3 tick。修：toast 太长（按屏宽 46% 省略号截断 + 缩短两条文案）；toast 盖住 M 界面的按钮（有界面时不画、**冻结寿命**不丢）；**「轮到你」说了两遍**（HUD 一行 + 原版行动条一行，位置还插进面板中间 → 驱动层不再发那两条，`[D15]` 改成反向断言）。自检 **4206**；`mahjong-0.5.20.jar` |
