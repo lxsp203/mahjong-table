@@ -393,7 +393,7 @@ public final class ServerTables {
                 if (player != null) {
                     SEATED_PLAYERS.put(s.player(), player);
                     // C1 §6.6：坐下就钉在座位上；开始/离开都在 J 座位面板的 GUI 按钮里
-                    toast(player, "已坐下（打牌期间不能走动）：按 J 或潜行右键打开座位面板（开始 / 离开）");
+                    toast(player, "已坐下 · J 或潜行右键打开座位面板");
                 }
                 pending.set(s.player(), s.amount());
                 MahjongMod.LOG.info("[mahjong] {} 入座 {}，托管 {} 钻（{} 人）",

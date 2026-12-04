@@ -40,7 +40,18 @@ public final class UiNotice {
     private static final long FADE_IN_MS = 150;
     private static final long FADE_OUT_MS = 400;
     /** 同时最多显示几条 toast（再多就盖住右上角了）。 */
-    private static final int MAX_TOASTS = 4;
+    private static final int MAX_TOASTS = 3;
+    /** toast 最多占屏宽的多少 —— 再长就省略号截断。 */
+    private static final float MAX_TOAST_SCREEN = 0.46f;
+    /**
+     * 有界面时的"冻结时刻"。
+     *
+     * <p>界面（M / N / J / 结算）会把 HUD 顶掉，toast 画上去会盖住界面自己的左上信息、
+     * 右上按钮 —— 实测 M 界面的「理牌 / 平面图」两颗按钮就被盖住了。所以<b>有界面时不画</b>，
+     * 但也不让它白白过期：记下进入界面的时刻，出来之后把每条 toast 的出生时间整体后移，
+     * 相当于界面的那几秒不计入寿命。</p>
+     */
+    private static long frozenAt = -1;
 
     /** 一条提示。{@code bornMs} 是它出现时的墙钟。 */
     private record Entry(String text, long bornMs, long lifeMs) {
@@ -130,6 +141,25 @@ public final class UiNotice {
         Font font = mc.font;
         int sw = event.getWindow().getGuiScaledWidth();
 
+        // 有界面：不画，也不让它们过期（见 frozenAt 的说明）
+        if (mc.screen != null) {
+            if (frozenAt < 0) {
+                frozenAt = now;
+            }
+            return;
+        }
+        if (frozenAt >= 0) {
+            long shift = now - frozenAt;
+            frozenAt = -1;
+            for (int i = 0; i < TOASTS.size(); i++) {
+                Entry e = TOASTS.get(i);
+                TOASTS.set(i, new Entry(e.text(), e.bornMs() + shift, e.lifeMs()));
+            }
+            if (banner != null) {
+                banner = new Entry(banner.text(), banner.bornMs() + shift, banner.lifeMs());
+            }
+        }
+
         drawToasts(g, font, sw, now);
         if (banner != null) {
             drawBanner(g, font, sw, now);
@@ -143,22 +173,38 @@ public final class UiNotice {
     /** 右上角往下排；每条左边一条金线，右上角那种"轻提示"的观感。 */
     private static void drawToasts(GuiGraphics g, Font font, int sw, long now) {
         int right = sw - 6;
+        int maxText = Math.max(80, Math.round(sw * MAX_TOAST_SCREEN));
         int y = 6;
         for (Entry e : TOASTS) {
             float a = e.alpha(now);
             if (a <= 0f) {
                 continue;
             }
-            int w = font.width(e.text()) + 14;
+            String text = elide(font, e.text(), maxText);
+            int w = font.width(text) + 14;
             int h = 14;
             int x = right - w;
             int bg = withAlpha(0x10161C, a * 0.88f);
             int accent = withAlpha(0xC9A961, a);
             g.fill(x, y, x + w, y + h, bg);
             g.fill(x, y, x + 2, y + h, accent);
-            g.drawString(font, e.text(), x + 7, y + 3, withAlpha(0xF3EAD3, a), false);
+            g.drawString(font, text, x + 7, y + 3, withAlpha(0xF3EAD3, a), false);
             y += h + 3;
         }
+    }
+
+    /** 太长就截断加省略号 —— 一条 toast 铺满半个屏幕比不显示还糟。 */
+    private static String elide(Font font, String text, int maxWidth) {
+        if (font.width(text) <= maxWidth) {
+            return text;
+        }
+        String ellipsis = "…";
+        int budget = maxWidth - font.width(ellipsis);
+        int end = text.length();
+        while (end > 1 && font.width(text.substring(0, end)) > budget) {
+            end--;
+        }
+        return text.substring(0, end) + ellipsis;
     }
 
     /** 中央偏上方的"大标题"：放大 1.4 倍，底下一层暗色衬底。 */

@@ -318,7 +318,7 @@ public final class TableDriver {
         lobbyAt = now + cfg.lobbyTicks();
         out.add(new Event.Seated(uuid, seat, amount));
         message(uuid, NoticeKind.TOAST, "入座 " + seat + "，托管 " + amount + " 钻；" + cfg.seconds(cfg.lobbyTicks())
-                + " 秒后开局（现在 " + table.humanCount() + "/4 人，等人可以再坐，急用 /mahjong start）");
+                + " 秒后开局（" + table.humanCount() + "/4 人）");
         return true;
     }
 
@@ -770,9 +770,9 @@ public final class TableDriver {
         int limit = kind == Table.Waiting.RESPONSE ? cfg.responseTicks() : cfg.discardTicks();
         int left = limit - (int) (now - turn.since());
         if (left > 0) {
-            if (left % 20 == 0) {
-                out.add(new Event.Message(who.uuid, NoticeKind.ACTION_BAR, "还剩 " + (left / 20) + " 秒"));
-            }
+            // E 之后这里**不再**发"还剩 N 秒"的行动条：HUD / 选牌层的状态行本来就带倒计时，
+            // 两条同时出现会说同一件事（真机截图确认过），而且原版行动条的位置正好压在
+            // 我们的面板中间。
             return;
         }
         turn = null;
@@ -836,15 +836,9 @@ public final class TableDriver {
             return;
         }
         lastHint = key;
-        StringBuilder sb = new StringBuilder("轮到你（").append(actor).append("）");
-        for (GameState.Option option : game.options()) {
-            if (option.type == GameState.ActionType.WIN) {
-                sb.append(" · 能胡！");
-                break;
-            }
-        }
-        sb.append(" · /mahjong info 看手牌");
-        out.add(new Event.Message(who.uuid, NoticeKind.ACTION_BAR, sb.toString()));
+        // E 之后"轮到你"不再发行动条：HUD / 选牌层的状态行已经写着"轮到你（出牌）40s"，
+        // 原版行动条再打一遍是重复，而且它固定画在物品栏上方，会插进我们的面板中间。
+        // 这里只保留"每局每人一次"的操作指引（toast）。
         String toldKey = "hint" + table.handNumber() + ":" + actor;
         if (told.add(toldKey)) {
             out.add(new Event.Message(who.uuid, NoticeKind.TOAST, "你出牌：/mahjong d <牌>（Tab 补全），"

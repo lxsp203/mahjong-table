@@ -93,7 +93,7 @@ public final class TableHud {
         }
         int actionX = (sw - actionW) / 2;
 
-        int panelTop = actionY - 16;
+        int panelTop = actionCount > 0 ? actionY - 16 : handY - 16;
         int panelBottom = handY + handH + 4;
         int panelLeft = Math.min(handX, actionX) - 4;
         int panelRight = Math.max(handX + handW, actionX + actionW) + 4;

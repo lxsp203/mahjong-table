@@ -119,7 +119,7 @@ public final class TableInputScreen extends Screen {
         handH = TileButton.heightFor(bw);
         handW = n * bw + Math.max(0, n - 1) * gap;
         handX = (this.width - handW) / 2;
-        handY = this.height - 14 - handH;
+        handY = this.height - 26 - handH;
         boolean canDiscard = state.gamePhase == GameState.Phase.SELF_ACTION
                 && state.hasOption(GameState.ActionType.DISCARD);
         if (hand != null) {
@@ -157,7 +157,8 @@ public final class TableInputScreen extends Screen {
         }
         actionX = (this.width - actionW) / 2;
         actionY = handY - 26;
-        panelTop = actionY - 16;
+        // 没有可选动作（碰/杠/胡/过）时不留那一行空位 —— 否则面板中间空一大块
+        panelTop = actions.isEmpty() ? handY - 18 : actionY - 18;
 
         int x = actionX;
         for (Act a : actions) {
@@ -203,15 +204,15 @@ public final class TableInputScreen extends Screen {
                 : handAt(mouseX, mouseY);
         // 故意不画全屏背景：只盖住物品栏上方这一条
         ClientboundSeatState state = ClientSeatStates.get(table);
-        int top = panelTop - 4;
-        int bottom = handY + handH + 8;
+        int top = panelTop;
+        int bottom = handY + handH + 6;
         if (state != null) {
             int left = Math.min(handX, actionX) - 8;
             int right = Math.max(handX + handW, actionX + actionW) + 8;
             UiKit.panel(g, left, top, right - left, bottom - top);
             String status = statusText(state);
             if (!status.isEmpty()) {
-                g.drawCenteredString(this.font, status, this.width / 2, top + 6, UiTheme.TEXT_GOLD);
+                g.drawCenteredString(this.font, status, this.width / 2, top + 5, UiTheme.TEXT_GOLD);
             }
         }
         super.render(g, mouseX, mouseY, partialTick);

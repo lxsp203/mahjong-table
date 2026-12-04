@@ -489,13 +489,14 @@ public final class TableDriverTest {
         r4.drain();
         check(hasKind(r4.events, NoticeKind.ACTION_BAR, "还在发牌"), "发牌门内动作 → ACTION_BAR");
 
-        // 5）"轮到你"是行动条，"你出牌：…"是一次性提示 → toast
+        // 5）"轮到你"在 HUD / 选牌层的状态行里，**不再**发行动条（真机上会重复）
         Rig r5 = new Rig(105);
         r5.seat(A, Seat.EAST, 100);
         r5.advance(r5.cfg.lobbyTicks() + r5.cfg.dealPauseTicks());
-        r5.runUntil(() -> hasKind(r5.events, NoticeKind.ACTION_BAR, "轮到你"), 3000);
-        check(hasKind(r5.events, NoticeKind.ACTION_BAR, "轮到你"), "轮到你 → ACTION_BAR");
+        r5.runUntil(() -> hasKind(r5.events, NoticeKind.TOAST, "你出牌"), 3000);
         check(hasKind(r5.events, NoticeKind.TOAST, "你出牌"), "出牌指引 → TOAST");
+        check(!hasKind(r5.events, NoticeKind.ACTION_BAR, "轮到你"),
+                "轮到你不再发行动条（HUD 已经写了，两条会撞在一起）");
     }
 
     /**
@@ -514,7 +515,9 @@ public final class TableDriverTest {
         check(ended, "一局真的打完了（否则下面的统计没意义）");
         eq(0, countKind(r.events, NoticeKind.CHAT), "一整局聊天栏 0 条");
         check(countKind(r.events, NoticeKind.TOAST) > 0, "有 toast（入座 / 出牌指引）");
-        check(countKind(r.events, NoticeKind.ACTION_BAR) > 0, "有行动条（轮到你 / 倒计时）");
+        // 正常一局不该有行动条：轮到你 / 倒计时在 HUD 和选牌层的状态行里，
+        // 原版行动条的位置又会插进那两个面板中间，所以 E 之后一条都不发。
+        eq(0, countKind(r.events, NoticeKind.ACTION_BAR), "正常一局没有行动条（不重复喊轮到你）");
     }
 
     // ==================================================================
