@@ -82,8 +82,8 @@ public final class TileButton extends Button {
     /**
      * 把一张牌面画进任意矩形（HUD 也用这个，所以单独暴露成静态方法）。
      *
-     * <p>取的是 {@code ui.png} 里 32×44 的<b>小牌面</b>，不是 {@code table_atlas} 的 128×176 ——
-     * 界面上只画 18–30 px，用 128×176 现缩会糊。</p>
+     * <p>读的是 {@code ui.png} 里的 <b>128×176 全尺寸</b>牌面（GUI 图集，无 mipmap），
+     * 按目标矩形缩小。以前是 32×44，GUI scale 2 下会被放大，糊。</p>
      *
      * @param kind 牌种；{@code < 0} 画牌背
      */

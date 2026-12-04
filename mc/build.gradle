@@ -17,6 +17,19 @@ java {
     }
 }
 
+// ---- 可选：Touhou Little Maid 工作模式集成 ----
+// 把 TLM 的 jar 放到 libs/touhoulittlemaid-1.5.3.jar，才会编译 src/tlm/java；
+// 不放时主 mod 仍然能构建，只是没有“打麻将”工作模式（村民功能不受影响）。
+def tlmJar = file('libs/touhoulittlemaid-1.5.3.jar')
+if (tlmJar.exists()) {
+    sourceSets {
+        tlm {
+            java.srcDir 'src/tlm/java'
+            compileClasspath += sourceSets.main.output + configurations.compileClasspath
+        }
+    }
+}
+
 minecraft {
     mappings channel: mapping_channel, version: mapping_version
     copyIdeResources = true
@@ -31,6 +44,9 @@ minecraft {
             mods {
                 "${mod_id}" {
                     source sourceSets.main
+                    if (tlmJar.exists()) {
+                        source sourceSets.tlm
+                    }
                 }
             }
         }
@@ -40,6 +56,9 @@ minecraft {
             mods {
                 "${mod_id}" {
                     source sourceSets.main
+                    if (tlmJar.exists()) {
+                        source sourceSets.tlm
+                    }
                 }
             }
         }
@@ -52,6 +71,9 @@ repositories {
 
 dependencies {
     minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+    if (tlmJar.exists()) {
+        tlmCompileOnly files(tlmJar)
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {
@@ -59,7 +81,17 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 17
 }
 
+if (tlmJar.exists()) {
+    tasks.named('compileTlmJava') {
+        dependsOn tasks.named('classes')
+    }
+}
+
 jar {
+    if (tlmJar.exists()) {
+        from sourceSets.tlm.output
+        dependsOn sourceSets.tlm.classesTaskName
+    }
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,

@@ -6,19 +6,20 @@ package mahjong.mc.layout;
  * <p>和 {@link TileAtlas} 同一个角色：贴图生成器（{@code tools/GenUiTextures}）和运行时
  * （{@code client/ui/UiKit}）读同一份数字，改布局只改这里，两边不可能漂。</p>
  *
- * <h2>图集怎么排（256 × 256）</h2>
+ * <h2>图集怎么排（1024 × 1024）</h2>
  *
  * <pre>
  *   y 0..12    面板九宫格 12×12 | 按钮 normal / hover / pressed / disabled 各 12×12
  *   y 12..14   分隔线 8×2
  *   y 16..32   六个 16×16 图标（座位 / 骰子 / 牌 / 钱袋 / 时钟 / 骰点）
- *   y 32..252  小牌面：8 列 × 32 宽 = 256，5 行 × 44 高 = 220
+ *   y 32..912  小牌面：8 列 × 128 宽 = 1024，5 行 × 176 高 = 880
  *              槽 0–33 = 34 种牌面，槽 34 = 牌背，槽 35 = 牌侧
  * </pre>
  *
- * <p><b>为什么小牌面要单独一张</b>：{@code table_atlas} 里的牌面是 128×176（给 3D 桌面用），
- * 界面上只画 18–30 px。每次都把 128×176 缩下去，字牌的笔画会糊成一团。这里预先生成
- * <b>正好小 4 倍</b>的 32×44（整数倍，用面积平均而不是双线性，边缘是硬的）。</p>
+ * <p><b>小牌面的现状</b>：这里放的是 <b>128×176 全尺寸</b>牌面（和 {@link TileAtlas} 的
+ * 3D 牌面 1:1），不再是 32×44。GUI scale 2 下，14 张手牌的格子约 26×35 逻辑像素 =
+ * 52×70 物理像素；32×44 的源会被放大，必然糊。全尺寸 GUI 图集没有 mipmap，
+ * 缩到 52×70 是真正的降采样。</p>
  *
  * <p>矩形格式统一是 <b>{@code {x, y, w, h}}</b>（注意：{@link TileAtlas} 用的是
  * {@code {x0,y0,x1,y1}}，两者不一样，别抄错）。</p>
@@ -26,7 +27,7 @@ package mahjong.mc.layout;
 public final class UiAtlas {
 
     /** 图集边长。 */
-    public static final int SIZE = 256;
+    public static final int SIZE = 1024;
 
     // ================================================================
     // 九宫格（面板 / 按钮一套尺寸）
@@ -73,9 +74,9 @@ public final class UiAtlas {
     // 小牌面
     // ================================================================
 
-    /** 一个小牌面的尺寸：正好是 {@code table_atlas} 里 128×176 的 1/4。 */
-    public static final int MINI_W = 32;
-    public static final int MINI_H = 44;
+    /** 一个小牌面的尺寸：和 {@code table_atlas} 的 128×176 <b>1:1</b>。 */
+    public static final int MINI_W = 128;
+    public static final int MINI_H = 176;
     /** 每行放几个。 */
     public static final int MINI_COLS = 8;
     /** 小牌面区左上角。 */

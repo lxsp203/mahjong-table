@@ -13,7 +13,7 @@ import mahjong.mc.layout.UiAtlas;
 import mahjong.mc.layout.UiTheme;
 
 /**
- * 生成 UI 图集 {@code assets/mahjong/textures/gui/ui.png}（256²）。
+ * 生成 UI 图集 {@code assets/mahjong/textures/gui/ui.png}（1024²）。
  *
  * <h2>它生成什么</h2>
  * <ul>
@@ -21,14 +21,14 @@ import mahjong.mc.layout.UiTheme;
  *   <li><b>按钮四态</b> 各 12×12：normal / hover / pressed / disabled；</li>
  *   <li><b>分隔线</b> 8×2；</li>
  *   <li><b>六个 16×16 图标</b>：座位 / 骰子 / 牌 / 钱袋 / 时钟 / 骰点；</li>
- *   <li><b>36 张小牌面</b> 32×44：从 {@code table_atlas} 的 128×176 <b>整数 4 倍面积平均</b>缩小。</li>
+ *   <li><b>36 张牌面</b> 128×176：从 {@code table_atlas} 的 128×176 <b>1:1 原样复制</b>。</li>
  * </ul>
  *
- * <h2>为什么小牌面不重画</h2>
+ * <h2>为什么不再预缩小</h2>
  *
- * <p>重画一版 32×44 意味着以后改牌面要改两套、还会慢慢漂开。4 倍整数缩小用
- * <b>面积平均（box filter）</b>而不是双线性：128/4=32、176/4=44 正好整除，每个目标像素
- * 就是 4×4 源像素的精确平均，边缘是硬的，不会糊。</p>
+ * <p>32×44 在 GUI scale 2 下会被放大到 52×70 物理像素，糊；而且这张 GUI 图集没有
+ * mipmap，128×176 缩到 52×70 是真正的降采样。生成器仍然从 {@code table_atlas} 取图，
+ * 所以牌面永远只有一份，不会和 3D 牌面漂开。</p>
  *
  * <h2>坐标从哪来</h2>
  *
@@ -45,11 +45,11 @@ public final class GenUiTextures {
     /** 输出：UI 图集。 */
     private static final File OUT = new File(
             "src/main/resources/assets/mahjong/textures/gui/ui.png");
-    /** 输出：4 倍预览图（垫一层棋盘格，方便看透明区域）。 */
+    /** 输出：2 倍预览图（垫一层棋盘格，方便看透明区域）。 */
     private static final File PREVIEW = new File("docs/ui-atlas-preview.png");
 
-    /** 预览放大倍数。 */
-    private static final int PREVIEW_SCALE = 4;
+    /** 预览放大倍数（1024² 放大 2 倍到 2048²，够看）。 */
+    private static final int PREVIEW_SCALE = 2;
 
     private GenUiTextures() {
     }
@@ -232,7 +232,7 @@ public final class GenUiTextures {
     // 小牌面
     // ================================================================
 
-    /** 从 3D 图集裁 128×176、4 倍面积平均成 32×44，贴进图集的小牌面区。 */
+    /** 从 3D 图集裁 128×176，1:1 贴进图集的小牌面区（GUI 图集无 mipmap，缩小由 GPU 做）。 */
     private static boolean miniTiles(BufferedImage ui) throws Exception {
         if (!SRC_ATLAS.isFile()) {
             return false;
@@ -259,8 +259,8 @@ public final class GenUiTextures {
     /**
      * 面积平均缩小（box filter）。
      *
-     * <p>要求 {@code sw % dw == 0 && sh % dh == 0}（这里是 128/32 = 4、176/44 = 4），
-     * 这样每个目标像素正好吃掉整数个源像素，算法退化成精确平均 —— 没有采样抖动，边缘是硬的。</p>
+     * <p>要求 {@code sw % dw == 0 && sh % dh == 0}。现在源和目标都是 128×176（1:1），
+     * 比率 1，逐像素原样复制；这个函数留着以后改小尺寸时仍然精确。</p>
      */
     private static BufferedImage boxDownscale(BufferedImage src, int sx, int sy,
                                               int sw, int sh, int dw, int dh) {

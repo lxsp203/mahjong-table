@@ -14,5 +14,7 @@
   "key.mahjong.open_map": "Open Table Map",
   "key.mahjong.sort_hand": "Sort Hand",
   "key.mahjong.seat_panel": "Seat Panel (sit / leave)",
-  "key.categories.mahjong": "Mahjong"
+  "key.categories.mahjong": "Mahjong",
+  "task.mahjong.mahjong": "Play Mahjong",
+  "task.mahjong.mahjong.desc": "Sit at a mahjong table and play with your owner."
 }

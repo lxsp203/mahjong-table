@@ -3,6 +3,14 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.27（2026-12-04）**：**GUI 牌面高清 + TLM「打麻将」工作模式**。
+> `ui.png` 256²/32×44 → **1024²/128×176（1:1）**；`UiKit.tileIcon` 读 GUI 图集（无 mipmap），
+> 选牌 / HUD / M 全部生效（`ui.png` 912 KB，jar 2.60 MB）。新 `src/tlm/java`：
+> `@LittleMaidExtension` + `IMaidTask` 注册 `mahjong:mahjong`；`MobSeats` 只吸该工作模式的
+> 女仆（idle 负例不绑、任务切走释放）。轻量实例 47.4.28 + TLM 1.5.3：正例 3/3、负例 2/2、
+> 重启 3/3；自检 **4230**；`gradlew build` → `mahjong-0.5.27.jar`。TLM jar 放
+> `libs/touhoulittlemaid-1.5.3.jar` 才编译 `src/tlm/java`；不放仍能构建，只是没有此模式。
+>
 > **v0.5.26（2026-12-04）**：**G —— 女仆/村民在筹备期最后 10 秒寻路入座**。
 > 新 `mc/mob/MobSeats`：TLM 女仆按注册名识别（不引 TLM 编译依赖），原版村民 `instanceof Villager`；
 > `TableDriver.lobbyRemaining` 提供 10 秒窗口；到座后 `setNoAi` 定格 / 免伤 / 防推；真人顶座、
@@ -137,8 +145,11 @@ mc/
 │   │       ├── HandOrder.java       D6：理牌（三种显示顺序，摸牌位不动）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
 │   │       └── LayoutTest.java      159 项自检
+├── src/tlm/java/mahjong/mc/mob/tlm/  ⭐ 可选 TLM 集成（libs 里有 TLM jar 才编译）
+├── libs/                               ⭐ 可选编译依赖（touhoulittlemaid-1.5.3.jar，gitignore）
 ├── src/main/resources/assets/mahjong/
-│   ├── textures/block/          table_atlas.png 2048²（一张图集）+ table_icon.png
+│   ├── textures/block/          table_atlas.png 2048²（3D 牌/桌/骰子）
+│   ├── textures/gui/            ui.png 1024²（面板/按钮/图标/128×176 小牌面）
 │   ├── blockstates/ models/ lang/
 ├── tools/                      贴图生成器 / 离线预览 / 调试贴图
 ├── docs/                       开发日志 · 几何预览 · 游戏内实拍
@@ -160,7 +171,7 @@ autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩�
 autotest-v.bat afk      :: V4：坐下不动 -> 40 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.26.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.27.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 

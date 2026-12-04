@@ -100,7 +100,7 @@ public final class LayoutTest {
      * 而 9 宫格切错只会表现成"边框歪了 1 px"，肉眼很难发现。能变红的地方就别靠眼睛。</p>
      */
     private static void ui() {
-        check("所有矩形都在 256² 内且互不重叠", UiAtlas.wellFormed());
+        check("所有矩形都在 " + UiAtlas.SIZE + "² 内且互不重叠", UiAtlas.wellFormed());
         check("九宫格源块 = 边框 × 3",
                 UiAtlas.NINE_SRC == UiAtlas.BORDER_PX * 3);
         check("主题的 BORDER 和 UiAtlas.BORDER_PX 一致",
@@ -112,13 +112,13 @@ public final class LayoutTest {
             steps &= UiAtlas.button(s)[0] == UiAtlas.NINE_SRC * (s + 1);
         }
         check("四个按钮状态依次右移一格", steps);
-        check("小牌面正好是 3D 牌面的 1/4（整数倍）",
-                TileAtlas.FACE_W / 4 == UiAtlas.MINI_W && TileAtlas.FACE_H / 4 == UiAtlas.MINI_H);
+        check("小牌面正好是 3D 牌面的 1:1（整数倍）",
+                TileAtlas.FACE_W == UiAtlas.MINI_W && TileAtlas.FACE_H == UiAtlas.MINI_H);
         check("小牌面槽 34 = 牌背、35 = 牌侧，且落在最后一行",
                 UiAtlas.miniSlot(-1) == UiAtlas.MINI_BACK
                         && UiAtlas.mini(34)[1] == UiAtlas.MINI_Y0 + 4 * UiAtlas.MINI_H
                         && UiAtlas.mini(35)[0] == 3 * UiAtlas.MINI_W);
-        check("牌面区最后一行在 256 以内",
+        check("牌面区最后一行在 " + UiAtlas.SIZE + " 以内",
                 UiAtlas.mini(35)[1] + UiAtlas.MINI_H <= UiAtlas.SIZE);
         check("六个基色互不相同",
                 UiTheme.INK != UiTheme.FELT && UiTheme.INK != UiTheme.IVORY

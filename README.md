@@ -24,7 +24,20 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.26）
+## 现在能做什么（v0.5.27）
+
+- **GUI 牌面高清 + 女仆「打麻将」工作模式（v0.5.27）**：选牌 / HUD / M 的牌面改为读
+  1024² `ui.png` 里的 **128×176 全尺寸**牌面（原 32×44 在 GUI scale 2 下会被放大到
+  52×70，糊；GUI 图集无 mipmap，现在是真正的降采样）。`ui.png` 64 KB → 912 KB，
+  jar 2.60 MB；实机 `docs/ui-v0527-input.png`。
+  TLM 工作模式：`@LittleMaidExtension` + `IMaidTask` 新增 **`mahjong:mahjong`（打麻将，
+  图标麻将桌）**；`MobSeats` 只吸**当前工作模式是这个**的女仆，idle 女仆不会被吸，
+  切走任务下一 tick 释放。轻量实例（`D:\.wdnk\versions\1.20.1-Forge_47.4.28`）实机：
+  **正例 3/3、idle 负例 2/2（不绑）、重启 3/3（任务随女仆存档恢复）**。
+  构建：TLM jar 放 `mc/libs/touhoulittlemaid-1.5.3.jar` 才编译 `src/tlm/java`；
+  不放也能构建，只是没有这个工作模式。TLM 仍是可选前置。
+  报告 `mc/docs/mob-report-2026-12-04-lite-task.txt` / `-lite-idle.txt` /
+  `mob-restore-report-2026-12-04-lite-task.txt`。
 
 - **G · 女仆/村民入座（v0.5.26）**：筹备期最后 **10 秒**，桌边的 **Touhou Little Maid 女仆**
   和**原版村民**会自己走到空座：只补空座 / bot 座，真人坐的座位永远不碰；同一侧有座优先补同侧，
@@ -189,7 +202,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.26.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.27.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -250,6 +263,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 10 | **A 组收口**（v0.5.23）：HUD 换 `UiKit` + `UiButton.face`；N 页脚 / M 的 `—` / 结算卡宽；854×480、1280×720、最大化三档截图 | ✅ 4224 项；`docs/ui-v0523-*.png` |
 | 11 | **F 入座免伤**（v0.5.24）：`SeatProtection`（Attack/Hurt/KnockBack）+ `/kill`·虚空白名单 + 开关 | ✅ 真集成服务端 7 项 PASS（`run/protect-report.txt`） |
 | 12 | **G 女仆/村民入座**（v0.5.26）：`mc/mob/MobSeats` + `TableDriver.lobbyRemaining` + `TableBlock` 寻路 BLOCKED + 实体 NBT 标记 | ✅ 专用 3/3 同侧、3/3 绕桌、重启 3/3；**TLM 真机 3/3 + 重启 3/3** |
+| 13 | **v0.5.27 GUI 高清 + TLM 工作模式**：`UiAtlas` 1024² / 128×176；`@LittleMaidExtension` 注册 `mahjong:mahjong` + `MobSeats` 门控；轻量实例正/负/重启 | ✅ 正例 3/3、idle 2/2、重启 3/3；`docs/ui-v0527-input.png` |
+| **v0.5.27** | 2026-12-04 | **GUI 牌面高清 + TLM「打麻将」工作模式**：`UiAtlas` 256²/32×44 → **1024²/128×176（1:1）**，`GenUiTextures` 1:1 复制；`UiKit.tileIcon` 读新小牌面（GUI 图集无 mipmap），选牌/HUD/M 全部生效；`ui.png` 912 KB，jar 2.60 MB，实机 `docs/ui-v0527-input.png`。新 `src/tlm/java`：`@LittleMaidExtension` + `IMaidTask` 注册 `mahjong:mahjong`；`MobSeats` 只吸该工作模式的女仆（idle 负例不绑、任务切走释放）；轻量实例 47.4.28 + TLM 1.5.3 正例 3/3、负例 2/2、重启 3/3；自检 4230 不变；`gradlew build` → `mahjong-0.5.27.jar` |
 | **v0.5.26** | 2026-12-04 | **G · 女仆/村民在筹备期最后 10 秒寻路入座**：新 `MobSeats`（女仆按注册名 `touhou_little_maid:maid` 识别，不引入 TLM 编译依赖；村民 `instanceof Villager`）；`TableDriver.lobbyRemaining`；到座后 `setNoAi` 定格 + 免伤 + 防推；真人顶座 / 拆桌 / 关桌释放；实体 `mahjong:seat` 标记 + `EntityJoinLevelEvent` 重启恢复；`TableBlock.getBlockPathType = BLOCKED` 修掉"卡桌角"；失败 15 秒放弃、被推 40 次释放。同时修 E1：`TableStore` 按 `Table.version` 标脏。真实专用服务端 `.mob-test`/`.mob-test-cross`/`.mob-restore-test` 全 PASS；自检 **4230**；`gradlew build` → `mahjong-0.5.26.jar`（1.80 MB）。**2026-12-04 晚补验：正式客户端 TLM 1.5.3 女仆 3/3 + 重启 3/3；E1 正常写盘 PASS（`mc/docs/verify-2026-12-04.md`）** |
 | **v0.5.25** | 2026-12-04 | **B/C · 玉石牌面 + 卡通鱼 + 牌桌细节**：新 `tools/TileArt.java`（青玉四层：渐变/石纹/抛光/凹刻，每张牌用 kind 做种子）；**条 = 竖着的卡通鱼**（圆头、大眼、咧嘴带牙、背鳍/胸鳍、分叉长尾），**排法完全按饼 `PIPS`**（3 斜、5 2-1-2、6 2×3、7 3-2-2、8 2-2-2-2、9 3×3）；7/8/9 饼半径按张数缩（7 3-2-2、8 2×4、9 3×3）；白=空框蓝边 88×128；牌背=玉璧方孔 + 双金框 + 四角镜像云纹（实测左右/上下翻折最大差 1/255）；牌侧浅玉倒角；骰子玉白 + 朱红点。牌桌：2px 格位线、牌河金框、三条金线、中央玉璧、四角如意云、可平铺深胡桃、拉丝金料；骰子 0.17 → 0.116 格。`TileArt.writeSheets` 出 `docs/tiles-faces.png` + `docs/tiles-24x33.png`；**B 之后必须再跑 `gen-ui-textures.bat`**；`preview-tiles` 台面顶从 atlas 采样；`gen-textures`/`preview-*`/`test-layout` 补 `-sourcepath`。自检 **4224** 不变；`gradlew build` → `mahjong-0.5.25.jar`（1.78 MB）；实机 `docs/ui-v0525-*.png`（320×240）。**牌侧 S6 只做到"贴图可平铺"，没改 UV；HUD 盖血条 / 聊天栏重叠仍在** |
 

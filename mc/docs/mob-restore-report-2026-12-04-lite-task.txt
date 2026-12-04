@@ -1,0 +1,5 @@
+[mob-restore-test] G · 重启后重新绑定
+table=0, 100, 0 phase=SETTLING humans=1
+bound=3 arrived=3
+status=南=村民「村民」 arrived 0.00 pos=2.50/100.00/5.97 navDone=true noAi=true; 西=女仆「博丽灵梦」 arrived 0.00 pos=-0.97/100.00/2.50 navDone=true noAi=true; 北=村民「村民」 arrived 0.00 pos=2.50/100.00/-0.97 navDone=true noAi=true
+RESULT: PASS

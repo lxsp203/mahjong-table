@@ -24,6 +24,7 @@ import net.minecraftforge.registries.ForgeRegistries;
 
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.mob.MaidTaskBridge;
 import mahjong.mc.mob.MobSeats;
 import mahjong.mc.server.ServerTables;
 
@@ -45,6 +46,8 @@ public final class DevMobSeats {
     private static final Path FLAG = Path.of(".mob-test");
     private static final Path CROSS_FLAG = Path.of(".mob-test-cross");
     private static final Path RESTORE_FLAG = Path.of(".mob-restore-test");
+    /** 负例：女仆保持 idle 任务，应该**不被**请到牌桌。 */
+    private static final Path IDLE_MAID_FLAG = Path.of(".mob-test-idle-maid");
     private static final Path REPORT = Path.of("mob-report.txt");
     private static final Path RESTORE_REPORT = Path.of("mob-restore-report.txt");
 
@@ -61,6 +64,8 @@ public final class DevMobSeats {
     private static ServerTables.TableRef key;
     private static MinecraftServer server;
     private static final List<UUID> spawned = new ArrayList<>();
+    /** 本次生成的女仆（门控报告用）；没生成女仆时为 null。 */
+    private static UUID maidId;
 
     private DevMobSeats() {
     }
@@ -164,6 +169,14 @@ public final class DevMobSeats {
             mob.setPersistenceRequired();
             if (level.addFreshEntity(mob)) {
                 spawned.add(mob.getUUID());
+                maidId = mob.getUUID();
+                if (Files.exists(IDLE_MAID_FLAG)) {
+                    MahjongMod.LOG.info("[mahjong] mob-test 女仆 {} 保持 idle 任务（门控负例）", maidId);
+                } else if (MaidTaskBridge.get().setMahjongTask(mob)) {
+                    MahjongMod.LOG.info("[mahjong] mob-test 女仆 {} 已切到打麻将任务", maidId);
+                } else {
+                    MahjongMod.LOG.warn("[mahjong] mob-test 女仆 {} 切换打麻将任务失败", maidId);
+                }
                 return true;
             }
         }
@@ -227,16 +240,24 @@ public final class DevMobSeats {
         Table table = ServerTables.table(level, MASTER);
         int bound = MobSeats.devBound(key);
         int arrived = MobSeats.devArrived(key);
+        boolean idleGate = Files.exists(IDLE_MAID_FLAG);
+        boolean maidBound = MobSeats.devIsBound(maidId);
         List<String> lines = new ArrayList<>();
         lines.add("[mob-test] G · 女仆/村民寻路入座");
         lines.add("table=" + MASTER.toShortString() + " phase="
                 + (table == null ? "null" : table.phase())
                 + " humans=" + (table == null ? -1 : table.humanCount()));
         lines.add("spawned=" + spawned.size() + " bound=" + bound + " arrived=" + arrived);
+        lines.add("maidTask=" + (maidId == null ? "none" : (idleGate ? "idle" : "mahjong"))
+                + " maidBound=" + maidBound);
         lines.add("status=" + MobSeats.devStatus(key, level));
         boolean pass = table != null && table.phase() != Table.Phase.WAITING
-                && bound >= Math.min(3, spawned.size())
-                && arrived >= Math.min(2, spawned.size());
+                && (idleGate
+                // 负例：两只村民应到座；idle 女仆不应被绑定。
+                ? bound == 2 && arrived == 2 && !maidBound
+                // 正例：女仆 + 两只村民 3/3。
+                : bound >= Math.min(3, spawned.size())
+                && arrived >= Math.min(2, spawned.size()));
         lines.add(pass ? "RESULT: PASS" : "RESULT: FAIL");
         for (String line : lines) {
             MahjongMod.LOG.info("[mahjong] mob-test | {}", line);

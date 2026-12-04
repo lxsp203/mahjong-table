@@ -1,0 +1,6 @@
+[mob-test] G · 女仆/村民寻路入座
+table=0, 100, 0 phase=RUNNING humans=1
+spawned=3 bound=2 arrived=2
+maidTask=idle maidBound=false
+status=南=村民「村民」 arrived 0.00 pos=2.50/100.00/5.97 navDone=true noAi=true; 北=村民「村民」 arrived 0.00 pos=2.50/100.00/-0.97 navDone=true noAi=true
+RESULT: PASS

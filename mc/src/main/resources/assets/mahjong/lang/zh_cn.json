@@ -14,5 +14,7 @@
   "key.mahjong.open_map": "打开平面图",
   "key.mahjong.sort_hand": "理牌（切换手牌顺序）",
   "key.mahjong.seat_panel": "座位面板（入座 / 离桌）",
-  "key.categories.mahjong": "麻将"
+  "key.categories.mahjong": "麻将",
+  "task.mahjong.mahjong": "打麻将",
+  "task.mahjong.mahjong.desc": "坐在麻将桌旁，和主人一起打牌。"
 }

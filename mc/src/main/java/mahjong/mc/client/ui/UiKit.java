@@ -29,7 +29,7 @@ import mahjong.mc.layout.UiTheme;
  */
 public final class UiKit {
 
-    /** UI 图集（256²，由 {@code gen-ui-textures.bat} 生成）。 */
+    /** UI 图集（1024²，由 {@code gen-ui-textures.bat} 生成；小牌面是 128×176 全尺寸）。 */
     public static final ResourceLocation UI =
             new ResourceLocation(MahjongMod.MODID, "textures/gui/ui.png");
 
@@ -96,10 +96,11 @@ public final class UiKit {
     }
 
     /**
-     * 画一张小牌面（32×44 的源，缩放到任意矩形）。
+     * 画一张牌面（读 {@code ui.png} 里的 128×176 全尺寸牌面，缩放到任意矩形）。
      *
-     * <p>源已经是小尺寸了，所以这里缩放比"128×176 缩到 18 px"清楚得多；
-     * 但仍然建议尽量按原比例（宽:高 = 32:44）画，否则牌会扁。</p>
+     * <p>GUI scale 2 下，14 张手牌的格子约 26×35 逻辑像素 = 52×70 物理像素；
+     * 源现在是 128×176，是真正的降采样。以前 32×44 的源会被放大，必然糊。
+     * GUI 图集没有 mipmap，不会在缩小时被采样到模糊的 mip 级。</p>
      *
      * @param kind 牌种；{@code < 0} 画牌背
      */
@@ -108,7 +109,7 @@ public final class UiKit {
         blit(g, x, y, w, h, r[0], r[1], r[2], r[3]);
     }
 
-    /** 手牌槽位的推荐高度（按 32:44 比例）。 */
+    /** 手牌槽位的推荐高度（按 128:176 的牌面比例）。 */
     public static int tileHeight(int width) {
         return Math.max(12, Math.round(width * UiAtlas.MINI_H / (float) UiAtlas.MINI_W));
     }

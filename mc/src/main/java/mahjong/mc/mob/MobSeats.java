@@ -265,7 +265,8 @@ public final class MobSeats {
         if (entity instanceof Villager villager) {
             return !villager.isBaby() && !villager.isTrading();
         }
-        return isMaid(entity);
+        // 女仆只有在 TLM 工作模式 = 「打麻将」时才参与；没装 TLM / 没切模式都不抓。
+        return isMaid(entity) && MaidTaskBridge.get().isMahjongTask(entity);
     }
 
     /**
@@ -342,6 +343,11 @@ public final class MobSeats {
         }
         if (!(mob instanceof Villager) && !isMaid(mob)) {
             release(level, binding, "不再是女仆/村民");
+            return;
+        }
+        // 绑定期间玩家把工作模式切走（战斗/农场等）→ 立刻释放，不再占座。
+        if (!(mob instanceof Villager) && !MaidTaskBridge.get().isMahjongTask(mob)) {
+            release(level, binding, "女仆工作模式不是打麻将");
             return;
         }
 
@@ -809,6 +815,11 @@ public final class MobSeats {
     public static int devBound(ServerTables.TableRef key) {
         Map<Seat, Binding> map = BOUND.get(key);
         return map == null ? 0 : map.size();
+    }
+
+    /** 这只生物现在有没有被绑定到某张桌（门控测试用）。 */
+    public static boolean devIsBound(UUID uuid) {
+        return uuid != null && BY_UUID.containsKey(uuid);
     }
 
     /** 当前这张桌已经站定的生物数。 */
