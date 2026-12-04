@@ -30,6 +30,7 @@ import net.minecraftforge.network.PacketDistributor;
 import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.game.GameState;
+import mahjong.game.NoticeKind;
 import mahjong.game.SeatView;
 import mahjong.game.Table;
 import mahjong.game.TableDriver;
@@ -41,6 +42,7 @@ import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.net.ClientboundHand;
+import mahjong.mc.net.ClientboundNotice;
 import mahjong.mc.net.ClientboundOpenSeat;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.net.ModNetwork;
@@ -308,7 +310,7 @@ public final class ServerTables {
                 ServerPlayer player = server.getPlayerList().getPlayer(uuid);
                 if (player != null) {
                     giveEscrow(player, amount);
-                    message(player, "桌子被拆了，取回托管 " + amount + " 钻");
+                    toast(player, "桌子被拆了，取回托管 " + amount + " 钻");
                 } else {
                     PendingStore.get(server).set(uuid, amount);
                 }
@@ -383,12 +385,7 @@ public final class ServerTables {
             if (event instanceof TableDriver.Event.Message m) {
                 ServerPlayer player = server.getPlayerList().getPlayer(m.player());
                 if (player != null) {
-                    message(player, m.text());
-                }
-            } else if (event instanceof TableDriver.Event.ActionBar a) {
-                ServerPlayer player = server.getPlayerList().getPlayer(a.player());
-                if (player != null) {
-                    player.displayClientMessage(Component.literal(a.text()), true);
+                    notice(player, m.kind(), m.text());
                 }
             } else if (event instanceof TableDriver.Event.Seated s) {
                 SEATED.put(s.player(), key);
@@ -396,7 +393,7 @@ public final class ServerTables {
                 if (player != null) {
                     SEATED_PLAYERS.put(s.player(), player);
                     // C1 §6.6：坐下就钉在座位上；开始/离开都在 J 座位面板的 GUI 按钮里
-                    message(player, "已坐下（打牌期间不能走动）：按 J 或潜行右键打开座位面板（开始 / 离开）");
+                    toast(player, "已坐下（打牌期间不能走动）：按 J 或潜行右键打开座位面板（开始 / 离开）");
                 }
                 pending.set(s.player(), s.amount());
                 MahjongMod.LOG.info("[mahjong] {} 入座 {}，托管 {} 钻（{} 人）",
@@ -432,7 +429,7 @@ public final class ServerTables {
             giveEscrow(player, amount);
         }
         pending.remove(uuid);
-        message(player, reason + "；托管 " + amount + " 钻已退回");
+        toast(player, reason + "；托管 " + amount + " 钻已退回");
         MahjongMod.LOG.info("[mahjong] {} {}（托管 {} 钻已退）", name(server, uuid), reason, amount);
     }
 
@@ -543,11 +540,11 @@ public final class ServerTables {
     private static void leaveByShiftClick(ServerPlayer player, ServerLevel level, BlockPos master) {
         TableRef key = SEATED.get(player.getUUID());
         if (key == null) {
-            message(player, "你没坐在麻将桌上（普通右键入座）");
+            chat(player, "你没坐在麻将桌上（普通右键入座）");
             return;
         }
         if (!key.pos().equals(master)) {
-            message(player, "你坐在另一张桌子上；离桌请对那张桌潜行右键，或 /mahjong leave");
+            chat(player, "你坐在另一张桌子上；离桌请对那张桌潜行右键，或 /mahjong leave");
             return;
         }
         TableDriver d = DRIVERS.get(key);
@@ -567,7 +564,7 @@ public final class ServerTables {
      */
     private static void sit(ServerPlayer player, ServerLevel level, BlockPos master) {
         if (SEATED.containsKey(player.getUUID())) {
-            message(player, "你已经在一张桌子上了（潜行右键离桌）");
+            chat(player, "你已经在一张桌子上了（潜行右键离桌）");
             return;
         }
         TableDriver d = driver(level, master);
@@ -592,12 +589,12 @@ public final class ServerTables {
         TableRef key = SEATED.get(player.getUUID());
         TableDriver d = key == null ? null : DRIVERS.get(key);
         if (d == null || player.getServer() == null) {
-            message(player, "没找到你的座位");
+            chat(player, "没找到你的座位");
             return false;
         }
         ServerLevel level = player.getServer().getLevel(key.dimension());
         if (level == null) {
-            message(player, "没找到你的座位");
+            chat(player, "没找到你的座位");
             return false;
         }
         boolean ok = d.act(player.getUUID(), type, kind, level.getGameTime());
@@ -608,7 +605,7 @@ public final class ServerTables {
     private static void leave(ServerPlayer player) {
         TableRef key = SEATED.get(player.getUUID());
         if (key == null) {
-            message(player, "你没坐在麻将桌上");
+            chat(player, "你没坐在麻将桌上");
             return;
         }
         TableDriver d = DRIVERS.get(key);
@@ -616,7 +613,7 @@ public final class ServerTables {
         if (d == null || level == null) {
             SEATED.remove(player.getUUID());
             SEATED_PLAYERS.remove(player.getUUID());
-            message(player, "这张桌子已经不在了");
+            chat(player, "这张桌子已经不在了");
             return;
         }
         d.leave(player.getUUID());
@@ -681,12 +678,12 @@ public final class ServerTables {
         TableRef key = SEATED.get(player.getUUID());
         TableDriver d = key == null ? null : DRIVERS.get(key);
         if (d == null || player.getServer() == null) {
-            message(player, "没找到你的桌子");
+            chat(player, "没找到你的桌子");
             return false;
         }
         ServerLevel level = player.getServer().getLevel(key.dimension());
         if (level == null) {
-            message(player, "没找到你的桌子");
+            chat(player, "没找到你的桌子");
             return false;
         }
         boolean ok = d.startNow(player.getUUID(), level.getGameTime());
@@ -708,7 +705,7 @@ public final class ServerTables {
         try {
             table.reset();
         } catch (IllegalStateException ex) {
-            message(player, "局中不能散桌（先离桌或等这局打完）");
+            chat(player, "局中不能散桌（先离桌或等这局打完）");
             return false;
         }
         TableRef key = SEATED.get(player.getUUID());
@@ -717,7 +714,7 @@ public final class ServerTables {
             d.onReset();
             d.drainEvents();
         }
-        message(player, "已散桌：模式 " + table.mode() + "，庄家 " + table.dealer());
+        chat(player, "已散桌：模式 " + table.mode() + "，庄家 " + table.dealer());
         return true;
     }
 
@@ -736,17 +733,17 @@ public final class ServerTables {
     /** 给命令用：在"我坐的这张桌子"上补 {@code count} 个假人，各带 {@code amount} 钻。 */
     public static int mockSeat(ServerPlayer caller, int count, int amount) {
         if (!mockEnabled()) {
-            message(caller, "假座位没开：在服务器工作目录放一个 .mock-dev 再重启");
+            chat(caller, "假座位没开：在服务器工作目录放一个 .mock-dev 再重启");
             return 0;
         }
         TableRef key = SEATED.get(caller.getUUID());
         TableDriver d = key == null ? null : DRIVERS.get(key);
         if (d == null) {
-            message(caller, "先坐到牌桌上，再补假人");
+            chat(caller, "先坐到牌桌上，再补假人");
             return 0;
         }
         if (d.table().phase() == Table.Phase.RUNNING) {
-            message(caller, "局中不能加假人（等这一局打完）");
+            chat(caller, "局中不能加假人（等这一局打完）");
             return 0;
         }
         ServerLevel level = caller.getServer() == null ? null : caller.getServer().getLevel(key.dimension());
@@ -756,10 +753,10 @@ public final class ServerTables {
         int added = mockSeatAt(level, key, d, count, amount);
         dispatch(level, key, d.drainEvents());
         if (added > 0) {
-            message(caller, "已补 " + added + " 个假人（各 " + amount + " 钻）—— 现在 "
+            chat(caller, "已补 " + added + " 个假人（各 " + amount + " 钻）—— 现在 "
                     + d.table().humanCount() + "/4 真人（含假座位），开局时判定模式");
         } else {
-            message(caller, "没有空座位了（现在 " + d.table().humanCount() + "/4 人）");
+            chat(caller, "没有空座位了（现在 " + d.table().humanCount() + "/4 人）");
         }
         return added;
     }
@@ -884,11 +881,11 @@ public final class ServerTables {
         TableRef key = SEATED.get(caller.getUUID());
         TableDriver d = key == null ? null : DRIVERS.get(key);
         if (d == null) {
-            message(caller, "先坐到牌桌上");
+            chat(caller, "先坐到牌桌上");
             return 0;
         }
         if (d.table().phase() == Table.Phase.RUNNING) {
-            message(caller, "局中不能清假人");
+            chat(caller, "局中不能清假人");
             return 0;
         }
         ServerLevel level = caller.getServer() == null ? null : caller.getServer().getLevel(key.dimension());
@@ -914,7 +911,7 @@ public final class ServerTables {
             MOCK_IDS.remove(id);
             MOCK_REFUND.remove(id);
         }
-        message(caller, "清掉 " + removed + " 个假人");
+        chat(caller, "清掉 " + removed + " 个假人");
         return removed;
     }
 
@@ -1035,7 +1032,7 @@ public final class ServerTables {
             }
             if (pending > 0) {
                 giveEscrow(player, pending);
-                message(player, "取回托管 " + pending + " 钻");
+                toast(player, "取回托管 " + pending + " 钻");
             }
             return;
         }
@@ -1044,7 +1041,7 @@ public final class ServerTables {
             SEATED.remove(player.getUUID());
             if (pending > 0) {
                 giveEscrow(player, pending);
-                message(player, "取回托管 " + pending + " 钻");
+                toast(player, "取回托管 " + pending + " 钻");
             }
             return;
         }
@@ -1060,7 +1057,7 @@ public final class ServerTables {
         if (level != null) {
             pushView(level, key.pos(), player);
         }
-        message(player, d.table().game() == null && d.table().phase() == Table.Phase.SETTLING
+        toast(player, d.table().game() == null && d.table().phase() == Table.Phase.SETTLING
                 ? "已回到 " + seat + " 座；重启前那一局已作废（押注退回），/mahjong confirm 开下一局"
                 : "已回到 " + seat + " 座（牌局还在）");
         MahjongMod.LOG.info("[mahjong] {} 重连回到 {} 座", player.getName().getString(), seat);
@@ -1246,6 +1243,10 @@ public final class ServerTables {
      *
      * <p>桌上亮牌解决"看得见"，这条文字解决"看得清"：谁胡的、胡的什么牌、多少倍、
      * 谁付谁收。<b>每个客户端收到的都是同一份</b>，所以不存在"对面读倒"的问题。</p>
+     *
+     * <p><b>E 之后它只做两件事</b>：给桌上每个人弹一条中央大标题（"第 N 局 · 东家 和牌 ×8"）
+     * 和一条确认提示的 toast，外加一行服务端日志。原来那两行聊天（标题 + 四家收付）
+     * 已经删掉 —— 收付明细本来就在 D4 结算面板里，再往聊天栏打一遍既多余又挡牌桌。</p>
      */
     private static void announceSettlement(ServerLevel level, Table table, TableRef key) {
         if (table.phase() != Table.Phase.SETTLING) {
@@ -1296,12 +1297,22 @@ public final class ServerTables {
                 detail.append(p.name).append(' ').append(game.score(s)).append(" 分 · ");
             }
         }
-        String text = head + "\n" + detail + "（/mahjong confirm 开下一局；"
-                + CONFIRM_SECONDS + " 秒不确认视为离桌）";
-
-        Component message = Component.literal(text);
+        // E：战报<b>不再往聊天栏打两行</b> —— 那两行会直接把牌桌盖住（实机截图）。
+        // 短标题进中央大标题（太长会超出窗口），细节本来就在结算面板里（D4），
+        // 确认的引导进右上角 toast。完整账目仍然只走下面那行服务端日志。
+        String headline;
+        if (game.endReason() == GameState.EndReason.WIN) {
+            headline = "第 " + table.handNumber() + " 局 · " + game.winner() + "家 和牌 ×"
+                    + game.winResult().multiplier;
+        } else if (game.endReason() == GameState.EndReason.DRAW) {
+            headline = "第 " + table.handNumber() + " 局 · 流局";
+        } else {
+            headline = "第 " + table.handNumber() + " 局 · 中止";
+        }
+        String hint = "点「确认下一局」；" + CONFIRM_SECONDS + " 秒不确认视为离桌";
         for (ServerPlayer player : playersAt(key)) {
-            player.sendSystemMessage(message);
+            banner(player, headline);
+            toast(player, hint);
         }
         // 一行账本：谁胡的、收付多少、结算后每家余额 —— V1 对账只需要服务端这一份日志
         StringBuilder wallets = new StringBuilder("余额：");
@@ -1366,7 +1377,7 @@ public final class ServerTables {
                 continue;
             }
             dispatch(level, key, d.drainEvents());
-            message(player, "自动托管入座 " + seat + "（开发用）");
+            chat(player, "自动托管入座 " + seat + "（开发用）");
             MahjongMod.LOG.info("[mahjong] {} 自动入座 {} @{}",
                     player.getName().getString(), seat, entry.getKey().toShortString());
             return;
@@ -1406,8 +1417,47 @@ public final class ServerTables {
         return -1;
     }
 
-    private static void message(ServerPlayer player, String text) {
-        player.displayClientMessage(Component.literal(text), false);
+    // ------------------------------------------------------------------
+    // 提示通道（E · 聊天栏静音）
+    // ------------------------------------------------------------------
+
+    /**
+     * 一条提示按通道分发 —— <b>全工程唯一往玩家眼前写字的地方</b>。
+     *
+     * <p>{@code CHAT} / {@code ACTION_BAR} 用原版机制（聊天栏 / 物品栏上方那一行），
+     * {@code TOAST} / {@code BANNER} 发 {@link ClientboundNotice} 让客户端自己画。
+     * 判据见 {@link NoticeKind} 的类注释。</p>
+     */
+    private static void notice(ServerPlayer player, NoticeKind kind, String text) {
+        if (player == null || text == null || text.isEmpty()) {
+            return;
+        }
+        if (kind.needsPacket()) {
+            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new ClientboundNotice(kind.ordinal(), text));
+            return;
+        }
+        player.displayClientMessage(Component.literal(text), kind == NoticeKind.ACTION_BAR);
+    }
+
+    /** 聊天栏：<b>只给命令回执和报错</b>。 */
+    private static void chat(ServerPlayer player, String text) {
+        notice(player, NoticeKind.CHAT, text);
+    }
+
+    /** 右上角弹一下：入座 / 离桌 / 退款 / 排队 / 重连。 */
+    private static void toast(ServerPlayer player, String text) {
+        notice(player, NoticeKind.TOAST, text);
+    }
+
+    /** 物品栏上方一行：轮到你 / 还在发牌。 */
+    private static void bar(ServerPlayer player, String text) {
+        notice(player, NoticeKind.ACTION_BAR, text);
+    }
+
+    /** 中央大标题：开局 / 和牌 / 流局。 */
+    private static void banner(ServerPlayer player, String text) {
+        notice(player, NoticeKind.BANNER, text);
     }
 
     // ==================================================================

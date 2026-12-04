@@ -129,12 +129,14 @@ public final class TableDriver {
     /** 驱动层要说的话和要退的钱。 */
     public sealed interface Event {
 
-        /** 聊天栏一句话（只发给这个玩家）。 */
-        record Message(UUID player, String text) implements Event {
-        }
-
-        /** 动作条提示（"还剩 N 秒""轮到你"）。 */
-        record ActionBar(UUID player, String text) implements Event {
+        /**
+         * 一条提示，带**通道**（E · 聊天栏静音）。
+         *
+         * <p>{@link NoticeKind} 决定它出现在哪：聊天栏（命令回执 / 报错）、物品栏上方的
+         * 行动条（轮到你 / 还剩 N 秒）、右上角 toast（入座 / 退款 / 排队）、中央大标题
+         * （开局 / 和牌）。以前这些话全挤在聊天栏，一局刷 6–8 行，结算战报直接把牌桌盖住。</p>
+         */
+        record Message(UUID player, NoticeKind kind, String text) implements Event {
         }
 
         /** 有人入座了，托管金额 = amount（ServerTables 要写 PendingStore）。 */
@@ -266,7 +268,7 @@ public final class TableDriver {
             return false;
         }
         if (isSeated(uuid)) {
-            message(uuid, "你已经在这张桌子上了");
+            message(uuid, NoticeKind.CHAT, "你已经在这张桌子上了");
             return false;
         }
         if (!table.isDemoMode() && table.phase() == Table.Phase.RUNNING) {
@@ -274,12 +276,12 @@ public final class TableDriver {
             return false;
         }
         if (!canSit(seat)) {
-            message(uuid, seat + " 已经有人了，换一侧站");
+            message(uuid, NoticeKind.CHAT, seat + " 已经有人了，换一侧站");
             return false;
         }
         int amount = players.drain(uuid);
         if (amount < 0) {
-            message(uuid, "背包里要有麻将钱包（右键钱包可以放钻石）");
+            message(uuid, NoticeKind.CHAT, "背包里要有麻将钱包（右键钱包可以放钻石）");
             return false;
         }
         if (!place(seat, players.id(uuid), uuid, players.name(uuid), amount, now)) {
@@ -309,13 +311,13 @@ public final class TableDriver {
         try {
             table.sit(player, seat);
         } catch (IllegalStateException ex) {
-            message(uuid, ex.getMessage() == null ? "入座失败" : ex.getMessage());
+            message(uuid, NoticeKind.CHAT, ex.getMessage() == null ? "入座失败" : ex.getMessage());
             return false;
         }
         // 坐下之后先等一个筹备期（期间每有人坐下就重置）
         lobbyAt = now + cfg.lobbyTicks();
         out.add(new Event.Seated(uuid, seat, amount));
-        message(uuid, "入座 " + seat + "，托管 " + amount + " 钻；" + cfg.seconds(cfg.lobbyTicks())
+        message(uuid, NoticeKind.TOAST, "入座 " + seat + "，托管 " + amount + " 钻；" + cfg.seconds(cfg.lobbyTicks())
                 + " 秒后开局（现在 " + table.humanCount() + "/4 人，等人可以再坐，急用 /mahjong start）");
         return true;
     }
@@ -328,7 +330,7 @@ public final class TableDriver {
     public boolean leave(UUID uuid) {
         Seat seat = table.seatOf(uuid);
         if (seat == null) {
-            message(uuid, "你没坐在这张桌子上");
+            message(uuid, NoticeKind.CHAT, "你没坐在这张桌子上");
             return false;
         }
         int amount = table.player(seat).wallet;
@@ -344,13 +346,13 @@ public final class TableDriver {
             return;
         }
         if (queue.contains(uuid)) {
-            message(uuid, "你已经在排队了（第 " + position(uuid) + " 位）");
+            message(uuid, NoticeKind.TOAST, "你已经在排队了（第 " + position(uuid) + " 位）");
             return;
         }
         queue.add(uuid);
         Seat waiting = table.waitingSeat();
         String who = waiting == null ? "" : "（这局在等 " + waiting + "）";
-        message(uuid, "局中不能加入，已为你排队第 " + position(uuid) + " 位" + who
+        message(uuid, NoticeKind.TOAST, "局中不能加入，已为你排队第 " + position(uuid) + " 位" + who
                 + "；这一局结束后自动入座");
     }
 
@@ -404,12 +406,12 @@ public final class TableDriver {
     public boolean act(UUID uuid, GameState.ActionType type, int kind, long now) {
         Seat seat = table.seatOf(uuid);
         if (seat == null) {
-            message(uuid, "没找到你的座位");
+            message(uuid, NoticeKind.CHAT, "没找到你的座位");
             return false;
         }
         long wait = gate.remaining(now);
         if (wait > 0) {
-            message(uuid, "还在发牌，等 " + cfg.seconds((int) wait) + " 秒");
+            message(uuid, NoticeKind.ACTION_BAR, "还在发牌，等 " + cfg.seconds((int) wait) + " 秒");
             return false;
         }
         GameState game = table.game();
@@ -422,7 +424,7 @@ public final class TableDriver {
         try {
             table.act(seat, type, actual);
         } catch (IllegalStateException | IllegalArgumentException ex) {
-            message(uuid, ex.getMessage() == null ? "这个动作现在不合法" : ex.getMessage());
+            message(uuid, NoticeKind.CHAT, ex.getMessage() == null ? "这个动作现在不合法" : ex.getMessage());
             return false;
         }
         return true;
@@ -431,31 +433,32 @@ public final class TableDriver {
     /** /mahjong start：跳过筹备期 / 局间窗口，立刻开下一局。 */
     public boolean startNow(UUID uuid, long now) {
         if (table.phase() == Table.Phase.RUNNING) {
-            message(uuid, "已经在打了");
+            message(uuid, NoticeKind.CHAT, "已经在打了");
             return false;
         }
         if (table.humanCount() < 1) {
-            message(uuid, "桌上没人");
+            message(uuid, NoticeKind.CHAT, "桌上没人");
             return false;
         }
         // "我准备好了"：先把自己算作已确认，否则会在"还有别人没确认"上卡死 —— 而那个别人就是自己
         table.confirm(uuid);
         if (table.handNumber() > 0 && !table.allConfirmed()) {
-            message(uuid, "其他人还没确认下一局（规则 31）");
+            message(uuid, NoticeKind.ACTION_BAR, "其他人还没确认下一局（规则 31）");
             return false;
         }
         if (!table.isDemoMode() && !allHumansOnline()) {
-            message(uuid, "有人掉线，等他回来或 " + cfg.seconds(cfg.offlineTicks()) + " 秒宽限结束");
+            message(uuid, NoticeKind.ACTION_BAR,
+                    "有人掉线，等他回来或 " + cfg.seconds(cfg.offlineTicks()) + " 秒宽限结束");
             return false;
         }
         lobbyAt = 0;
         nextHandAt = 0;
         confirmAt = 0;
         if (!beginHand(now)) {
-            message(uuid, "开不了局（余额或座位问题，看聊天栏）");
+            message(uuid, NoticeKind.CHAT, "开不了局（余额或座位问题，见上一条提示）");
             return false;
         }
-        message(uuid, "已开局");
+        message(uuid, NoticeKind.CHAT, "已开局");
         return true;
     }
 
@@ -713,7 +716,7 @@ public final class TableDriver {
             Seat free = freeSeat();
             if (free == null) {
                 it.remove();
-                message(uuid, "桌子坐满了，先不排队了");
+                message(uuid, NoticeKind.TOAST, "桌子坐满了，先不排队了");
                 continue;
             }
             int id = players.id(uuid);
@@ -723,7 +726,7 @@ public final class TableDriver {
             int amount = players.drain(uuid);
             if (amount < 0) {
                 it.remove();
-                message(uuid, "轮到你了，但背包里没有麻将钱包；已取消排队");
+                message(uuid, NoticeKind.CHAT, "轮到你了，但背包里没有麻将钱包；已取消排队");
                 continue;
             }
             Table.Player player = new Table.Player(id, uuid, players.name(uuid), true, amount);
@@ -735,7 +738,7 @@ public final class TableDriver {
             }
             it.remove();
             out.add(new Event.Seated(uuid, free, amount));
-            message(uuid, "排队结束，入座 " + free + "，托管 " + amount + " 钻");
+            message(uuid, NoticeKind.TOAST, "排队结束，入座 " + free + "，托管 " + amount + " 钻");
         }
     }
 
@@ -768,7 +771,7 @@ public final class TableDriver {
         int left = limit - (int) (now - turn.since());
         if (left > 0) {
             if (left % 20 == 0) {
-                out.add(new Event.ActionBar(who.uuid, "还剩 " + (left / 20) + " 秒"));
+                out.add(new Event.Message(who.uuid, NoticeKind.ACTION_BAR, "还剩 " + (left / 20) + " 秒"));
             }
             return;
         }
@@ -841,10 +844,10 @@ public final class TableDriver {
             }
         }
         sb.append(" · /mahjong info 看手牌");
-        out.add(new Event.ActionBar(who.uuid, sb.toString()));
+        out.add(new Event.Message(who.uuid, NoticeKind.ACTION_BAR, sb.toString()));
         String toldKey = "hint" + table.handNumber() + ":" + actor;
         if (told.add(toldKey)) {
-            out.add(new Event.Message(who.uuid, "你出牌：/mahjong d <牌>（Tab 补全），"
+            out.add(new Event.Message(who.uuid, NoticeKind.TOAST, "你出牌：/mahjong d <牌>（Tab 补全），"
                     + cfg.seconds(cfg.discardTicks()) + " 秒不出会判离桌"));
         }
     }
@@ -963,9 +966,15 @@ public final class TableDriver {
     // 小工具
     // ==================================================================
 
-    private void message(UUID uuid, String text) {
-        if (uuid != null) {
-            out.add(new Event.Message(uuid, text));
+    /**
+     * 攒一条提示 —— **通道由调用点决定**（E · 聊天栏静音）。
+     *
+     * <p>每条都必须显式给 {@link NoticeKind}，这是刻意的：让"这句话凭什么写进聊天栏"
+     * 在代码里看得见，而不是靠一个默认值兜底。判据见 {@link NoticeKind} 的类注释。</p>
+     */
+    private void message(UUID uuid, NoticeKind kind, String text) {
+        if (uuid != null && text != null && !text.isEmpty()) {
+            out.add(new Event.Message(uuid, kind, text));
         }
     }
 

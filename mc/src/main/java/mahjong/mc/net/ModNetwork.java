@@ -16,10 +16,13 @@ import mahjong.mc.MahjongMod;
  *
  * <p>公开视图不走这里（它挂在方块实体的 update tag 上，原版帮你发），
  * 所以通道上只有必须"按人下发 / 按人上行"的东西。</p>
+ *
+ * <p><b>协议版本 6</b>（E）：新增 {@link ClientboundNotice}（toast / banner）。
+ * 5 → 6 不兼容 —— 客户端和服务端的包表必须一致，版本不同直接拒绝连接。</p>
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "5";
+    private static final String VERSION = "6";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))
@@ -59,6 +62,12 @@ public final class ModNetwork {
                 .encoder(ClientboundOpenSeat::encode)
                 .decoder(ClientboundOpenSeat::decode)
                 .consumerMainThread(ClientboundOpenSeat::handle)
+                .add();
+        // E：toast / banner。CHAT 和 ACTION_BAR 走原版 displayClientMessage，不占包。
+        CHANNEL.messageBuilder(ClientboundNotice.class, id++)
+                .encoder(ClientboundNotice::encode)
+                .decoder(ClientboundNotice::decode)
+                .consumerMainThread(ClientboundNotice::handle)
                 .add();
     }
 }

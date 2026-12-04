@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 import mahjong.core.Seat;
 import mahjong.core.Tile;
 import mahjong.game.GameState;
+import mahjong.game.NoticeKind;
 import mahjong.game.Table;
 import mahjong.game.TableDriver;
 
@@ -53,6 +54,8 @@ public final class TableDriverTest {
         testLeaveAndDestroy();
         testLeaveConfirm();
         testRestoreGrace();
+        testNoticeChannels();
+        testHandStaysSilent();
 
         System.out.println();
         System.out.println("驱动层自检项：" + checks + "，失败：" + failed);
@@ -440,6 +443,81 @@ public final class TableDriverTest {
     }
 
     // ==================================================================
+    // D14 / D15：E · 聊天栏静音（每条提示走哪个通道）
+    // ==================================================================
+
+    /**
+     * 每条提示的**通道**对不对 —— 这是"聊天栏静音"唯一能在离线验的部分。
+     *
+     * <p>判据（和 {@link NoticeKind} 的类注释一致）：玩家主动敲命令才看得到 → CHAT；
+     * 报错 → CHAT；每秒都在变的状态 → ACTION_BAR；其余状态变化 → TOAST。</p>
+     */
+    private static void testNoticeChannels() {
+        System.out.println("[D14] 消息通道：谁说给谁看（E · 聊天栏静音）");
+
+        // 1）入座是状态变化，不该刷聊天栏
+        Rig r1 = new Rig(101);
+        r1.players.join(A, name(A), 100);
+        r1.driver.sit(Seat.EAST, A, r1.now);
+        r1.drain();
+        check(hasKind(r1.events, NoticeKind.TOAST, "入座"), "入座 → TOAST");
+        check(!hasKind(r1.events, NoticeKind.CHAT, "入座"), "入座不再写聊天栏");
+
+        // 2）没钱包是报错，必须留在聊天栏
+        Rig r2 = new Rig(102);
+        r2.players.join(B, name(B), -1);          // drain 返回 -1 = 背包里没有钱包
+        r2.driver.sit(Seat.EAST, B, r2.now);
+        r2.drain();
+        check(hasKind(r2.events, NoticeKind.CHAT, "钱包"), "没钱包 → CHAT（报错不许藏）");
+
+        // 3）座位被占也是报错
+        Rig r3 = new Rig(103);
+        r3.players.join(A, name(A), 100);
+        r3.driver.sit(Seat.EAST, A, r3.now);
+        r3.drain();
+        r3.players.join(B, name(B), 100);
+        r3.driver.sit(Seat.EAST, B, r3.now);
+        r3.drain();
+        check(hasKind(r3.events, NoticeKind.CHAT, "已经有人了"), "座位被占 → CHAT");
+
+        // 4）发牌门内动作：一闪而过的状态，走行动条
+        Rig r4 = new Rig(104);
+        r4.seat(A, Seat.EAST, 100);
+        r4.advance(r4.cfg.lobbyTicks());
+        check(r4.has(TableDriver.Event.HandStarted.class), "D14 预备：开局了");
+        r4.driver.act(A, GameState.ActionType.DISCARD, firstKind(r4.table, Seat.EAST), r4.now);
+        r4.drain();
+        check(hasKind(r4.events, NoticeKind.ACTION_BAR, "还在发牌"), "发牌门内动作 → ACTION_BAR");
+
+        // 5）"轮到你"是行动条，"你出牌：…"是一次性提示 → toast
+        Rig r5 = new Rig(105);
+        r5.seat(A, Seat.EAST, 100);
+        r5.advance(r5.cfg.lobbyTicks() + r5.cfg.dealPauseTicks());
+        r5.runUntil(() -> hasKind(r5.events, NoticeKind.ACTION_BAR, "轮到你"), 3000);
+        check(hasKind(r5.events, NoticeKind.ACTION_BAR, "轮到你"), "轮到你 → ACTION_BAR");
+        check(hasKind(r5.events, NoticeKind.TOAST, "你出牌"), "出牌指引 → TOAST");
+    }
+
+    /**
+     * <b>E 的验收线</b>：一整局打下来，聊天栏新增 <b>0</b> 条（要求是 ≤ 2）。
+     *
+     * <p>四家都交给 AI（{@code autoActor}），所以这一局里没有任何"命令回执"要进聊天栏；
+     * 会发生的事全是被压到 toast / 行动条的状态提示。这条断言把"静音"从"看着像"
+     * 变成"能变红"。</p>
+     */
+    private static void testHandStaysSilent() {
+        System.out.println("[D15] 一整局：聊天栏 0 条（E 的验收线 ≤ 2）");
+        Rig r = new Rig(106);
+        r.seatAll(100);
+        r.auto.addAll(List.of(A, B, C, D));       // 四家都自动出牌，整局不需要人操作
+        boolean ended = r.runUntil(() -> r.table.phase() == Table.Phase.SETTLING, 20000);
+        check(ended, "一局真的打完了（否则下面的统计没意义）");
+        eq(0, countKind(r.events, NoticeKind.CHAT), "一整局聊天栏 0 条");
+        check(countKind(r.events, NoticeKind.TOAST) > 0, "有 toast（入座 / 出牌指引）");
+        check(countKind(r.events, NoticeKind.ACTION_BAR) > 0, "有行动条（轮到你 / 倒计时）");
+    }
+
+    // ==================================================================
     // 夹具
     // ==================================================================
 
@@ -590,6 +668,28 @@ public final class TableDriverTest {
             }
         }
         return false;
+    }
+
+    /** 有没有一条**指定通道**的提示，且正文含某个片段。 */
+    private static boolean hasKind(List<TableDriver.Event> events, NoticeKind kind, String needle) {
+        for (TableDriver.Event e : events) {
+            if (e instanceof TableDriver.Event.Message m && m.kind() == kind
+                    && m.text().contains(needle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 某个通道的提示条数（E 的验收线就靠它数聊天栏）。 */
+    private static int countKind(List<TableDriver.Event> events, NoticeKind kind) {
+        int n = 0;
+        for (TableDriver.Event e : events) {
+            if (e instanceof TableDriver.Event.Message m && m.kind() == kind) {
+                n++;
+            }
+        }
+        return n;
     }
 
     private static <T extends TableDriver.Event> List<T> events(Class<T> type,
