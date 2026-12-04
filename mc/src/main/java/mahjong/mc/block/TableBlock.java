@@ -27,6 +27,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.StateDefinition;
 import net.minecraft.world.level.block.state.properties.IntegerProperty;
+import net.minecraft.world.level.pathfinder.BlockPathTypes;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -71,6 +72,19 @@ public class TableBlock extends BaseEntityBlock {
     @Override
     public RenderShape getRenderShape(BlockState state) {
         return RenderShape.ENTITYBLOCK_ANIMATED;
+    }
+
+    /**
+     * 牌桌对寻路是**整块障碍**。
+     *
+     * <p>桌子的碰撞箱只有 0.89 格高、又是自定义方块，原版 {@code WalkNodeEvaluator}
+     * 会把它当成可走的 OPEN 节点；女仆/村民寻路到桌子对面时会直接往桌面上走，
+     * 然后卡在桌角。这里显式返回 {@link BlockPathTypes#BLOCKED}，pathfinder 才会绕桌走。</p>
+     */
+    @Override
+    public BlockPathTypes getBlockPathType(BlockState state, BlockGetter level, BlockPos pos,
+                                          @Nullable net.minecraft.world.entity.Mob mob) {
+        return BlockPathTypes.BLOCKED;
     }
 
     /**

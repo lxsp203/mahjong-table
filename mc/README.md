@@ -3,6 +3,15 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.26（2026-12-04）**：**G —— 女仆/村民在筹备期最后 10 秒寻路入座**。
+> 新 `mc/mob/MobSeats`：TLM 女仆按注册名识别（不引 TLM 编译依赖），原版村民 `instanceof Villager`；
+> `TableDriver.lobbyRemaining` 提供 10 秒窗口；到座后 `setNoAi` 定格 / 免伤 / 防推；真人顶座、
+> 拆桌、关桌释放；实体 `mahjong:seat` 标记 + `EntityJoinLevelEvent` 重启恢复；`TableBlock`
+> 声明寻路 `BLOCKED`，修掉"卡桌角"。专用服务端 `.mob-test` / `.mob-test-cross` /
+> `.mob-restore-test` 全 PASS；自检 **4230**；`gradlew build` → `mahjong-0.5.26.jar`。
+> **同时修 E1**：`TableStore` 按 `Table.version()` 标脏，真实 `mahjong_tables.dat` 现在会写座位/局号/钱包。
+> **TLM 1.5.3 的 dev mixin 与 Forge 47.4.20 userdev 不兼容，女仆自动化只到代码路径，需正式客户端点一次**。
+>
 > **v0.5.25（2026-12-04）**：**B/C —— 玉石牌面 + 卡通鱼 + 牌桌细节**。新 `tools/TileArt.java`
 > 把 34 面画成青玉（渐变 / 石纹 / 抛光 / 凹刻，每张牌用 kind 做种子）；**条 = 竖着的卡通鱼**
 > （圆头、大眼、咧嘴带牙、背鳍/胸鳍、分叉长尾），**排法完全按饼 `PIPS`**（3 斜、5 2-1-2、

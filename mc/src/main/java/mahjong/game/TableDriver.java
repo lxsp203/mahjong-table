@@ -867,6 +867,23 @@ public final class TableDriver {
         return left <= 0 ? 0 : (int) Math.min(Integer.MAX_VALUE, left);
     }
 
+    /**
+     * 筹备期还剩多少 tick；{@code -1} = 现在不在筹备期（局中 / 局间 / 确认窗口 / 桌上没人）。
+     *
+     * <p>G 的"最后 10 秒开始吸女仆和村民"需要一个只读的节奏查询面。驱动层本来就持有
+     * {@code lobbyAt}，但它是私有的；把这段判断留在这里，MC 层（{@code MobSeats}）就不用
+     * 自己猜"现在离开局还有多久"，也能被 {@code TableDriverTest} 离线验。</p>
+     *
+     * <p>已经到点但还没被 tick 开局的瞬间返回 {@code 0}（不是 {@code -1}）—— 调用方
+     * 仍可把 {@code 0 <= rem <= threshold} 当成"最后窗口"。</p>
+     */
+    public long lobbyRemaining(long now) {
+        if (table.phase() != Table.Phase.WAITING || lobbyAt == 0) {
+            return -1L;
+        }
+        return Math.max(0L, lobbyAt - now);
+    }
+
     /** 现在在等谁（发牌门内 / 人机回合 / 局间都是 null）。 */
     public Seat waitingSeat(long now) {
         return presenting(now) ? null : table.waitingSeat();

@@ -244,8 +244,9 @@ public final class Table {
     /** 按 UUID 确认下一局（规则 31）。 */
     public void confirm(java.util.UUID uuid) {
         Seat seat = seatOf(uuid);
-        if (seat != null) {
+        if (seat != null && !confirmed[seat.index()]) {
             confirmed[seat.index()] = true;
+            version++;
         }
     }
 
@@ -565,10 +566,11 @@ public final class Table {
 
     public void confirm(int playerId) {
         Seat seat = seatOf(playerId);
-        if (seat == null) {
+        if (seat == null || confirmed[seat.index()]) {
             return;
         }
         confirmed[seat.index()] = true;
+        version++;
     }
 
     public boolean allConfirmed() {
@@ -625,8 +627,12 @@ public final class Table {
             seats[s.index()] = null;
             confirmed[s.index()] = true;
         }
-        if (humanCount() == 0) {
+        if (!leaving.isEmpty()) {
+            version++;
+        }
+        if (humanCount() == 0 && phase != Phase.CLOSED) {
             phase = Phase.CLOSED;
+            version++;
         }
     }
 

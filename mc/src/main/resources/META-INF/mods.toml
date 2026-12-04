@@ -4,7 +4,7 @@ license="All Rights Reserved"
 
 [[mods]]
 modId="mahjong"
-version="0.5.25"
+version="0.5.26"
 displayName="Mahjong Table"
 authors="lxxxp"
 description='''
@@ -22,5 +22,13 @@ A playable mahjong table with a real rules engine. Sit down, and the tiles are o
     modId="minecraft"
     mandatory=true
     versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"
+
+# G：装了 Touhou Little Maid 时，女仆会被请到空座；没装只影响女仆，村民照常。
+[[dependencies.mahjong]]
+    modId="touhou_little_maid"
+    mandatory=false
+    versionRange="[1.5.0,)"
     ordering="NONE"
     side="BOTH"

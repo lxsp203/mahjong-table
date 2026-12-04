@@ -41,6 +41,7 @@ import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
+import mahjong.mc.mob.MobSeats;
 import mahjong.mc.net.ClientboundHand;
 import mahjong.mc.net.ClientboundNotice;
 import mahjong.mc.net.ClientboundOpenSeat;
@@ -155,6 +156,14 @@ public final class ServerTables {
     private static final Map<UUID, ServerPlayer> SEATED_PLAYERS = new HashMap<>();
     /** 已经播报过结算的局号（每局只发一次）。 */
     private static final Map<TableRef, Integer> SETTLED = new HashMap<>();
+    /**
+     * 上次给 {@link TableStore} 标脏时看到的 {@link Table#version()}。
+     *
+     * <p>E1 的真实写盘契约是 {@code SavedData} 只有 dirty 才写。以前只有建桌 / 拆桌会
+     * {@code setDirty()}，座位、局号、钱包、确认状态变化都不会落盘 —— 4224 项测试直接调
+     * {@code TableNbt.save()}，测不到这一层。这里按版本号补上。</p>
+     */
+    private static final Map<TableRef, Integer> LAST_VERSION = new HashMap<>();
 
     // ------------------------------------------------------------------
     // 开发钩子
@@ -294,6 +303,9 @@ public final class ServerTables {
         MinecraftServer server = level.getServer();
         Table table = TableStore.get(level).get(master);
 
+        // 0) G：先把这张桌子上的女仆/村民放掉，再拆座位和方块
+        MobSeats.releaseTable(level, key);
+
         // 1) 先清"登记还在、座位已经不在表里"的脏数据（钱记在待领表里）
         List<UUID> stale = new ArrayList<>();
         for (Map.Entry<UUID, TableRef> entry : SEATED.entrySet()) {
@@ -327,6 +339,7 @@ public final class ServerTables {
         TableStore.get(level).remove(master);
         force(level, master, false);
         SETTLED.remove(key);
+        LAST_VERSION.remove(key);
     }
 
     /** 玩家坐的桌子（没有就 null）。<b>不看玩家当前在哪个维度</b>。 */
@@ -767,6 +780,16 @@ public final class ServerTables {
         return added;
     }
 
+    /**
+     * 开发自测用：补假座位并立刻把 {@code Seated} 事件派发出去（{@code mockSeatAt} 只入座，
+     * 不 dispatch）。G 的 {@code DevMobSeats} 需要一个"不用真人登录也能开局"的桌子。
+     */
+    public static int devMockSeat(ServerLevel level, TableRef key, TableDriver d, int count, int amount) {
+        int added = mockSeatAt(level, key, d, count, amount);
+        dispatch(level, key, d.drainEvents());
+        return added;
+    }
+
     /** 真正的入座：假人不碰背包，余额直接记在 {@code Table.Player.wallet} 里。 */
     public static int mockSeatAt(ServerLevel level, TableRef key, TableDriver d, int count, int amount) {
         int added = 0;
@@ -836,6 +859,7 @@ public final class ServerTables {
         SEATED_PLAYERS.clear();
         FORCED.clear();
         SETTLED.clear();
+        LAST_VERSION.clear();
         TableStore.get(level).devReplace(TableNbt.load(nbt));
         restoreSeats(level.getServer());
     }
@@ -861,7 +885,7 @@ public final class ServerTables {
      * <p>专用服务器没有"客户端摆桌"这条路，而 V2 要验的是"坐下 → 被踢 → 重连"，
      * 所以脚本用 {@code .v2-table} 让服务端自己放一张。</p>
      */
-    private static void devPlaceTable(ServerLevel level, BlockPos master) {
+    public static void devPlaceTable(ServerLevel level, BlockPos master) {
         if (TableStore.get(level).get(master) != null) {
             unregister(level, master);
         }
@@ -1121,6 +1145,18 @@ public final class ServerTables {
             // 1) 驱动层：掉线 / 开局 / 换局 / 超时 / 推进 / 提示
             d.tick(now);
             dispatch(level, key, d.drainEvents());
+
+            // 1.2) G：筹备期最后 10 秒请女仆/村民走到空座。
+            // 必须在 d.tick 之后：这时开局 / 队列 / 真人顶座都已经落定；
+            // 也必须在实体 tick 之后（本事件就是 LevelTickEvent.END），导航才不会被 AI 覆盖。
+            MobSeats.tick(level, key, table, d, now);
+
+            // 1.3) E1：Table 状态变了就标脏 —— SavedData 只在 dirty 时写盘。
+            int tableVersion = table.version();
+            Integer storedVersion = LAST_VERSION.put(key, tableVersion);
+            if (storedVersion == null || storedVersion != tableVersion) {
+                TableStore.get(level).setDirty();
+            }
 
             // 1.5) 坐下即锁定位置（C1 §6.6）：打牌时人不能走，手才动得起来
             lockSeats(level, entry.getKey(), table);
@@ -1497,12 +1533,15 @@ public final class ServerTables {
                 }
             }
         }
+        // G：生物标记和实体一起存档；只清运行时映射，不释放生物。
+        MobSeats.onServerStopping();
         DRIVERS.clear();
         SEATED.clear();
         SEATED_PLAYERS.clear();
         AUTO.clear();
         SETTLED.clear();
         FORCED.clear();
+        LAST_VERSION.clear();
         MOCK.clear();
         MOCK_NAMES.clear();
         MOCK_IDS.clear();

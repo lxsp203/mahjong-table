@@ -42,6 +42,7 @@ public final class TableDriverTest {
 
     public static void main(String[] args) {
         testFirstHand();
+        testLobbyRemaining();
         testSecondHand();
         testStartNow();
         testGateRejectsAction();
@@ -95,6 +96,27 @@ public final class TableDriverTest {
         r.advance(1);
         check(!r.driver.presenting(r.now), "门放完了");
         eq(0, r.driver.readyIn(r.now), "门外 readyIn = 0");
+    }
+
+    // ==================================================================
+    // D17：筹备期剩余（G · 最后 10 秒窗口的纯逻辑入口）
+    // ==================================================================
+
+    private static void testLobbyRemaining() {
+        System.out.println("[D17] 筹备期剩余：只在 WAITING 的 lobby 里有值");
+        Rig r = new Rig(1701L);
+        eq(-1L, r.driver.lobbyRemaining(r.now), "没坐下 / 没排筹备期 -> -1");
+
+        r.seat(A, Seat.EAST, 100);
+        eq((long) r.cfg.lobbyTicks(), r.driver.lobbyRemaining(r.now),
+                "刚坐下：剩余 = lobbyTicks");
+        r.advance(5);
+        eq((long) r.cfg.lobbyTicks() - 5, r.driver.lobbyRemaining(r.now),
+                "过 5 tick：剩余递减");
+
+        r.advance(r.cfg.lobbyTicks());
+        eq(Table.Phase.RUNNING, r.table.phase(), "到点已开局");
+        eq(-1L, r.driver.lobbyRemaining(r.now), "开局后不在筹备期 -> -1");
     }
 
     // ==================================================================
