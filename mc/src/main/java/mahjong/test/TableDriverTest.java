@@ -54,6 +54,7 @@ public final class TableDriverTest {
         testLeaveAndDestroy();
         testLeaveConfirm();
         testRestoreGrace();
+        testRestoreSettlingConfirm();
         testNoticeChannels();
         testHandStaysSilent();
 
@@ -440,6 +441,69 @@ public final class TableDriverTest {
         check(d2.isSeated(A), "D13.b 登录过一次的人按普通宽限（还没到）");
         d2.tick(++t);
         check(!d2.isSeated(A), "D13.b 普通宽限到了就踢");
+    }
+
+    // ==================================================================
+    // D16：局末恢复时 33b 不能越过恢复宽限
+    // ==================================================================
+
+    /**
+     * 局中存档恢复出来的是 {@code SETTLING}（本局作废、押注退回），而 33b 的确认窗口
+     * 只有 30 秒 —— 如果它按"所有未确认的真人"算，开服半分钟就会把**还没登录**的人
+     * 全部踢下座位，5 分钟的恢复宽限等于没有（README 里挂了很久的那条 ⚠️）。
+     *
+     * <p>{@code [D13]} 用的是 {@code WAITING} 快照，所以永远走不到这一支；这里用
+     * <b>局中（RUNNING）</b>快照把恢复落在 {@code SETTLING}，然后明确一条：
+     * <b>33b 只踢"在线且未确认"的人</b>，没登录的人由恢复宽限收尾。</p>
+     */
+    private static void testRestoreSettlingConfirm() {
+        System.out.println("[D16] 局末恢复：33b 只踢在线未确认者（不越过 E1 的恢复宽限）");
+
+        // 先真的开一局，让快照落在 RUNNING
+        Rig r = new Rig(107);
+        r.seatAll(100);
+        check(r.driver.startNow(A, r.now), "D16 先开一局（快照要落在局中）");
+        eq(Table.Phase.RUNNING, r.table.phase(), "D16 快照前是 RUNNING");
+
+        Table restored = Table.restore(r.table.snapshot());
+        eq(Table.Phase.SETTLING, restored.phase(), "D16 局中快照恢复成 SETTLING");
+
+        // 恢复后：四家都还没登录（开服那一刻的真实情况）
+        FakePlayers people = new FakePlayers();
+        for (UUID u : List.of(A, B, C, D)) {
+            people.join(u, name(u), 100);
+            people.setOffline(u);
+        }
+        TableDriver d = new TableDriver(restored, r.cfg, people, u -> false);
+        d.onRestore();
+
+        long now = 0;
+        for (int i = 0; i < r.cfg.confirmTicks() + 1; i++) {
+            d.tick(++now);
+        }
+        for (UUID u : List.of(A, B, C, D)) {
+            check(d.isSeated(u), "D16 33b 超时点（" + r.cfg.confirmTicks() + " tick）没踢没登录的 "
+                    + name(u));
+        }
+
+        // 登录了但一直不点确认：33b 照常判离桌（规则没被放松）
+        people.setOnline(A);
+        for (int i = 0; i < r.cfg.confirmTicks() + 1; i++) {
+            d.tick(++now);
+        }
+        check(!d.isSeated(A), "D16 登录了但不确认 → 33b 照常判离桌");
+        for (UUID u : List.of(B, C, D)) {
+            check(d.isSeated(u), "D16 还没登录的 " + name(u) + " 仍在座（由恢复宽限收尾）");
+        }
+
+        // 剩下的三个人到恢复宽限才走 —— 不是被 30 秒的确认超时踢掉的
+        while (now < r.cfg.restoreOfflineTicks()) {
+            d.tick(++now);
+        }
+        d.tick(++now);
+        for (UUID u : List.of(B, C, D)) {
+            check(!d.isSeated(u), "D16 到恢复宽限才判离桌：" + name(u));
+        }
     }
 
     // ==================================================================

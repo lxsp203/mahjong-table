@@ -614,9 +614,15 @@ public final class TableDriver {
             confirmAt = now + cfg.confirmTicks();
             return;
         }
-        // 规则 33b：局末确认超时 → 视为离桌（退款 + 释放座位）
+        // 规则 33b：局末确认超时 → 视为离桌（退款 + 释放座位）。
+        // **只踢"在线且未确认"的人**：从存档恢复（E1）时，座位已经回来了、人还没登录，
+        // 他们有 5 分钟的恢复宽限（expireOffline）；30 秒的确认超时如果按"所有未确认的人"算，
+        // 开服半分钟就会把还没进来的人全踢掉（README 里挂了很久的那条 ⚠️）。
         if (confirmAt != 0 && now >= confirmAt && !table.allConfirmed()) {
-            table.timeoutConfirm();
+            table.timeoutConfirm(seat -> {
+                Table.Player p = table.player(seat);
+                return p != null && p.uuid != null && players.online(p.uuid);
+            });
             settleKicked(cfg.seconds(cfg.confirmTicks()) + " 秒未确认下一局，已视为离桌");
             confirmAt = table.allConfirmed() ? 0 : now + cfg.confirmTicks();
         }

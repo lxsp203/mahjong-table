@@ -594,13 +594,27 @@ public final class Table {
      * 否则那 20 秒筹备期会一直重试、永远开不了局（2026-12-01 实机踩到）。</p>
      */
     public void timeoutConfirm() {
+        timeoutConfirm(null);
+    }
+
+    /**
+     * 同上，但只处理 {@code eligible} 选中的座位（{@code null} = 不限）。
+     *
+     * <p><b>为什么要有这个过滤</b>：局中/局末从存档恢复（E1）时，座位已经回到
+     * {@code Table}，人却还没登录。33b 的 30 秒确认超时如果按"所有未确认的真人"算，
+     * 开服半分钟就会把还没进来的人全部踢掉，5 分钟的恢复宽限等于没有（README 里那条 ⚠️）。
+     * 所以驱动层在 {@code SETTLING} 只交"在线且未确认"的人进来；
+     * <b>没登录的人由驱动层的恢复宽限（{@code expireOffline}）收尾</b>。</p>
+     */
+    public void timeoutConfirm(java.util.function.Predicate<Seat> eligible) {
         if (phase != Phase.SETTLING && phase != Phase.WAITING) {
             return;
         }
         List<Seat> leaving = new ArrayList<>();
         for (Seat s : Seat.values()) {
             Player p = seats[s.index()];
-            if (p != null && p.human && !confirmed[s.index()]) {
+            if (p != null && p.human && !confirmed[s.index()]
+                    && (eligible == null || eligible.test(s))) {
                 leaving.add(s);
             }
         }
