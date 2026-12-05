@@ -39,6 +39,8 @@ public final class PreviewTiles {
     private static final double SCALE = 132.0;
 
     private static final Color C_WOOD = new Color(0x4A, 0x2F, 0x1C);
+    /** 底座 / 桌腿 / 束腰（和上面那块木料不同色）。 */
+    private static final Color C_WOOD_BASE = new Color(0x2A, 0x25, 0x20);
     private static final Color C_GOLD = new Color(0xC9, 0xA9, 0x61);
     private static final Color C_FELT = new Color(0x17, 0x50, 0x3F);
 
@@ -134,6 +136,7 @@ public final class PreviewTiles {
             Color base = switch (p.kind()) {
                 case GOLD -> C_GOLD;
                 case TOP -> C_FELT;
+                case WOOD_BASE -> C_WOOD_BASE;
                 case WOOD -> C_WOOD;
             };
             Color side = p.kind() == TableParts.Kind.TOP ? C_WOOD : base;

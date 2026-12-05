@@ -3,6 +3,17 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.28（2026-12-05）**：**桌体在游戏里能看见了 + 离线渲染器 + 上下两色 + 钱包退款修复**。
+> `TableRenderer` 的木料 / 金料 UV 起点从写死的 `0.5` 改成 `TileAtlas.WOOD_X / ATLAS`（= 0.25）：
+> 图集扩到 2048² 后这个数没跟着改，木料采到 (1024,0) 的透明区，`entityCutoutNoCull` 把整张
+> 桌体当镂空扔掉（表现：只剩一张绿纸浮在空中）。新 `tools/RenderTable.java` + `render-table.bat`：
+> 透视相机 + 逐像素 z-buffer 的离线渲染，桌体 / 136 张牌 / 骰子全用真图集 → `docs/table-render*.png`。
+> 桌体拆成上下两色：台面侧板 / 凸边 = 紫檀，底座 / 桌腿 / 束腰 = 深胡桃
+> （`TableParts.Kind.WOOD_BASE`，图集 (576,0) 多一块 64² 底座木料）。
+> 钱包：`giveEscrow` 以前只往"第一个钱包"里塞、塞不下就发新的，坐/离一局就多一个空钱包；
+> 改成先填满背包里所有钱包、全满了才发新的。自检 4230 全绿；`gradlew build` →
+> `mahjong-0.5.28.jar`。
+>
 > **v0.5.27（2026-12-04）**：**GUI 牌面高清 + TLM「打麻将」工作模式**。
 > `ui.png` 256²/32×44 → **1024²/128×176（1:1）**；`UiKit.tileIcon` 读 GUI 图集（无 mipmap），
 > 选牌 / HUD / M 全部生效（`ui.png` 912 KB，jar 2.60 MB）。新 `src/tlm/java`：
@@ -165,13 +176,14 @@ test-link.bat           :: 接缝自检：布局 159 项 + 一整局每步 8 条
 test-layout.bat         :: 只有布局 159 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
+render-table.bat        :: 牌桌离线渲染（真贴图 + 透视 + 阴影）-> docs/table-render*.png
 gen-textures.bat        :: 重新生成图集（桌面/木料/金料/34 牌面/牌背/牌侧/骰子）
 autotest-server.bat     :: 服务端自动验收：自己放桌 + 4 个假座位打三局（含 33b），~3 分钟，不开窗口
 autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩家点输入层打完一局，~1.5 分钟
 autotest-v.bat afk      :: V4：坐下不动 -> 40 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.27.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.28.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 

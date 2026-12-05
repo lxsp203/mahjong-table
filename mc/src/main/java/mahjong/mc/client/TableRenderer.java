@@ -67,6 +67,17 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final float TILE_UV = 64f / ATLAS;
     /** 桌面区域（512px）。 */
     private static final float TOP_UV = 512f / ATLAS;
+    /**
+     * 三种材质在图集里的 u 起点（像素 → UV）。<b>不要写死数字</b>：1024² 图集时代这里
+     * 是 {@code 0.5}，图集扩到 2048² 后没跟着改，整张桌体就被当成镂空扔掉了。
+     * 现在统一从 {@link TileAtlas} 的像素坐标算。
+     */
+    private static final float WOOD_U = TileAtlas.WOOD_X / ATLAS;
+    /** 底座 / 桌腿 / 束腰那一块木料（另一块色）。 */
+    private static final float WOOD_BASE_U = TileAtlas.WOOD_BASE_X / ATLAS;
+    /** 金料。 */
+    private static final float GOLD_U = TileAtlas.GOLD_X / ATLAS;
+    private static final float GOLD_V = TileAtlas.GOLD_Y / ATLAS;
 
     private static final float HALF = (float) TableGeom.TABLE_HALF;
     /** 绒布上表面 = 布局里 y=0 的那一层。 */
@@ -119,9 +130,14 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         // 几何只有一份：和离线预览读的是同一个 TableParts.all()
         for (TableParts.Part p : TableParts.all()) {
             boolean isTop = p.kind() == TableParts.Kind.TOP;
-            // 木料从 (0.5, 0) 起，金料从 (0.5, 64px) 起
-            float u0 = isTop ? 0f : 0.5f;
-            float v0 = p.kind() == TableParts.Kind.GOLD ? TILE_UV : 0f;
+            // 台面的顶面由 topFace() 铺桌面图；它的侧面用"上面那块"木料。
+            // 底座 / 桌腿 / 束腰用另一块木料（上下两色）。
+            float u0 = switch (p.kind()) {
+                case GOLD -> GOLD_U;
+                case WOOD_BASE -> WOOD_BASE_U;
+                default -> WOOD_U;
+            };
+            float v0 = p.kind() == TableParts.Kind.GOLD ? GOLD_V : 0f;
             box(vc, m, packedLight, packedOverlay,
                     p.x0(), p.y0(), p.z0(), p.x1(), p.y1(), p.z1(),
                     isTop, u0, v0, cx0, cx1, cz0, cz1);
@@ -154,8 +170,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     /**
      * 轴对齐长方体，<b>裁剪到本列</b>。
      *
-     * @param isTop kind == TOP 时，顶面用桌面区域
-     * @param u0    v 起点：木料 (0.5, 0)，金料 (0.5, TILE_UV)
+     * @param isTop kind == TOP 时，顶面用桌面区域；侧面永远是木料
+     * @param u0    贴图 u 起点：木料 / 金料都是 {@link #WOOD_U}（512/2048）
+     * @param v0    贴图 v 起点：木料 0，金料 {@link #GOLD_V}
      */
     private static void box(VertexConsumer vc, Matrix4f m, int light, int ov,
                             float x0, float y0, float z0,

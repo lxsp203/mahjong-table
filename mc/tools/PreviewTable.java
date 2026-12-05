@@ -32,6 +32,8 @@ public final class PreviewTable {
 
     // 三种材质的基础色
     private static final Color C_WOOD = new Color(0x5C, 0x3B, 0x22);
+    /** 底座 / 桌腿 / 束腰（和上面那块木料不同色）。 */
+    private static final Color C_WOOD_BASE = new Color(0x2A, 0x25, 0x20);
     private static final Color C_GOLD = new Color(0xC9, 0xA9, 0x63);
     private static final Color C_FELT = new Color(0x1E, 0x5E, 0x4F);
 
@@ -84,6 +86,7 @@ public final class PreviewTable {
         Color base = switch (p.kind()) {
             case GOLD -> C_GOLD;
             case TOP -> C_FELT;
+            case WOOD_BASE -> C_WOOD_BASE;
             case WOOD -> C_WOOD;
         };
 

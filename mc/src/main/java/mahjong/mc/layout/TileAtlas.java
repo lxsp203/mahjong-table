@@ -5,10 +5,11 @@ package mahjong.mc.layout;
  *
  * <p>图集 2048² 的划分：</p>
  * <pre>
- *   桌面  (0,0)      512²     uv 0.0000–0.2500
- *   木料  (512,0)     64²
- *   金料  (512,64)    64²
- *   牌图  (0,512) 起   8 列 × 128×176：
+ *   桌面      (0,0)       512²     uv 0.0000–0.2500
+ *   木料·上   (512,0)      64²     台面侧板 / 凸边
+ *   底座木料  (576,0)      64²     底座 / 桌腿 / 束腰（和上面的木料不同色）
+ *   金料      (512,64)     64²
+ *   牌图      (0,512) 起   8 列 × 128×176：
  *        槽 0–33 = 34 种牌面，槽 34 = 牌背，槽 35 = 牌侧
  * </pre>
  *
@@ -18,6 +19,17 @@ public final class TileAtlas {
 
     /** 图集边长。 */
     public static final int SIZE = 2048;
+    /** 一块材质（木料 / 底座木料 / 金料）的边长。 */
+    public static final int MAT = 64;
+    /** 台面侧板 / 凸边的木料。 */
+    public static final int WOOD_X = 512;
+    public static final int WOOD_Y = 0;
+    /** 底座 / 腿 / 束腰的木料（另一块色）。 */
+    public static final int WOOD_BASE_X = 576;
+    public static final int WOOD_BASE_Y = 0;
+    /** 金料。 */
+    public static final int GOLD_X = 512;
+    public static final int GOLD_Y = 64;
     /** 一个牌面 / 牌背的像素尺寸。 */
     public static final int FACE_W = 128;
     public static final int FACE_H = 176;

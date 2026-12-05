@@ -5,7 +5,7 @@
   "item.mahjong.table.desc": "Right-click to sit · sneak + right-click opens the seat panel",
   "item.mahjong.table.more": "5×5 · flat ground · locks mid-hand · 4 humans for real money",
   "item.mahjong.wallet.desc": "Diamonds only",
-  "item.mahjong.wallet.more": "9 slots · escrowed when you sit · refunded on leave",
+  "item.mahjong.wallet.more": "9 slots · all diamonds escrowed on sit (the empty wallet stays) · refunded on leave",
   "item.mahjong.dice.desc": "Buy from a mason for 2 emeralds",
   "item.mahjong.dice.more": "1 die + 4 planks = mahjong table",
   "tooltip.mahjong.shift": "Hold Shift for details",

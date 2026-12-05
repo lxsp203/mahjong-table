@@ -16,8 +16,10 @@ public final class TableParts {
 
     /** 盒子用哪种材质。 */
     public enum Kind {
-        /** 木料。 */
+        /** 木料（台面侧板、凸边）—— 图集里 (512,0) 那一块。 */
         WOOD,
+        /** 底座木料（底座 / 桌腿 / 束腰）—— 图集里 (576,0)，和上面那块不同色。 */
+        WOOD_BASE,
         /** 金料（箍线、饰线）。 */
         GOLD,
         /** 台面板：顶面用桌面贴图，其余面用木料。 */
@@ -66,7 +68,7 @@ public final class TableParts {
         List<Part> out = new ArrayList<>(48);
 
         // ---- 底座 ----
-        out.add(new Part(Kind.WOOD, -PLINTH_HALF, 0f, -PLINTH_HALF,
+        out.add(new Part(Kind.WOOD_BASE, -PLINTH_HALF, 0f, -PLINTH_HALF,
                 PLINTH_HALF, PLINTH_Y1, PLINTH_HALF));
         // 底座上沿一道金边（只做一圈窄边，不能铺成整片金板）
         ring(out, PLINTH_HALF + 0.015f, 0.04f, PLINTH_Y1, PLINTH_Y1 + 0.018f);
@@ -76,7 +78,7 @@ public final class TableParts {
             for (int sz = -1; sz <= 1; sz += 2) {
                 float x = sx * LEG_AT;
                 float z = sz * LEG_AT;
-                out.add(new Part(Kind.WOOD,
+                out.add(new Part(Kind.WOOD_BASE,
                         x - LEG_HALF, PLINTH_Y1, z - LEG_HALF,
                         x + LEG_HALF, LEG_Y1, z + LEG_HALF));
                 out.add(new Part(Kind.GOLD,
@@ -86,7 +88,7 @@ public final class TableParts {
         }
 
         // ---- 束腰 ----
-        out.add(new Part(Kind.WOOD, -WAIST_HALF, WAIST_Y0, -WAIST_HALF,
+        out.add(new Part(Kind.WOOD_BASE, -WAIST_HALF, WAIST_Y0, -WAIST_HALF,
                 WAIST_HALF, WAIST_Y1, WAIST_HALF));
         // 束腰上沿的金箍，压在台面下面形成阴影线（同样只做窄边）
         ring(out, WAIST_HALF + 0.03f, 0.05f, WAIST_Y1 - 0.025f, WAIST_Y1);

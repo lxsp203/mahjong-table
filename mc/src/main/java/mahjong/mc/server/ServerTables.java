@@ -17,7 +17,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
-import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraftforge.event.TickEvent;
@@ -448,7 +447,7 @@ public final class ServerTables {
             giveEscrow(player, amount);
         }
         pending.remove(uuid);
-        toast(player, reason + "；托管 " + amount + " 钻已退回");
+        toast(player, reason + "；托管 " + amount + " 钻已退回背包里的钱袋");
         MahjongMod.LOG.info("[mahjong] {} {}（托管 {} 钻已退）", name(server, uuid), reason, amount);
     }
 
@@ -1430,33 +1429,42 @@ public final class ServerTables {
     // 钱包
     // ==================================================================
 
-    /** 把托管的钱装回钱包（没有钱包就发一个新的，装不下就掉在脚下）。 */
+    /**
+     * 把托管的钱装回钱包。
+     *
+     * <p><b>先把背包里已有的钱包全部填满，实在装不下才发新钱包。</b> 以前只往"找到的第一个
+     * 钱包"里塞，塞不下就直接 {@code new} 一个 —— 而那个 first 一旦满了（576），每次退款
+     * 都会多出一个新钱包：玩家坐一局、离一局，背包里就多一个，滚几次就攒出一堆空钱包。
+     * 2026-12-05 实机就是这样攒到 5 个（576 + 200 + 3 个空的），并误以为"托管没成功"。</p>
+     *
+     * <p>钱包是可合成物品，玩家本来就能有好几个；退款只负责把"金额"放回去，不该顺手发新物品。</p>
+     */
     public static void giveEscrow(ServerPlayer player, int amount) {
+        if (amount <= 0) {
+            return;
+        }
         int left = amount;
-        int guard = 0;
-        while (left > 0 && guard++ < 64) {
-            int slot = findWallet(player);
-            if (slot >= 0) {
-                left = WalletItem.fill(player.getInventory().getItem(slot), left);
-                if (left <= 0) {
-                    return;
-                }
+        // 1) 已有的钱包先装满（可能不止一个）
+        for (int i = 0; i < player.getInventory().getContainerSize() && left > 0; i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (stack.getItem() instanceof WalletItem) {
+                left = WalletItem.fill(stack, left);
             }
+        }
+        // 2) 全满了才发新钱包；连背包都塞不进去就掉在脚下
+        int made = 0;
+        while (left > 0 && made < 64) {
             ItemStack wallet = new ItemStack(ModItems.WALLET.get());
             left = WalletItem.fill(wallet, left);
             if (!player.getInventory().add(wallet)) {
                 player.drop(wallet, false);
             }
+            made++;
         }
-    }
-
-    private static int findWallet(Player player) {
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            if (player.getInventory().getItem(i).getItem() instanceof WalletItem) {
-                return i;
-            }
+        if (made > 0) {
+            MahjongMod.LOG.info("[mahjong] {} 退款 {} 钻：背包里的钱包装不下，补发 {} 个新钱包",
+                    player.getName().getString(), amount, made);
         }
-        return -1;
     }
 
     // ------------------------------------------------------------------

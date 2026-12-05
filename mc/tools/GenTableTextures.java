@@ -50,10 +50,15 @@ public final class GenTableTextures {
     /** 每格多少像素。 */
     private static final double PX_PER_BLOCK = TOP / TableGeom.TABLE_SIZE;
 
-    // ---- 木料（可平铺的深胡桃） ----
-    private static final int W_DARK = 0x2E1B10;
-    private static final int W_MID = 0x4A2F1C;
-    private static final int W_LIGHT = 0x6A462A;
+    // ---- 木料（可平铺的深紫檀） ----
+    // 主色 / 暗色可以用 -Dwood.mid / -Dwood.dark 覆盖，只为试色：
+    //   java -Dwood.mid=0x5A2A22 -Dwood.dark=0x321410 GenTableTextures out/variants/zitan
+    private static final int W_DARK = Integer.getInteger("wood.dark", 0x2E100C);
+    private static final int W_MID = Integer.getInteger("wood.mid", 0x5E2A1E);
+
+    // ---- 底座木料（底座 / 桌腿 / 束腰）：比紫檀更深一档，上下分开 ----
+    private static final int WB_DARK = Integer.getInteger("wood.base.dark", 0x1E130B);
+    private static final int WB_MID = Integer.getInteger("wood.base.mid", 0x3A2A1C);
 
     // ---- 金线（和 UiTheme 同一份金色） ----
     private static final int GOLD = UiTheme.GOLD;
@@ -81,11 +86,20 @@ public final class GenTableTextures {
     }
 
     public static void main(String[] args) throws Exception {
-        File dir = new File("src/main/resources/assets/mahjong/textures/block");
+        // 带参数 = 试色模式：只把图集写到指定目录，不动仓库里的真图集和 docs。
+        boolean variant = args.length > 0;
+        File dir = variant
+                ? new File(args[0])
+                : new File("src/main/resources/assets/mahjong/textures/block");
         if (!dir.isDirectory() && !dir.mkdirs()) {
             throw new IllegalStateException("无法创建目录 " + dir.getAbsolutePath());
         }
         ImageIO.write(atlas(), "PNG", new File(dir, "table_atlas.png"));
+        if (variant) {
+            System.out.println("写出 " + new File(dir, "table_atlas.png").getPath()
+                    + "（试色：木料 " + String.format("%06X / %06X", W_MID, W_DARK) + "）");
+            return;
+        }
 
         File docs = new File("docs");
         if (!docs.isDirectory() && !docs.mkdirs()) {
@@ -512,29 +526,47 @@ public final class GenTableTextures {
     // 木料 / 金料（64²，可平铺）
     // ================================================================
 
+    /** 台面侧板 / 凸边那一块木料。 */
     private static BufferedImage wood() {
+        return woodTile(W_MID, W_DARK);
+    }
+
+    /** 底座 / 桌腿 / 束腰那一块木料（另一块色）。 */
+    private static BufferedImage woodBase() {
+        return woodTile(WB_MID, WB_DARK);
+    }
+
+    private static BufferedImage woodTile(int mid, int dark) {
         BufferedImage img = new BufferedImage(WOOD, WOOD, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < WOOD; y++) {
             for (int x = 0; x < WOOD; x++) {
-                img.setRGB(x, y, woodAt(x, y));
+                img.setRGB(x, y, woodAt(x, y, mid, dark));
             }
         }
         return img;
     }
 
     /**
-     * 一点可平铺的胡桃木：三组整数周期的正弦（64 是周期，所以左右/上下接得上），
+     * 一点可平铺的木纹：三组整数周期的正弦（64 是周期，所以左右/上下接得上），
      * 不再在 v=0/v=1 画亮暗边 —— 那正是"每格一道亮线"（S6）的来源。
+     *
+     * <p>同一套花纹、只换 {@code mid}/{@code dark} 两个颜色，所以上下两块木料看起来是
+     * 同一种木头的两种色，而不是两种拼在一起的花。</p>
      */
-    private static int woodAt(int x, int y) {
+    private static int woodAt(int x, int y, int mid, int dark) {
         double g = Math.sin(2 * Math.PI * (3.0 * x / WOOD) + 1.3 * Math.sin(2 * Math.PI * 2.0 * y / WOOD));
         double fine = Math.sin(2 * Math.PI * (11.0 * x / WOOD) + 0.9 * y / WOOD);
         int v = (int) Math.round(g * 8 + fine * 2.5);
-        int base = mix(W_MID, W_DARK, 0.28 + 0.22 * Math.sin(2 * Math.PI * y / WOOD));
+        int base = mix(mid, dark, 0.28 + 0.22 * Math.sin(2 * Math.PI * y / WOOD));
         if (((x * 13 + y * 29) & 15) == 0) {
             v -= 7;                                  // 木孔
         }
         return shade(base, v);
+    }
+
+    /** 桌面顶上那圈木边（凸边下面露出来的一线）：跟台面那块的木料同一个色。 */
+    private static int woodAt(int x, int y) {
+        return woodAt(x, y, W_MID, W_DARK);
     }
 
     private static BufferedImage gold() {
@@ -581,8 +613,9 @@ public final class GenTableTextures {
         BufferedImage img = new BufferedImage(ATLAS, ATLAS, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
         g.drawImage(top(), 0, 0, null);
-        g.drawImage(wood(), 512, 0, null);
-        g.drawImage(gold(), 512, 64, null);
+        g.drawImage(wood(), TileAtlas.WOOD_X, TileAtlas.WOOD_Y, null);
+        g.drawImage(woodBase(), TileAtlas.WOOD_BASE_X, TileAtlas.WOOD_BASE_Y, null);
+        g.drawImage(gold(), TileAtlas.GOLD_X, TileAtlas.GOLD_Y, null);
 
         for (int kind = 0; kind < TileAtlas.KINDS; kind++) {
             drawAt(g, TileArt.front(kind), kind);
@@ -596,7 +629,10 @@ public final class GenTableTextures {
         }
 
         g.dispose();
-        System.out.println("图集 " + ATLAS + "²：桌面(0,0)512²  木料(512,0)64²  金料(512,64)64²");
+        System.out.println("图集 " + ATLAS + "²：桌面(0,0)512²  木料(512,0)64²  底座木料(576,0)64²  "
+                + "金料(512,64)64²");
+        System.out.println("            木料 " + String.format("%06X/%06X", W_MID, W_DARK)
+                + "  底座 " + String.format("%06X/%06X", WB_MID, WB_DARK));
         System.out.println("            牌图 (0,512) 起 8 列 × " + TileAtlas.FACE_W + "×"
                 + TileAtlas.FACE_H + "：槽 0–33 牌面、34 牌背、35 牌侧");
         return img;

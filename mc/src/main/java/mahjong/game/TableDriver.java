@@ -317,8 +317,8 @@ public final class TableDriver {
         // 坐下之后先等一个筹备期（期间每有人坐下就重置）
         lobbyAt = now + cfg.lobbyTicks();
         out.add(new Event.Seated(uuid, seat, amount));
-        message(uuid, NoticeKind.TOAST, "入座 " + seat + "，托管 " + amount + " 钻；" + cfg.seconds(cfg.lobbyTicks())
-                + " 秒后开局（" + table.humanCount() + "/4 人）");
+        message(uuid, NoticeKind.TOAST, "入座 " + seat + "，托管 " + amount + " 钻（钻石已收走，空钱包留在背包）；"
+                + cfg.seconds(cfg.lobbyTicks()) + " 秒后开局（" + table.humanCount() + "/4 人）");
         return true;
     }
 
