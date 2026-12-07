@@ -118,6 +118,7 @@ public final class ClientEvents {
         lastSoundSeq = Long.MIN_VALUE;
         // E：退世界/换服时把还没消失的 toast 和 banner 清掉，免得跟到下一个世界
         UiNotice.clear();
+        ClientBubbles.clear();
     }
 
     /** 玩家 Esc 关掉输入层后，同一次"该你动"不再自动弹。 */

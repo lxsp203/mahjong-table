@@ -31,24 +31,24 @@ gradle-app.setting
 .classpath
 .project
 
-# ---- MC 运行目录（Forge run*�?---
+# ---- MC 运行目录（Forge run*）----
 run/
 runs/
 logs/
 crash-reports/
 
-# ---- 朜���?----
+# ---- 系统垃圾文件 ----
 Thumbs.db
 desktop.ini
 .DS_Store
 
-# ---- 用户截图（留在磁盘，不进仓库�?---
+# ---- 用户截图（留在磁盘，不进仓库）----
 屏幕截图*.png
 
 # ---- 游戏内截图（开发用，不进仓库）----
 mc/run/screenshots/
 
-# ---- 联机自测目录（各自独�?gameDir�?---
+# ---- 联机自测目录（各自独立 gameDir）----
 run-server/
 run-autotest/
 run-client*/
@@ -71,7 +71,18 @@ out-check/
 newdir-test/
 .lwjgl/
 
-# ---- ???????? / ??? mod ???????----
+# ---- 本地启动脚本 / 第三方测试 mod 包 ----
 _launch_*.ps1
 *-client.args
 TouhouLittleMaid-*.zip
+
+# ---- 宣传片（promo 工程 + 成片，约 380 MB，留在磁盘不入库）----
+# 工程：promo/（compose.py / audio*.py / render_shot.py / run.args / art / out / run）
+# 成片：仓库根目录的 mahjong-promo-*.mp4 / mahjong-maid-*.mp4 与对应封面
+promo/
+mahjong-promo-*.mp4
+mahjong-promo-*.png
+mahjong-maid-*.mp4
+mahjong-maid-*.png
+mahjong_cat_base.*
+久石让-*.flac

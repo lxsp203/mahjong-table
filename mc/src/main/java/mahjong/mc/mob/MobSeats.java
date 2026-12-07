@@ -165,6 +165,27 @@ public final class MobSeats {
         releaseLoaded(level, key, "桌子被拆");
     }
 
+    /**
+     * 这张桌子当前在座的生物（座位 → 实体）。
+     *
+     * <p>给“出牌时说话”用：只返回实体还在、还活着的绑定；区块卸载时返回空，
+     * 调用方不需要自己查 BOUND。</p>
+     */
+    public static Map<Seat, Mob> boundMobs(ServerLevel level, ServerTables.TableRef key) {
+        Map<Seat, Mob> out = new HashMap<>();
+        Map<Seat, Binding> bySeat = BOUND.get(key);
+        if (bySeat == null || bySeat.isEmpty()) {
+            return out;
+        }
+        for (Map.Entry<Seat, Binding> entry : bySeat.entrySet()) {
+            Entity entity = level.getEntity(entry.getValue().uuid);
+            if (entity instanceof Mob mob && !mob.isRemoved() && !mob.isDeadOrDying()) {
+                out.put(entry.getKey(), mob);
+            }
+        }
+        return out;
+    }
+
     /** 停服：不释放生物（标记和实体一起存档，下次开服重新绑定）。 */
     public static void onServerStopping() {
         BOUND.clear();

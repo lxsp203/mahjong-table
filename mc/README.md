@@ -3,6 +3,18 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.29（2026-12-07）**：**出牌时桌边的女仆 / 村民会说话**（头顶气泡，不进聊天栏）。
+> 服务端 `mc/mob/MobChat`：每 tick 看 `game.actions()` 的增量，只认真人 `DISCARD`；70% 概率，
+> 桌子 2.4 s / 同一个生物 5 s 两道冷却；说完让那只生物 head+body 转向出牌者 **3 秒**（60 tick，
+> 每 tick 在 `LevelTickEvent.END` 重写，压住 `setNoAi` 定格之后的回抽）。客户端
+> `mc/client/ClientBubbles`：`RenderGuiEvent.Post` 里把头顶坐标手工投到屏幕，屏幕空间画气泡
+> （淡入 160 ms / 存活 3.6 s / 淡出 360 ms；最远 42 格，同屏最多 5 条，随距离 0.75–1.15 倍）。
+> 新 S2C `ClientboundMobBubble`（`entityId`/`style`/`text`），**协议 6 → 7 —— 客户端和服务端
+> 必须一起换**。自检 4230 不变；气泡**没有离线断言**（服务端随机 + 客户端渲染），只有实机 ——
+> 2026-12-06 的录制里拍到了女仆「别急，慢慢想，我等你。」，`docs/bubble-maid-2026-12-06.png`。
+> 顺手修掉 `mods.toml` 的版本号漂移（0.5.27 → 0.5.29）；`gradlew build` →
+> `mahjong-0.5.29.jar`（2.63 MB）。开发日志 §58。
+>
 > **v0.5.28（2026-12-05）**：**桌体在游戏里能看见了 + 离线渲染器 + 上下两色 + 钱包退款修复**。
 > `TableRenderer` 的木料 / 金料 UV 起点从写死的 `0.5` 改成 `TileAtlas.WOOD_X / ATLAS`（= 0.25）：
 > 图集扩到 2048² 后这个数没跟着改，木料采到 (1024,0) 的透明区，`entityCutoutNoCull` 把整张
@@ -183,7 +195,7 @@ autotest-client.bat     :: 客户端自动验收：自动入座 + 代码替玩�
 autotest-v.bat afk      :: V4：坐下不动 -> 40 秒判离桌 -> 退款（报告 run\vtest-report.txt）
 autotest-v.bat late     :: V3：演示局打到一半坐下 -> 排队 -> 局末上桌 -> 下一局开打
 autotest-v2.bat         :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build       :: 编译成 jar（mahjong-0.5.28.jar）
+gradlew.bat build       :: 编译成 jar（mahjong-0.5.29.jar）
 gradlew.bat runClient   :: 起开发客户端
 ```
 

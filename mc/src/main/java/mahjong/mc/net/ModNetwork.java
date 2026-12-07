@@ -22,7 +22,7 @@ import mahjong.mc.MahjongMod;
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "6";
+    private static final String VERSION = "7";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))
@@ -68,6 +68,12 @@ public final class ModNetwork {
                 .encoder(ClientboundNotice::encode)
                 .decoder(ClientboundNotice::decode)
                 .consumerMainThread(ClientboundNotice::handle)
+                .add();
+        // 女仆 / 村民的头顶气泡：只在真人出牌时发，不是聊天栏。
+        CHANNEL.messageBuilder(ClientboundMobBubble.class, id++)
+                .encoder(ClientboundMobBubble::encode)
+                .decoder(ClientboundMobBubble::decode)
+                .consumerMainThread(ClientboundMobBubble::handle)
                 .add();
     }
 }

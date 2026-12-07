@@ -40,6 +40,7 @@ import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
 import mahjong.mc.link.SnapshotLink;
+import mahjong.mc.mob.MobChat;
 import mahjong.mc.mob.MobSeats;
 import mahjong.mc.net.ClientboundHand;
 import mahjong.mc.net.ClientboundNotice;
@@ -339,6 +340,7 @@ public final class ServerTables {
         force(level, master, false);
         SETTLED.remove(key);
         LAST_VERSION.remove(key);
+        MobChat.forget(key);
     }
 
     /** 玩家坐的桌子（没有就 null）。<b>不看玩家当前在哪个维度</b>。 */
@@ -1136,6 +1138,8 @@ public final class ServerTables {
         }
         autoSeatAll(level);
         maybeAutoMock(level, now);
+        // 女仆 / 村民：把“注视出牌玩家”的窗口推进一 tick。
+        MobChat.tick(level, now);
         for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {
             TableRef key = ref(level, entry.getKey());
             Table table = entry.getValue();
@@ -1149,6 +1153,9 @@ public final class ServerTables {
             // 必须在 d.tick 之后：这时开局 / 队列 / 真人顶座都已经落定；
             // 也必须在实体 tick 之后（本事件就是 LevelTickEvent.END），导航才不会被 AI 覆盖。
             MobSeats.tick(level, key, table, d, now);
+
+            // 1.25) 真人出牌 → 女仆/村民头顶气泡 + 转头看人（不是聊天栏）。
+            MobChat.onTableTick(level, key, table, now);
 
             // 1.3) E1：Table 状态变了就标脏 —— SavedData 只在 dirty 时写盘。
             int tableVersion = table.version();
@@ -1543,6 +1550,7 @@ public final class ServerTables {
         }
         // G：生物标记和实体一起存档；只清运行时映射，不释放生物。
         MobSeats.onServerStopping();
+        MobChat.clear();
         DRIVERS.clear();
         SEATED.clear();
         SEATED_PLAYERS.clear();
