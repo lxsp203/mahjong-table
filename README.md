@@ -24,7 +24,15 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.32）
+## 现在能做什么（v0.6.0）
+
+- **第一人称手臂只在选牌 / 出牌时出现（v0.6.0）**：默认 `interact` —— 平时不画世界手臂，
+  用**原版第一人称手**（相机空间、跟着视角走），所以转头时不会再看到一只“飘在桌上的手臂”；
+  只有输入层打开（选牌）或点击出牌的三段动画还在播时，才取消原版手、切换成世界手臂：
+  从桌沿 REST 伸到悬停牌上方，抓 / 前送 / 回位后交回原版手。
+  旧行为 `-Dmahjong.arm=world`，完全关闭 `-Dmahjong.arm=off`。
+  实机：转视角无飘臂，第 11 局选牌/出牌动作正常；`mahjong-0.6.0.jar`；自检 4302 不变
+  （本次只改客户端渲染判定）。代码 `client/ArmRenderer`，开发日志 §61。
 
 - **牌墙/牌河朝向 + 桌腿贴图修复（v0.5.32）**：平放牌的局部半宽改用牌自己的
   `TILE_W × TILE_H`（以前拿世界 AABB 的 `hx/hz`，东/西两家的牌整张转 90°：牌墙四面
@@ -173,6 +181,7 @@ mc/src/main/java/mahjong/
   结算面板延迟 1.5 秒，先看推倒）。截图 [REST](mc/docs/ui-p2-arm-rest.png) ·
   [35° 特写](mc/docs/ui-p2-arm-closeup.png) · [推倒中](mc/docs/ui-p2-push.png)
   （hover 0.20 版截图待重拍）；`-Dmahjong.arm=off` 回退
+  （**v0.6.0 起默认改为只在选牌/出牌时画**：平时原版手；`-Dmahjong.arm=world` 回退旧“一直画”）
 - 放下 5×5 的牌桌，136 张牌按 §13 的方位摆好，掷骰定开牌墩，发牌动画按真实打法飞
 - **牌局进行中桌子拆不掉**：生存挖不动（`getDestroyProgress` 0），创造/爆炸/`/setblock` 会被
   `onRemove` 放回去、也不掉物品；WAITING / CLOSED 才能拆（要先拆正在打的桌，`/mahjong leave`
@@ -247,7 +256,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.32.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.6.0.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -332,6 +341,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.6.0** | 2026-12-09 | **第一人称手臂收口**：默认 `interact` —— 平时原版手（相机空间、跟视角，不会“飘在桌上”），只在输入层打开（选牌）/ 点击出牌的三段动画期间切换世界手臂；`-Dmahjong.arm=world` 回退旧“一直画”，`off` 完全关闭。实机第 11 局选牌/出牌正常；自检 4302 不变；`mahjong-0.6.0.jar` |
 | **v0.5.32** | 2026-12-09 | **牌墙/牌河朝向 + 桌腿贴图修复**：`TileGeo` 的 UP/DOWN 局部半宽改用 `min/max(hx,hz)`（以前 faceDir=0/2 时整张牌转 90°：牌墙四面横躺、相邻墩压进 0.044 格；东/西牌河横躺）；`faceDir` 修回朝桌心（`(seat+2)&3`，萬朝自己）；牌河列距 +6 mm（桌面格位线同步）；腿底 0.070→0.057、脚箍补顶面盖板；腿 UV 改 u=周长 / v=高度（竖纹、接缝藏内角）。布局 159→223，总自检 4302；`mahjong-0.5.32.jar`；新增 `docs/table-render-leg.png` |
 | **v0.5.31** | 2026-12-08 | **牌桌美术重做**：几何 31 个直角盒子 → **168 个面**（扶手 7 段断面、锥形八边腿 + 金脚箍、底部横撑、4.88 m 大底座删掉、台面下沿倒角、扶手顶面嵌金线）；渲染器改成 **任意凸面 + 四平面裁剪**，补上**逐面明暗**（`0.70 + 0.30·max(0,n·L)`）、**逐顶点 AO**、**地面软阴影**（`SHADOW` 面只由主块画一次，`entityTranslucent`）；贴图全重画（木料 64²/1 m → **256²/4 m**、绒布 512²/102 px → **1024²/204 px** 并去掉烘焙暗角、金件改走"横断面"、新增倒角专用断面图、`Uv.BAND`）；牌加 **6 mm 倒角**（新纯 Java `TileGeo`，游戏与离线渲染共用）。**实机抓到两个离线测不出的 bug**：`entityCutoutNoCull` 顶点模式是 **QUADS**（按三角形喂 → 整张桌子碎成三角片）、断面 v 写成 0/1（采到牌面区 → 桌沿白点）。新 `client/DevWorldShot`（`.world-shot` → 拨中午/对准/入座/开局 + 4 张分层截图）。图集 1.24 → 2.13 MB；`gradlew build` → `mahjong-0.5.31.jar`（3.52 MB）；自检 **4238** 全绿；实机 `docs/ingame-2026-12-08.png` |
 | **v0.5.30** | 2026-12-08 | **计分模式杠也计分**：人机 / 只记分桌的**明杠、补杠 +4**、**暗杠 +12**（与真钱杠款同额），杠成立时**立即**计入本局得分；计分模式没有账本，流局 / 中止不退回。**真钱模式不变**（杠款 → 账本 → 和牌兑现 → 流局作废）。规则 42 按 Q24 修订；`SelfTest [30]` 8 条断言；逻辑自检 898 → 906（全量 4230 → 4238）。版本号 `gradle.properties` / `mods.toml` 同步到 0.5.30 |

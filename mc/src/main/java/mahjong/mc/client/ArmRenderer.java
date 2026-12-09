@@ -57,27 +57,37 @@ import mahjong.mc.net.ClientboundSeatState;
  * 处理深度（桌子 BER 在 {@code AFTER_BLOCK_ENTITIES}，本类在 {@code AFTER_ENTITIES}，
  * 桌子后画、靠深度挡住臂）。同时用 {@link RenderHandEvent} 取消原版手，否则会看到两只手。</p>
  *
- * <h2>这一版一直画：桌沿右手边 REST / 悬停到手牌</h2>
+ * <h2>什么时候画：只在选牌 / 出牌时</h2>
  *
- * <p>坐下、第一人称时就一直画（原版手随之隐藏）：平时手搭在**桌沿、玩家右手边**
- * （不放在手牌带正中，避免挡住立牌）；输入层打开且鼠标停在某张手牌上时，手伸到桌面上
- * 对应的那一张**上方**（P2.3，`ARM_HOVER_LIFT`，不压住牌面；P2.4 点击才落下去抓）。
- * 手的端点用指数平滑跟随，换格子不会瞬移。
- * 近景粗细由 {@code AnimTuning.ARM_SCALE} 控制（1.0 = 原版比例：slim 3 px、wide 4 px）。
+ * <p>平时第一人称用<b>原版手</b>（相机空间，跟着视角走，不会出现“手臂飘在桌上”）；
+ * 只有 {@link TableInputScreen} 打开（选牌）或点击出牌的三段动画还在播时，才取消原版手、
+ * 改画这支世界手臂：手从桌沿 REST 伸到悬停的牌上方，点击后抓 / 前送 / 回位。
+ * 这样既保留了“手真的在桌上”的交互，又不会在平时转头时看到一只脱离身体的手臂。</p>
+ *
+ * <p>回退：{@code -Dmahjong.arm=world} 回到旧的“坐下就一直画”；{@code -Dmahjong.arm=off}
+ * 完全不接管原版手。</p>
+ *
+ * <p>近景粗细由 {@code AnimTuning.ARM_SCALE} 控制（1.0 = 原版比例：slim 3 px、wide 4 px）。
  * <b>整条手臂从肩画到指尖</b>：皮肤纹理的 12 px 与模型的 0.75 格 1:1 对应 ——
  * 袖口在肩那一端、手在指尖那一端。以前只画靠手的 0.38 格，却把整条 12 px 的 UV
  * 压进这 6 px，袖口就被画到了手腕上（默认皮肤 Efe 是长袖，看起来是一条青带）。</p>
- *
- * <p>回退：{@code -Dmahjong.arm=off} 时两条事件都不动，行为和没开这个 pass 时完全一致
- * （原版第一人称手照常显示）。</p>
  */
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE,
         value = Dist.CLIENT)
 public final class ArmRenderer {
 
-    /** 开/关这个 pass；{@code -Dmahjong.arm=off} 回退到原版手。 */
-    private static final boolean ENABLED =
-            !"off".equalsIgnoreCase(System.getProperty("mahjong.arm", "on"));
+    /**
+     * 手臂模式：
+     * <ul>
+     *   <li>{@code interact}（默认）：只有选牌 / 出牌时画世界手臂，平时原版手；</li>
+     *   <li>{@code world} / {@code on}：旧行为，坐下第一人称就一直画；</li>
+     *   <li>{@code off}：完全不接管，原版手。</li>
+     * </ul>
+     */
+    private static final String ARM_MODE = System.getProperty("mahjong.arm", "interact");
+    private static final boolean ENABLED = !"off".equalsIgnoreCase(ARM_MODE);
+    private static final boolean ALWAYS_DRAW = "world".equalsIgnoreCase(ARM_MODE)
+            || "on".equalsIgnoreCase(ARM_MODE);
 
     /** 手臂模型高 12 px = 0.75 格（一段骨按它缩放）。 */
     private static final double MODEL_ARM = 12.0 / 16.0;
@@ -114,13 +124,13 @@ public final class ArmRenderer {
     // ------------------------------------------------------------------
 
     /**
-     * 藏掉原版第一人称手（连手持物一起）：坐下就藏，换成世界手臂。
+     * 只在世界手臂接管的帧藏掉原版手：输入层打开 / 出牌动画播放中。
      *
-     * <p>{@code -Dmahjong.arm=off} 时不取消，原版手照常显示（回退用）。</p>
+     * <p>平时不取消 —— 原版手是相机空间的，跟着视角走，不会出现“手臂飘在桌上”。</p>
      */
     @SubscribeEvent
     public static void onRenderHand(RenderHandEvent event) {
-        if (shouldDraw(Minecraft.getInstance())) {
+        if (wantsWorldArm(Minecraft.getInstance())) {
             event.setCanceled(true);
         }
     }
@@ -137,7 +147,7 @@ public final class ArmRenderer {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
-        if (!shouldDraw(mc)) {
+        if (!wantsWorldArm(mc)) {
             resetArm();
             return;
         }
@@ -405,14 +415,27 @@ public final class ArmRenderer {
     // ------------------------------------------------------------------
 
     /**
-     * 什么时候画世界手臂：坐着、第一人称即可（**平时也画**，手搭在桌沿右手边；
-     * 输入层打开且悬停某张手牌时伸到那一张）。
+     * 这一帧是否由世界手臂接管原版手。
      *
-     * <p>一开始想"只在输入层画"，实机反馈是"手臂没了" —— 平时没有手反而更奇怪。现在一直都画，
-     * 粗细就是皮肤原版的比例（{@code ARM_SCALE=1.0}，slim 3 px / wide 4 px）。</p>
+     * <ul>
+     *   <li>默认 {@code interact}：输入层打开（选牌）或出牌动画还在播；</li>
+     *   <li>{@code -Dmahjong.arm=world|on}：旧行为，坐下第一人称就一直画；</li>
+     *   <li>{@code -Dmahjong.arm=off}：永远不接管。</li>
+     * </ul>
      */
-    private static boolean shouldDraw(Minecraft mc) {
-        return ENABLED && isSeated(mc) && mc.options.getCameraType().isFirstPerson();
+    private static boolean wantsWorldArm(Minecraft mc) {
+        if (!ENABLED || !isSeatedFirstPerson(mc)) {
+            return false;
+        }
+        if (ALWAYS_DRAW) {
+            return true;
+        }
+        return mc.screen instanceof TableInputScreen || throwSeat >= 0;
+    }
+
+    /** 坐着 + 第一人称：这套手臂可能出现的范围。 */
+    private static boolean isSeatedFirstPerson(Minecraft mc) {
+        return isSeated(mc) && mc.options.getCameraType().isFirstPerson();
     }
 
     /** 我是不是正坐在一张还有用的牌桌上（和 {@code ClientEvents.isSeated} 同一套口径）。 */
