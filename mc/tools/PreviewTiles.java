@@ -99,9 +99,8 @@ public final class PreviewTiles {
 
         List<PlacedTile> tiles = Layout.layout(snap);
 
-        List<Box> boxes = new ArrayList<>(TableParts.all().size() + tiles.size());
-        boxes.addAll(tableBoxes());
-        boxes.addAll(tileBoxes(tiles));
+        drawTableFaces(g);
+        List<Box> boxes = new ArrayList<>(tileBoxes(tiles));
         boxes.sort(Comparator
                 .comparingDouble(Box::y0)
                 .thenComparingDouble(Box::depth));
@@ -130,21 +129,39 @@ public final class PreviewTiles {
     // 盒子的来源
     // ================================================================
 
-    private static List<Box> tableBoxes() {
-        List<Box> out = new ArrayList<>();
-        for (TableParts.Part p : TableParts.all()) {
-            Color base = switch (p.kind()) {
+    /** 桌体：直接按面画（和游戏同一份几何），画家算法按 x+z 排。 */
+    private static void drawTableFaces(Graphics2D g) {
+        List<TableParts.Face> faces = new ArrayList<>();
+        for (TableParts.Face f : TableParts.faces()) {
+            if (f.kind != TableParts.Kind.SHADOW) {
+                faces.add(f);
+            }
+        }
+        faces.sort(Comparator.comparingDouble(f -> f.x[0] + f.z[0]));
+        for (TableParts.Face f : faces) {
+            Color base = switch (f.kind) {
                 case GOLD -> C_GOLD;
-                case TOP -> C_FELT;
+                case TOP -> f.uv == TableParts.Uv.FELT ? C_FELT : C_WOOD;
                 case WOOD_BASE -> C_WOOD_BASE;
                 case WOOD -> C_WOOD;
+                case SHADOW -> C_WOOD_BASE;
             };
-            Color side = p.kind() == TableParts.Kind.TOP ? C_WOOD : base;
-            out.add(new Box(p.x0(), p.y0(), p.z0(), p.x1(), p.y1(), p.z1(),
-                    base, side, side, null, p.kind() == TableParts.Kind.TOP));
+            double d = f.nx * -0.46 + f.ny * 0.80 + f.nz * 0.39;
+            double light = f.ny < -0.5 ? 0.52 : 0.70 + 0.30 * Math.max(0, d);
+            Polygon poly = new Polygon();
+            add(poly, f.x[0], f.y[0], f.z[0]);
+            add(poly, f.x[1], f.y[1], f.z[1]);
+            add(poly, f.x[2], f.y[2], f.z[2]);
+            add(poly, f.x[3], f.y[3], f.z[3]);
+            g.setColor(scale(base, light));
+            g.fill(poly);
+            g.setColor(new Color(0, 0, 0, 45));
+            g.setStroke(new BasicStroke(0.7f));
+            g.draw(poly);
         }
-        return out;
     }
+
+
 
     private static List<Box> tileBoxes(List<PlacedTile> tiles) {
         List<Box> out = new ArrayList<>(tiles.size());
@@ -359,6 +376,8 @@ public final class PreviewTiles {
                 (int) Math.min(255, c.getGreen() * f),
                 (int) Math.min(255, c.getBlue() * f));
     }
+
+
 
     private static void legend(Graphics2D g) {
         g.setFont(new Font("Microsoft YaHei", Font.PLAIN, 15));

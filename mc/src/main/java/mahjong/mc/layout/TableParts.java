@@ -1,145 +1,728 @@
 package mahjong.mc.layout;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
- * 牌桌本体的几何：一组轴对齐盒子。
+ * 牌桌本体的几何：<b>一张显式的面列表</b>。
  *
- * <p><b>为什么单独抽出来</b>：渲染器和离线预览工具必须画的是同一份东西。
- * 之前在渲染器里手写盒子，改尺寸时肉眼对不齐、贴图和几何各改各的，踩过好几次。
- * 现在几何只有这一份，两边都从 {@link #all()} 读。</p>
+ * <h2>为什么从"盒子"改成"面"</h2>
  *
- * <p>坐标以桌心为原点、{@code y = 0} 是地面；绒布面在 {@link TableGeom#TABLE_TOP_Y}。</p>
+ * <p>2026-12-08 之前这里是 31 个轴对齐盒子，渲染器每个盒子画 6 个面。看起来"像纸糊的"，
+ * 根因之一就是：<b>所有边都是 90° 直角</b>。真实的家具没有一条直角边 —— 台面板的边要倒角、
+ * 凸边要做出扶手的圆头、桌腿要收分、底座要退进去。这些都不是盒子能表达的。</p>
+ *
+ * <p>现在几何直接给面（{@link Face}），每个面带自己的法线和 UV 模式，所以可以自由地做
+ * 倒角、圆角、锥形腿、束腰断面。渲染器只负责把它们裁到本列、算顶点色、画出来。</p>
+ *
+ * <h2>坐标系</h2>
+ * <p>原点 = 桌心，{@code y = 0} 是地面；绒布面在 {@link TableGeom#TABLE_TOP_Y}（0.85），
+ * 凸边最高点 0.89。长度单位 = 1 MC 格。</p>
+ *
+ * <h2>为什么几何只有这一份</h2>
+ * <p>游戏渲染器、离线渲染器、两个旧预览工具都读 {@link #faces()}。改尺寸只改这一处，
+ * 两边不会各改各的（以前就出现过"预览是好的、游戏里 UV 采到透明区"）。</p>
  */
 public final class TableParts {
 
-    /** 盒子用哪种材质。 */
+    /** 一块面用哪种材质。 */
     public enum Kind {
-        /** 木料（台面侧板、凸边）—— 图集里 (512,0) 那一块。 */
+        /** 木料（台面侧板、凸边）—— 图集 (1024,0) 的 256²。 */
         WOOD,
-        /** 底座木料（底座 / 桌腿 / 束腰）—— 图集里 (576,0)，和上面那块不同色。 */
+        /** 底座木料（束腰 / 桌腿 / 横撑）—— 图集 (1280,0)，比上面那档更深。 */
         WOOD_BASE,
-        /** 金料（箍线、饰线）。 */
+        /** 金料（束腰金线、脚箍）。 */
         GOLD,
-        /** 台面板：顶面用桌面贴图，其余面用木料。 */
-        TOP
+        /** 台面板：顶面用绒布图，其余面用木料。 */
+        TOP,
+        /** 地面软阴影（唯一一张半透明面）。 */
+        SHADOW
     }
 
-    /** 一个轴对齐盒子。 */
-    public record Part(Kind kind,
-                       float x0, float y0, float z0,
-                       float x1, float y1, float z1) {
+    /** 一块面怎么取 UV。 */
+    public enum Uv {
+        /** 侧面：u = 沿墙方向的世界坐标，v = 世界高度（木纹水平走）。 */
+        WALL,
+        /** 水平面：u = x，v = z（木纹沿 x 走）。 */
+        TOP,
+        /** 桌面：整块绒布图按 5×5 铺满。 */
+        FELT,
+        /** 断面：v 跨过倒角宽度（0 = 内沿、1 = 外沿），用倒角专用渐变图。 */
+        TRIM,
+        /** 窄条金线：v 铺满这条线的高度（世界坐标采样只会取到 1 个像素）。 */
+        BAND,
+        /** 桌腿：木纹竖直走（u = 绕腿周长，v = 世界高度）。 */
+        LEG
     }
 
-    // ---- 剖面 ----
+    /** 一个面：最多 4 个顶点，每个顶点带自己的 UV 与 AO。 */
+    public static final class Face {
+        public final Kind kind;
+        public final Uv uv;
+        public final int n;
+        public final float[] x = new float[4];
+        public final float[] y = new float[4];
+        public final float[] z = new float[4];
+        public final float[] u = new float[4];
+        public final float[] v = new float[4];
+        /** 逐顶点环境遮蔽（1 = 不吃阴影）：越贴地越暗。 */
+        public final float[] ao = new float[4];
+        public final float nx;
+        public final float ny;
+        public final float nz;
+
+        Face(Kind kind, Uv uv, int n, float nx, float ny, float nz) {
+            this.kind = kind;
+            this.uv = uv;
+            this.n = n;
+            this.nx = nx;
+            this.ny = ny;
+            this.nz = nz;
+        }
+
+        /** 顶点 i 的"沿墙方向"世界坐标。 */
+        float along(int i) {
+            return Math.abs(nx) > Math.abs(nz) ? z[i] : x[i];
+        }
+
+        void swap(int a, int b) {
+            swapArr(x, a, b);
+            swapArr(y, a, b);
+            swapArr(z, a, b);
+            swapArr(u, a, b);
+            swapArr(v, a, b);
+            swapArr(ao, a, b);
+        }
+
+        private static void swapArr(float[] arr, int a, int b) {
+            float t = arr[a];
+            arr[a] = arr[b];
+            arr[b] = t;
+        }
+    }
+
+    // ================================================================
+    // 尺寸（改这里就改了整张桌子）
+    // ================================================================
+
     private static final float HALF = (float) TableGeom.TABLE_HALF;
     private static final float FELT_Y = (float) TableGeom.TABLE_TOP_Y;
 
-    /** 底座。 */
-    private static final float PLINTH_HALF = HALF - 0.06f;
-    private static final float PLINTH_Y1 = 0.14f;
+    /** 台面板：底面 0.72、绒布 0.85。 */
+    private static final float TOP_BOTTOM = 0.720f;
+    /** 台面板下沿的倒角。 */
+    private static final float TOP_CHAMFER = 0.015f;
 
-    /** 桌腿 + 腿箍。 */
-    private static final float LEG_HALF = 0.115f;
-    private static final float LEG_AT = HALF - 0.40f;
-    private static final float LEG_Y1 = 0.62f;
-    private static final float LEG_BAND_Y0 = 0.34f;
-    private static final float LEG_BAND_Y1 = 0.40f;
+    /** 凸边（扶手）：内沿、最高点。 */
+    private static final float RIM_IN = (float) TableGeom.BAND_OUT + 0.010f;
+    private static final float RIM_TOP = 0.890f;
 
-    /** 束腰：比台面收进，压出阴影线。 */
-    private static final float WAIST_HALF = HALF - 0.14f;
-    private static final float WAIST_Y0 = LEG_Y1;
-    private static final float WAIST_Y1 = FELT_Y - 0.06f;
+    /** 束腰：比台面退进 0.25 格。 */
+    private static final float APRON_HALF = 2.250f;
+    private static final float APRON_BOTTOM = 0.600f;
+    private static final float APRON_CHAMFER = 0.015f;
 
-    /** 凸边：内高外低两级台阶。内沿紧贴手牌带外沿。 */
-    private static final float LIP_IN = (float) TableGeom.BAND_OUT + 0.010f;
-    private static final float LIP_MID = HALF - 0.10f;
-    private static final float LIP_Y_IN = FELT_Y + 0.04f;
-    private static final float LIP_Y_OUT = FELT_Y + 0.02f;
+    /** 束腰上的金线（比面凸出 2 mm，不做台肩 —— 太小的台肩会闪烁）。 */
+    private static final float GOLD_BAND_Y0 = 0.700f;
+    private static final float GOLD_BAND_Y1 = 0.714f;
+    private static final float GOLD_BAND_HALF = APRON_HALF + 0.002f;
 
-    private static final float GOLD_T = 0.012f;
+    /** 脚箍（金），带上下两道倒角。 */
+    private static final float FOOT_HALF = 0.128f;
+    private static final float FOOT_TOP = 0.058f;
+    private static final float FOOT_CHAMFER = 0.012f;
+
+    /** 桌腿：上粗下细，四角切一刀。 */
+    private static final float LEG_AT = 1.980f;
+    private static final float LEG_TOP_HALF = 0.132f;
+    private static final float LEG_TOP_Y = APRON_BOTTOM;
+    private static final float LEG_BOT_HALF = 0.108f;
+    /**
+     * 腿底高度 = 脚箍顶再往下 1 mm，让腿**插进**脚箍里。
+     *
+     * <p>2026-12-09 修：原来腿底 0.070、脚箍顶 0.058，中间空 12 mm；
+     * 加上脚箍顶面是个"开口环"（内圈 0.116 > 腿底 0.108），实机能从缝里
+     * 直接看到地面，表现为腿底一圈白/亮虚线，像贴图碎了。</p>
+     */
+    private static final float LEG_BOT_Y = FOOT_TOP - 0.001f;
+    private static final float LEG_CUT = 0.030f;
+
+    /** 底部横撑：离地 0.10，截面 0.10 × 0.055。 */
+    private static final float RAIL_Y0 = 0.100f;
+    private static final float RAIL_Y1 = 0.155f;
+    private static final float RAIL_HALF = 0.050f;
+
+    /** 扶手顶面的金线（调试开关：怀疑它和顶面打架出白点，先关）。 */
+    private static final boolean INLAY = true;
+
+    /** 地面阴影半径。 */
+    private static final float SHADOW_HALF = 3.30f;
+    private static final float SHADOW_Y = 0.004f;
 
     private TableParts() {
     }
 
-    /** 全部盒子，从下往上。 */
-    public static List<Part> all() {
-        List<Part> out = new ArrayList<>(48);
-
-        // ---- 底座 ----
-        out.add(new Part(Kind.WOOD_BASE, -PLINTH_HALF, 0f, -PLINTH_HALF,
-                PLINTH_HALF, PLINTH_Y1, PLINTH_HALF));
-        // 底座上沿一道金边（只做一圈窄边，不能铺成整片金板）
-        ring(out, PLINTH_HALF + 0.015f, 0.04f, PLINTH_Y1, PLINTH_Y1 + 0.018f);
-
-        // ---- 桌腿 + 腿箍 ----
-        for (int sx = -1; sx <= 1; sx += 2) {
-            for (int sz = -1; sz <= 1; sz += 2) {
-                float x = sx * LEG_AT;
-                float z = sz * LEG_AT;
-                out.add(new Part(Kind.WOOD_BASE,
-                        x - LEG_HALF, PLINTH_Y1, z - LEG_HALF,
-                        x + LEG_HALF, LEG_Y1, z + LEG_HALF));
-                out.add(new Part(Kind.GOLD,
-                        x - LEG_HALF - GOLD_T, LEG_BAND_Y0, z - LEG_HALF - GOLD_T,
-                        x + LEG_HALF + GOLD_T, LEG_BAND_Y1, z + LEG_HALF + GOLD_T));
-            }
-        }
-
-        // ---- 束腰 ----
-        out.add(new Part(Kind.WOOD_BASE, -WAIST_HALF, WAIST_Y0, -WAIST_HALF,
-                WAIST_HALF, WAIST_Y1, WAIST_HALF));
-        // 束腰上沿的金箍，压在台面下面形成阴影线（同样只做窄边）
-        ring(out, WAIST_HALF + 0.03f, 0.05f, WAIST_Y1 - 0.025f, WAIST_Y1);
-
-        // ---- 台面 ----
-        out.add(new Part(Kind.TOP, -HALF, WAIST_Y1, -HALF, HALF, FELT_Y, HALF));
-
-        // ---- 凸边：内高 ----
-        out.add(new Part(Kind.WOOD, -HALF, FELT_Y, -LIP_MID, HALF, LIP_Y_IN, -LIP_IN));
-        out.add(new Part(Kind.WOOD, -HALF, FELT_Y, LIP_IN, HALF, LIP_Y_IN, LIP_MID));
-        out.add(new Part(Kind.WOOD, -LIP_MID, FELT_Y, -LIP_IN, -LIP_IN, LIP_Y_IN, LIP_IN));
-        out.add(new Part(Kind.WOOD, LIP_IN, FELT_Y, -LIP_IN, LIP_MID, LIP_Y_IN, LIP_IN));
-
-        // ---- 凸边：外低 ----
-        out.add(new Part(Kind.WOOD, -HALF, FELT_Y, -HALF, HALF, LIP_Y_OUT, -LIP_MID));
-        out.add(new Part(Kind.WOOD, -HALF, FELT_Y, LIP_MID, HALF, LIP_Y_OUT, HALF));
-        out.add(new Part(Kind.WOOD, -HALF, FELT_Y, -LIP_MID, -LIP_MID, LIP_Y_OUT, LIP_MID));
-        out.add(new Part(Kind.WOOD, LIP_MID, FELT_Y, -LIP_MID, HALF, LIP_Y_OUT, LIP_MID));
-
-        // ---- 两级台阶之间的金线 ----
-        out.add(new Part(Kind.GOLD, -HALF, FELT_Y, -LIP_MID - GOLD_T,
-                HALF, LIP_Y_OUT + 0.004f, -LIP_MID + GOLD_T));
-        out.add(new Part(Kind.GOLD, -HALF, FELT_Y, LIP_MID - GOLD_T,
-                HALF, LIP_Y_OUT + 0.004f, LIP_MID + GOLD_T));
-        out.add(new Part(Kind.GOLD, -LIP_MID - GOLD_T, FELT_Y, -LIP_MID,
-                -LIP_MID + GOLD_T, LIP_Y_OUT + 0.004f, LIP_MID));
-        out.add(new Part(Kind.GOLD, LIP_MID - GOLD_T, FELT_Y, -LIP_MID,
-                LIP_MID + GOLD_T, LIP_Y_OUT + 0.004f, LIP_MID));
-
-        return out;
+    /** 台面总高（凸边最高点），给方块碰撞箱用。 */
+    public static float totalHeight() {
+        return RIM_TOP;
     }
 
-    /** 台面总高（含凸边），给方块碰撞箱用。 */
-    public static float totalHeight() {
-        return LIP_Y_IN;
+    // ================================================================
+    // 面列表（几何是静态的，只算一次）
+    // ================================================================
+
+    private static List<Face> cached;
+
+    /** 全部面。第一次调用时算好并缓存 —— 25 个方块实体每帧各调一次，不能每次新建。 */
+    public static synchronized List<Face> faces() {
+        if (cached == null) {
+            List<Face> out = new ArrayList<>(256);
+            build(out);
+            cached = Collections.unmodifiableList(out);
+        }
+        return cached;
+    }
+
+    private static void build(List<Face> out) {
+        legs(out);
+        rails(out);
+        apron(out);
+        top(out);
+        rim(out);
+        out.add(shadow());
+    }
+
+    // ================================================================
+    // 台面板 + 绒布
+    // ================================================================
+
+    private static void top(List<Face> out) {
+        // 侧面：倒角以上到绒布面
+        wall(out, Kind.TOP, Uv.WALL, HALF, TOP_BOTTOM + TOP_CHAMFER, FELT_Y, +1);
+        // 下沿倒角（朝外下）
+        annulus(out, Kind.TOP, Uv.TRIM, HALF, TOP_BOTTOM + TOP_CHAMFER,
+                HALF - TOP_CHAMFER, TOP_BOTTOM, 0, -1, 0);
+        // 底面（被束腰遮住大半，仍然画：站在桌下能看见）
+        flat(out, Kind.WOOD_BASE, Uv.TOP, HALF - TOP_CHAMFER, TOP_BOTTOM, -1);
+        // 绒布
+        felt(out);
+    }
+
+    /** 绒布：一整块 5×5，UV 直接铺满图集的桌面区域。 */
+    private static void felt(List<Face> out) {
+        Face f = new Face(Kind.TOP, Uv.FELT, 4, 0, 1, 0);
+        set(f, 0, -HALF, FELT_Y, -HALF);
+        set(f, 1, HALF, FELT_Y, -HALF);
+        set(f, 2, HALF, FELT_Y, HALF);
+        set(f, 3, -HALF, FELT_Y, HALF);
+        for (int i = 0; i < 4; i++) {
+            f.u[i] = TileAtlas.feltU(f.x[i]);
+            f.v[i] = TileAtlas.feltV(f.z[i]);
+            f.ao[i] = 1f;
+        }
+        align(f);
+        out.add(f);
+    }
+
+    // ================================================================
+    // 凸边（扶手）
+    // ================================================================
+
+    private static void rim(List<Face> out) {
+        // 内立面（贴着绒布）—— 法线朝桌心
+        wall(out, Kind.WOOD, Uv.WALL, RIM_IN, FELT_Y, 0.872f, -1);
+        // 内圆角 → 顶面 → 外圆角：三块斜带拼出一根有厚度的"扶手"
+        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN, 0.872f, RIM_IN + 0.014f, 0.886f, 0, 1, 0);
+        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN + 0.014f, 0.886f, RIM_IN + 0.044f, RIM_TOP, 0, 1, 0);
+        annulus(out, Kind.WOOD, Uv.TOP, HALF - 0.038f, RIM_TOP, RIM_IN + 0.044f, RIM_TOP, 0, 1, 0);
+        annulus(out, Kind.WOOD, Uv.TRIM, HALF - 0.008f, 0.884f, HALF - 0.038f, RIM_TOP,
+                1, 1, 0);
+        annulus(out, Kind.WOOD, Uv.TRIM, HALF, 0.870f, HALF - 0.008f, 0.884f, 1, 1, 0);
+        // 外立面（和台面板的侧面接成一条 0.15 格高的墙）
+        wall(out, Kind.WOOD, Uv.WALL, HALF, 0.870f, FELT_Y, +1);
+
+        // 扶手顶面嵌一道 1 cm 金线（比顶面高 2.5 mm，远大于深度缓冲精度，不会打架）
+        if (INLAY) {
+            annulus(out, Kind.GOLD, Uv.TRIM, HALF - 0.146f, RIM_TOP + 0.0025f,
+                    HALF - 0.156f, RIM_TOP + 0.0025f, 0, 1, 0);
+        }
+    }
+
+    // ================================================================
+    // 束腰 / 金线
+    // ================================================================
+
+    private static void apron(List<Face> out) {
+        wall(out, Kind.WOOD_BASE, Uv.WALL, APRON_HALF, APRON_BOTTOM + APRON_CHAMFER,
+                TOP_BOTTOM, +1);
+        annulus(out, Kind.WOOD_BASE, Uv.TRIM, APRON_HALF, APRON_BOTTOM + APRON_CHAMFER,
+                APRON_HALF - APRON_CHAMFER, APRON_BOTTOM, 0, -1, 0);
+        flat(out, Kind.WOOD_BASE, Uv.TOP, APRON_HALF - APRON_CHAMFER, APRON_BOTTOM, -1);
+
+        // 金线：一圈 1.4 cm 的铜箍（走 BAND UV，v 铺满这条线的高度）
+        wall(out, Kind.GOLD, Uv.BAND, GOLD_BAND_HALF, GOLD_BAND_Y0, GOLD_BAND_Y1, +1);
+    }
+
+    // ================================================================
+    // 桌腿 / 脚箍 / 横撑
+    // ================================================================
+
+    private static void legs(List<Face> out) {
+        for (int sx = -1; sx <= 1; sx += 2) {
+            for (int sz = -1; sz <= 1; sz += 2) {
+                leg(out, sx * LEG_AT, sz * LEG_AT);
+            }
+        }
     }
 
     /**
-     * 沿方形边缘铺一圈金料。
+     * 一条腿：八边形截面的锥体（四角切 0.03 的斜刀）。
      *
-     * <p>这里必须是<b>四条窄边</b>，不能铺成一整块板 —— 铺成板会把下一层的顶面
-     * 整个刷成金色，整张桌子就"全是金的"了。</p>
-     *
-     * @param half      外沿半宽
-     * @param thickness 边的宽度
+     * <p>上粗下细 —— 直柱腿是"桌子"，收分腿才是"家具"。</p>
      */
-    private static void ring(List<Part> out, float half, float thickness, float y0, float y1) {
-        float t = thickness;
-        out.add(new Part(Kind.GOLD, -half, y0, -half, half, y1, -half + t));
-        out.add(new Part(Kind.GOLD, -half, y0, half - t, half, y1, half));
-        out.add(new Part(Kind.GOLD, -half, y0, -half + t, -half + t, y1, half - t));
-        out.add(new Part(Kind.GOLD, half - t, y0, -half + t, half, y1, half - t));
+    private static void leg(List<Face> out, float cx, float cz) {
+        float ht = LEG_TOP_HALF;
+        float hb = LEG_BOT_HALF;
+        float ct = ht - LEG_CUT;
+        float cb = hb - LEG_CUT * (hb / ht);
+
+        float[][] topOct = octagon(cx, cz, ht, ct);
+        float[][] botOct = octagon(cx, cz, hb, cb);
+
+        for (int i = 0; i < 8; i++) {
+            int j = (i + 1) & 7;
+            quad(out, Kind.WOOD_BASE, Uv.LEG, cx, cz,
+                    topOct[i][0], LEG_TOP_Y, topOct[i][1],
+                    topOct[j][0], LEG_TOP_Y, topOct[j][1],
+                    botOct[j][0], LEG_BOT_Y, botOct[j][1],
+                    botOct[i][0], LEG_BOT_Y, botOct[i][1]);
+        }
+        // 腿底封口（看不见，但能从桌下瞄到；不给封口会漏出天空色）
+        Face cap = new Face(Kind.WOOD_BASE, Uv.LEG, 4, 0, -1, 0);
+        set(cap, 0, cx - hb + cb, LEG_BOT_Y, cz - hb + cb);
+        set(cap, 1, cx + hb - cb, LEG_BOT_Y, cz - hb + cb);
+        set(cap, 2, cx + hb - cb, LEG_BOT_Y, cz + hb - cb);
+        set(cap, 3, cx - hb + cb, LEG_BOT_Y, cz + hb - cb);
+        legUv(cap, cx, cz);
+        align(cap);
+        out.add(cap);
+
+        foot(out, cx, cz);
+    }
+
+    /** 八边形角点（顺序：北、东北切角、东、东南切角、南、西南切角、西、西北切角）。 */
+    private static float[][] octagon(float cx, float cz, float h, float cut) {
+        return new float[][] {
+                {cx - cut, cz - h},
+                {cx + cut, cz - h},
+                {cx + h, cz - cut},
+                {cx + h, cz + cut},
+                {cx + cut, cz + h},
+                {cx - cut, cz + h},
+                {cx - h, cz + cut},
+                {cx - h, cz - cut}};
+    }
+
+    /** 金脚箍：带上下倒角的小方墩，托在腿下面。 */
+    private static void foot(List<Face> out, float cx, float cz) {
+        float h = FOOT_HALF;
+        float c = FOOT_CHAMFER;
+        float top = FOOT_TOP;
+
+        // 四个立面（拐角重叠，垂直相交不可见）
+        boxFaces(out, Kind.GOLD, cx - h, c, cz - h, cx + h, top - c, cz + h, false, false);
+        // 下倒角（朝外下）
+        annulusAt(out, Kind.GOLD, Uv.TRIM, cx, cz, h, c, h - c, 0f, 0, -1, 0);
+        // 上倒角（朝外上）
+        annulusAt(out, Kind.GOLD, Uv.TRIM, cx, cz, h, top - c, h - c, top, 0, 1, 0);
+        // 顶面盖板：腿底只占中间，脚箍内圈 0.116；不盖会从缝里看到地面
+        flatAt(out, Kind.GOLD, Uv.TOP, cx, cz, h - c, top, +1);
+        // 底面
+        flatAt(out, Kind.GOLD, Uv.TOP, cx, cz, h - c, 0f, -1);
+    }
+
+    /** 底部横撑：连接四条腿，让"桌子下面"不再是一片空洞。 */
+    private static void rails(List<Face> out) {
+        for (int i = 0; i < 2; i++) {
+            float s = i == 0 ? -1 : 1;
+            // 沿 X 的两根
+            boxFaces(out, Kind.WOOD_BASE, -LEG_AT, RAIL_Y0, s * LEG_AT - RAIL_HALF,
+                    LEG_AT, RAIL_Y1, s * LEG_AT + RAIL_HALF, true, true);
+            // 沿 Z 的两根
+            boxFaces(out, Kind.WOOD_BASE, s * LEG_AT - RAIL_HALF, RAIL_Y0, -LEG_AT,
+                    s * LEG_AT + RAIL_HALF, RAIL_Y1, LEG_AT, true, true);
+        }
+    }
+
+    // ================================================================
+    // 地面阴影
+    // ================================================================
+
+    private static Face shadow() {
+        Face f = new Face(Kind.SHADOW, Uv.FELT, 4, 0, 1, 0);
+        set(f, 0, -SHADOW_HALF, SHADOW_Y, -SHADOW_HALF);
+        set(f, 1, SHADOW_HALF, SHADOW_Y, -SHADOW_HALF);
+        set(f, 2, SHADOW_HALF, SHADOW_Y, SHADOW_HALF);
+        set(f, 3, -SHADOW_HALF, SHADOW_Y, SHADOW_HALF);
+        for (int i = 0; i < 4; i++) {
+            f.u[i] = (f.x[i] + SHADOW_HALF) / (2 * SHADOW_HALF);
+            f.v[i] = (f.z[i] + SHADOW_HALF) / (2 * SHADOW_HALF);
+            f.ao[i] = 1f;
+        }
+        align(f);
+        return f;
+    }
+
+    // ================================================================
+    // 基本体
+    // ================================================================
+
+    /**
+     * 一圈竖墙：以桌心为轴、半径 {@code r} 的方形，从 {@code y0} 到 {@code y1}。
+     *
+     * <p>{@code sign} = +1 法线朝外（桌面外沿），−1 朝内（凸边内侧）。</p>
+     */
+    private static void wall(List<Face> out, Kind k, Uv uv, float r, float y0, float y1, int sign) {
+        float[][] along = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        float[][] outw = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+        for (int i = 0; i < 4; i++) {
+            float ax = along[i][0];
+            float az = along[i][1];
+            float ox = outw[i][0];
+            float oz = outw[i][1];
+            Face f = new Face(k, uv, 4, ox * sign, 0, oz * sign);
+            set(f, 0, -ax * r + ox * r, y0, -az * r + oz * r);
+            set(f, 1, ax * r + ox * r, y0, az * r + oz * r);
+            set(f, 2, ax * r + ox * r, y1, az * r + oz * r);
+            set(f, 3, -ax * r + ox * r, y1, -az * r + oz * r);
+            if (uv == Uv.BAND) {
+                bandUv(f, y0, y1);
+            } else {
+                wallUv(f);
+            }
+            align(f);
+            out.add(f);
+        }
+    }
+
+    /**
+     * 一圈斜带（倒角 / 圆角 / 扶手顶面）：外方 {@code (rA,yA)} 到内方 {@code (rB,yB)}。
+     *
+     * <p>四个梯形拼成一个方环，<b>拐角 45° 斜接</b> —— 四条边各自铺满的话，拐角会有两块
+     * 共面的顶面互相打架（z-fighting）。这里的拆法正好无缝。</p>
+     *
+     * @param hint 法线应该朝哪边（只用它定符号，避免剖面走向决定正反）
+     */
+    private static void annulus(List<Face> out, Kind k, Uv uv, float rA, float yA, float rB, float yB,
+                                float hx, float hy, float hz) {
+        ring(out, k, uv, 0f, 0f, rA, yA, rB, yB, hx, hy, hz);
+    }
+
+    private static void annulusAt(List<Face> out, Kind k, Uv uv, float cx, float cz,
+                                  float rA, float yA, float rB, float yB,
+                                  float hx, float hy, float hz) {
+        ring(out, k, uv, cx, cz, rA, yA, rB, yB, hx, hy, hz);
+    }
+
+    private static void ring(List<Face> out, Kind k, Uv uv, float cx, float cz,
+                             float rA, float yA, float rB, float yB,
+                             float hx, float hy, float hz) {
+        if (Math.abs(rA - rB) < 1e-6f && Math.abs(yA - yB) < 1e-6f) {
+            return;
+        }
+        float[][] along = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        float[][] outw = {{0, -1}, {0, 1}, {1, 0}, {-1, 0}};
+        for (int i = 0; i < 4; i++) {
+            float ax = along[i][0];
+            float az = along[i][1];
+            float ox = outw[i][0];
+            float oz = outw[i][1];
+            float px0 = cx - ax * rA + ox * rA;
+            float pz0 = cz - az * rA + oz * rA;
+            float px1 = cx + ax * rA + ox * rA;
+            float pz1 = cz + az * rA + oz * rA;
+            float px2 = cx + ax * rB + ox * rB;
+            float pz2 = cz + az * rB + oz * rB;
+            float px3 = cx - ax * rB + ox * rB;
+            float pz3 = cz - az * rB + oz * rB;
+            // 法线：由三点叉积，再用 hint 定符号
+            float ux = px1 - px0;
+            float uy = 0f;
+            float uz = pz1 - pz0;
+            float vx = px2 - px0;
+            float vy = yB - yA;
+            float vz = pz2 - pz0;
+            float nx = uy * vz - uz * vy;
+            float ny = uz * vx - ux * vz;
+            float nz = ux * vy - uy * vx;
+            float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (len < 1e-9f) {
+                continue;
+            }
+            nx /= len;
+            ny /= len;
+            nz /= len;
+            if (nx * hx + ny * hy + nz * hz < 0) {
+                nx = -nx;
+                ny = -ny;
+                nz = -nz;
+            }
+            Face f = new Face(k, uv, 4, nx, ny, nz);
+            set(f, 0, px0, yA, pz0);
+            set(f, 1, px1, yA, pz1);
+            set(f, 2, px2, yB, pz2);
+            set(f, 3, px3, yB, pz3);
+            if (uv == Uv.TRIM) {
+                trimUv(f);
+            } else {
+                wallUv(f);
+            }
+            align(f);
+            out.add(f);
+        }
+    }
+
+    /** 以桌心为中心的水平方块。{@code ySign} = +1 朝上、−1 朝下。 */
+    private static void flat(List<Face> out, Kind k, Uv uv, float r, float y, int ySign) {
+        Face f = new Face(k, uv, 4, 0, ySign, 0);
+        set(f, 0, -r, y, -r);
+        set(f, 1, r, y, -r);
+        set(f, 2, r, y, r);
+        set(f, 3, -r, y, r);
+        boxUv(f, true);
+        align(f);
+        out.add(f);
+    }
+
+    /** 水平小方块（以 cx,cz 为中心）。 */
+    private static void flatAt(List<Face> out, Kind k, Uv uv, float cx, float cz,
+                               float r, float y, int ySign) {
+        Face f = new Face(k, uv, 4, 0, ySign, 0);
+        set(f, 0, cx - r, y, cz - r);
+        set(f, 1, cx + r, y, cz - r);
+        set(f, 2, cx + r, y, cz + r);
+        set(f, 3, cx - r, y, cz + r);
+        boxUv(f, true);
+        align(f);
+        out.add(f);
+    }
+
+    /** 一个轴对齐盒子；{@code top}/{@code bottom} 控制要不要画顶/底。 */
+    private static void boxFaces(List<Face> out, Kind k,
+                                 float x0, float y0, float z0, float x1, float y1, float z1,
+                                 boolean top, boolean bottom) {
+        out.add(boxFace(k, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0));
+        out.add(boxFace(k, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0));
+        out.add(boxFace(k, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, 0, 0, -1));
+        out.add(boxFace(k, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1));
+        if (top) {
+            out.add(boxFace(k, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0, 1, 0));
+        }
+        if (bottom) {
+            out.add(boxFace(k, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0));
+        }
+    }
+
+    private static Face boxFace(Kind k,
+                                float ax, float ay, float az,
+                                float bx, float by, float bz,
+                                float cx, float cy, float cz,
+                                float dx, float dy, float dz,
+                                float nx, float ny, float nz) {
+        Face f = new Face(k, Uv.WALL, 4, nx, ny, nz);
+        set(f, 0, ax, ay, az);
+        set(f, 1, bx, by, bz);
+        set(f, 2, cx, cy, cz);
+        set(f, 3, dx, dy, dz);
+        if (Math.abs(ny) > 0.5f) {
+            boxUv(f, true);
+        } else {
+            wallUv(f);
+        }
+        align(f);
+        return f;
+    }
+
+    /** 一个四边形：法线由三点叉积推出，再用"离桌心更远"定符号。 */
+    private static void quad(List<Face> out, Kind k, Uv uv, float cxCenter, float czCenter,
+                             float ax, float ay, float az,
+                             float bx, float by, float bz,
+                             float cx, float cy, float cz,
+                             float dx, float dy, float dz) {
+        float ux = bx - ax;
+        float uy = by - ay;
+        float uz = bz - az;
+        float vx = cx - ax;
+        float vy = cy - ay;
+        float vz = cz - az;
+        float nx = uy * vz - uz * vy;
+        float ny = uz * vx - ux * vz;
+        float nz = ux * vy - uy * vx;
+        float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len < 1e-9f) {
+            return;
+        }
+        nx /= len;
+        ny /= len;
+        nz /= len;
+        float mx = (ax + bx + cx + dx) / 4 - cxCenter;
+        float mz = (az + bz + cz + dz) / 4 - czCenter;
+        if (nx * mx + nz * mz < 0) {
+            nx = -nx;
+            ny = -ny;
+            nz = -nz;
+        }
+        Face f = new Face(k, uv, 4, nx, ny, nz);
+        set(f, 0, ax, ay, az);
+        set(f, 1, bx, by, bz);
+        set(f, 2, cx, cy, cz);
+        set(f, 3, dx, dy, dz);
+        if (uv == Uv.LEG) {
+            legUv(f, cxCenter, czCenter);
+        } else {
+            wallUv(f);
+        }
+        align(f);
+        out.add(f);
+    }
+
+    // ================================================================
+    // UV / 顶点色
+    // ================================================================
+
+    private static void set(Face f, int i, float px, float py, float pz) {
+        f.x[i] = px;
+        f.y[i] = py;
+        f.z[i] = pz;
+    }
+
+    /** 侧面 UV：沿墙方向 × 世界高度。 */
+    private static void wallUv(Face f) {
+        for (int i = 0; i < f.n; i++) {
+            f.u[i] = TileAtlas.u(f.along(i), regionX(f.kind), regionSize(f.kind));
+            f.v[i] = TileAtlas.v(f.y[i], regionY(f.kind), regionSize(f.kind));
+            f.ao[i] = ao(f.y[i]);
+        }
+    }
+
+    /** 水平面 UV：x / z 直接铺。 */
+    private static void boxUv(Face f, boolean horizontal) {
+        for (int i = 0; i < f.n; i++) {
+            f.u[i] = TileAtlas.u(f.x[i], regionX(f.kind), regionSize(f.kind));
+            f.v[i] = TileAtlas.v(horizontal ? f.z[i] : f.y[i], regionY(f.kind), regionSize(f.kind));
+            f.ao[i] = ao(f.y[i]);
+        }
+    }
+
+    /** 窄条金线：v 铺满线高，u 沿长度缓慢变化（金料图集的 v 是横断面）。 */
+    private static void bandUv(Face f, float y0, float y1) {
+        float dy = Math.max(1e-6f, y1 - y0);
+        for (int i = 0; i < f.n; i++) {
+            f.u[i] = TileAtlas.u(f.along(i) * 0.5f, TileAtlas.GOLD_X, TileAtlas.GOLD_SIZE);
+            float t = (f.y[i] - y0) / dy;
+            f.v[i] = (TileAtlas.GOLD_Y + t * (TileAtlas.GOLD_SIZE - 1)) / (float) TileAtlas.SIZE;
+            f.ao[i] = ao(f.y[i]);
+        }
+    }
+
+    /**
+     * 断面 UV：u 沿棱、v 跨棱（0 = 内沿，1 = 外沿）。
+     *
+     * <p>⚠️ v 必须换算成<b>图集 UV</b>（{@code (ry + t*63)/2048}），不能直接写 0/1 ——
+     * 写 0/1 会让每条倒角去采样"整张图集从顶到底的一条竖线"，v≈1 那一端正好是牌面区，
+     * 于是桌沿上出现一排白色亮点（2026-12-08 实机踩到）。</p>
+     */
+    private static void trimUv(Face f) {
+        int ry = f.kind == Kind.GOLD ? TileAtlas.TRIM_GOLD_Y : TileAtlas.TRIM_WOOD_Y;
+        for (int i = 0; i < f.n; i++) {
+            int rx = f.kind == Kind.GOLD ? TileAtlas.TRIM_GOLD_X : TileAtlas.TRIM_WOOD_X;
+            f.u[i] = TileAtlas.u(f.along(i) * 0.25f, rx, TileAtlas.TRIM_SIZE);
+            float t = (i < 2) ? 1f : 0f;
+            f.v[i] = (ry + t * (TileAtlas.TRIM_SIZE - 1)) / (float) TileAtlas.SIZE;
+            f.ao[i] = ao(f.y[i]);
+        }
+    }
+
+    /**
+     * 桌腿：木纹竖直走。
+     *
+     * <p>木料图集的纹理线是“竖线”（constant u，沿 v 延伸）。所以 u 要沿腿的**周长**、
+     * v 要沿**高度**，腿上的纹才是竖的；反过来（u = 高度）会把纹转成水平一圈圈，
+     * 而且八个面各自从不同的 along 起算，拐角处纹路会断开 —— 实机看起来就是“贴图碎了”。</p>
+     *
+     * <p>接缝放在**朝桌心**的那个内角：从外面看不到。每张腿的接缝因此各自藏在自己后面。</p>
+     */
+    private static void legUv(Face f, float cxCenter, float czCenter) {
+        float ref = (float) Math.atan2(-czCenter, -cxCenter);
+        float tau = (float) (Math.PI * 2);
+        for (int i = 0; i < f.n; i++) {
+            if (Math.abs(f.ny) > 0.5f) {
+                // 腿底封口：水平面，按 x/z 铺（基本看不见，脚箍盖板会盖住）
+                f.u[i] = TileAtlas.u(f.x[i], TileAtlas.WOOD_BASE_X, TileAtlas.WOOD_BASE_SIZE);
+                f.v[i] = TileAtlas.v(f.z[i], TileAtlas.WOOD_BASE_Y, TileAtlas.WOOD_BASE_SIZE);
+            } else {
+                float ang = (float) Math.atan2(f.z[i] - czCenter, f.x[i] - cxCenter) - ref;
+                ang = (ang % tau + tau) % tau;
+                // 平均外接半径 ≈ (0.132 + 0.108) / 2；角度 × 半径 ≈ 周长
+                float around = ang * 0.120f;
+                f.u[i] = TileAtlas.u(around, TileAtlas.WOOD_BASE_X, TileAtlas.WOOD_BASE_SIZE);
+                f.v[i] = TileAtlas.v(f.y[i], TileAtlas.WOOD_BASE_Y, TileAtlas.WOOD_BASE_SIZE);
+            }
+            f.ao[i] = ao(f.y[i]);
+        }
+    }
+
+    private static int regionX(Kind k) {
+        return switch (k) {
+            case WOOD, TOP -> TileAtlas.WOOD_X;
+            case WOOD_BASE -> TileAtlas.WOOD_BASE_X;
+            case GOLD -> TileAtlas.GOLD_X;
+            case SHADOW -> TileAtlas.SHADOW_X;
+        };
+    }
+
+    private static int regionY(Kind k) {
+        return switch (k) {
+            case WOOD, TOP -> TileAtlas.WOOD_Y;
+            case WOOD_BASE -> TileAtlas.WOOD_BASE_Y;
+            case GOLD -> TileAtlas.GOLD_Y;
+            case SHADOW -> TileAtlas.SHADOW_Y;
+        };
+    }
+
+    private static int regionSize(Kind k) {
+        return switch (k) {
+            case WOOD, TOP -> TileAtlas.WOOD_SIZE;
+            case WOOD_BASE -> TileAtlas.WOOD_BASE_SIZE;
+            case GOLD -> TileAtlas.GOLD_SIZE;
+            case SHADOW -> TileAtlas.SHADOW_SIZE;
+        };
+    }
+
+    /** 贴地的地方暗一点（假的接触遮蔽）。 */
+    private static float ao(float y) {
+        float t = Math.min(1f, Math.max(0f, y / 0.5f));
+        t = t * t * (3 - 2 * t);
+        return 0.82f + 0.18f * t;
+    }
+
+    /** 按法线把绕向统一成"从法线一侧看是逆时针"，离线渲染的背面剔除才不会误杀。 */
+    private static void align(Face f) {
+        if (f.n < 3) {
+            return;
+        }
+        float ux = f.x[1] - f.x[0];
+        float uy = f.y[1] - f.y[0];
+        float uz = f.z[1] - f.z[0];
+        float vx = f.x[2] - f.x[0];
+        float vy = f.y[2] - f.y[0];
+        float vz = f.z[2] - f.z[0];
+        float cx = uy * vz - uz * vy;
+        float cy = uz * vx - ux * vz;
+        float cz = ux * vy - uy * vx;
+        if (cx * f.nx + cy * f.ny + cz * f.nz < 0) {
+            f.swap(1, f.n - 1);
+        }
     }
 }

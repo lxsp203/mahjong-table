@@ -40,6 +40,9 @@ public final class ClientEvents {
     /** 已经自动弹过 / 被玩家取消的那个"该你动"状态签名。 */
     private static String lastAuto = "";
 
+    /** 开发钩子：{@code DevWorldShot} 自动截图时把它置真，别弹输入层挡桌子。 */
+    public static boolean DEV_NO_AUTO_INPUT;
+
     /**
      * 开发自测：工作目录放一个 {@code .click}，输入层弹出时由代码替玩家点第一个可点的按钮。
      *
@@ -385,6 +388,9 @@ public final class ClientEvents {
             // 局末：公开视图（结算）比状态包晚几拍，这几拍里先别抢着弹输入层 ——
             // 否则玩家会在输入层点掉"确认"，结算面板再弹出来时就只剩"关闭"了。
             return;
+        }
+        if (DEV_NO_AUTO_INPUT) {
+            return;                     // 自动截图时别让输入层挡住桌子
         }
         if (state == null || !TableInputScreen.needsInput(state)) {
             return;

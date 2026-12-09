@@ -62,6 +62,7 @@ public final class SelfTest {
         testDrawAndRefund();
         testHeavenlyWin();
         testAddedKongDecline();
+        testKongScore();
         testRandomGames();
         testEarthlyWin();
         testActionReplay();
@@ -1240,6 +1241,98 @@ public final class SelfTest {
         check(!hasOption(g, ActionType.KONG_ADDED), "放弃后不再提供补杠");
         check(!g.hand(Seat.EAST).addedKongCandidates().contains(five), "补杠候选里不再有 5万");
         eq(1, g.hand(Seat.EAST).count(five), "第 4 张 5万还握在手里（只是不能再补）");
+    }
+
+    // ==================================================================
+    // 30. 计分模式的杠分（规则 42 修订 / Q24，2026-12-08）
+    // ==================================================================
+
+    /**
+     * 计分模式（人机桌）杠也计分：明杠 / 补杠 +4，暗杠 +12。
+     *
+     * <p>金额与真钱杠款同额，但时点不同：计分模式没有账本，杠成立时**立即**入分；
+     * 真钱模式仍然只记进账本、和牌时兑现、流局作废。两组断言必须同时绿，
+     * 否则说明 {@code moneyMode} 的分支被写串了。</p>
+     */
+    private static void testKongScore() {
+        System.out.println("[30] 计分模式：杠也计分（明/补 +4，暗杠 +12）");
+
+        // ---- 暗杠：东家 4 张 1万，起手就能杠 ----
+        int[] eastDark = {
+                Tile.of(0, 0), Tile.of(0, 0), Tile.of(0, 0), Tile.of(0, 0),
+                Tile.of(0, 1), Tile.of(0, 2), Tile.of(0, 3), Tile.of(0, 4),
+                Tile.of(0, 5), Tile.of(0, 6), Tile.of(0, 7), Tile.of(0, 8),
+                Tile.of(1, 0), Tile.of(1, 1)
+        };
+        int[] southDark = {
+                Tile.of(1, 2), Tile.of(1, 3), Tile.of(1, 4), Tile.of(1, 5),
+                Tile.of(1, 6), Tile.of(1, 7), Tile.of(1, 8),
+                Tile.of(2, 0), Tile.of(2, 1), Tile.of(2, 2),
+                Tile.of(2, 3), Tile.of(2, 4), Tile.of(2, 5)
+        };
+        int[] westDark = {
+                Tile.of(2, 6), Tile.of(2, 7), Tile.of(2, 8),
+                Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0),
+                Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1),
+                Tile.of(3, 2), Tile.of(3, 2)
+        };
+        int[] northDark = {
+                Tile.of(3, 3), Tile.of(3, 3), Tile.of(3, 3), Tile.of(3, 3),
+                Tile.of(4, 0), Tile.of(4, 0), Tile.of(4, 0), Tile.of(4, 0),
+                Tile.of(4, 1), Tile.of(4, 1), Tile.of(4, 1), Tile.of(4, 1),
+                Tile.of(4, 2)
+        };
+
+        GameState g = new GameState(Seat.EAST,
+                wallFor(eastDark, southDark, westDark, northDark), false);
+        g.start();
+        g.act(Seat.EAST, ActionType.KONG_CONCEALED, Tile.of(0, 0));
+        eq(12, g.score(Seat.EAST), "计分模式暗杠立刻 +12");
+        eq(0, g.score(Seat.SOUTH), "暗杠不给别人加分");
+        check(g.hand(Seat.EAST).melds().size() == 1
+                        && g.hand(Seat.EAST).melds().get(0).type() == Meld.Type.KONG_CONCEALED,
+                "暗杠副露成立");
+
+        // ---- 明杠：东家打出 1万，南家手里 3 张 -> 南家明杠 ----
+        int[] eastLight = {
+                Tile.of(0, 0),
+                Tile.of(0, 1), Tile.of(0, 2), Tile.of(0, 3), Tile.of(0, 4),
+                Tile.of(0, 5), Tile.of(0, 6), Tile.of(0, 7), Tile.of(0, 8),
+                Tile.of(1, 0), Tile.of(1, 1), Tile.of(1, 2), Tile.of(1, 3), Tile.of(1, 4)
+        };
+        int[] southLight = {
+                Tile.of(0, 0), Tile.of(0, 0), Tile.of(0, 0),
+                Tile.of(1, 5), Tile.of(1, 6), Tile.of(1, 7), Tile.of(1, 8),
+                Tile.of(2, 0), Tile.of(2, 1), Tile.of(2, 2),
+                Tile.of(2, 3), Tile.of(2, 4), Tile.of(2, 5)
+        };
+        int[] westLight = {
+                Tile.of(2, 6), Tile.of(2, 7), Tile.of(2, 8),
+                Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0), Tile.of(3, 0),
+                Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1), Tile.of(3, 1),
+                Tile.of(3, 2), Tile.of(3, 2)
+        };
+
+        GameState g2 = new GameState(Seat.EAST,
+                wallFor(eastLight, southLight, westLight, northDark), false);
+        g2.start();
+        g2.act(Seat.EAST, ActionType.DISCARD, Tile.of(0, 0));
+        check(g2.phase() == Phase.RESPONSE, "打出 1万 进入响应窗口");
+        g2.act(Seat.SOUTH, ActionType.KONG_EXPOSED, Tile.of(0, 0));
+        eq(4, g2.score(Seat.SOUTH), "计分模式明杠立刻 +4");
+        eq(0, g2.score(Seat.EAST), "放杠的人不加分");
+
+        // ---- 真钱模式：同一次暗杠只记账本、不动分数 ----
+        GameState money = new GameState(Seat.EAST,
+                wallFor(eastDark, southDark, westDark, northDark), true);
+        for (Seat s : Seat.values()) {
+            money.setBalance(s, 100);
+            money.seatIn(s, 4);
+        }
+        money.start();
+        money.act(Seat.EAST, ActionType.KONG_CONCEALED, Tile.of(0, 0));
+        eq(0, money.score(Seat.EAST), "真钱模式暗杠不计分");
+        eq(3, money.ledger().pendingEntries().size(), "真钱模式暗杠记 3 笔杠款");
     }
 
     /** 所有人都「过」，直到退出响应窗口。 */

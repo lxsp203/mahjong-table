@@ -94,6 +94,15 @@ public final class GameState {
         }
     }
 
+    /**
+     * 计分模式下一次杠的分值（2026-12-08 起，规则 42 修订 / Q24）。
+     *
+     * <p>与真钱杠款同额：明杠、补杠各 4；暗杠 3 家各 4，所以合计 12。
+     * 但计分模式没有账本，杠成立时**立即**计入本局得分，流局 / 中止也不退回
+     * （规则 43「总分只增不减」）。真钱模式仍然只记进账本、和牌时兑现、流局作废。</p>
+     */
+    private static final int KONG_SCORE = 4;
+
     // ---- 固定配置 ----
     private final Seat dealer;
     private final Wall wall;
@@ -118,7 +127,7 @@ public final class GameState {
     // ---- 动态状态 ----
     private final Hand[] hands = new Hand[4];
     private final List<List<Integer>> rivers = new ArrayList<>();
-    private final int[] score = new int[4];            // 人机模式：只增不减的分数
+    private final int[] score = new int[4];            // 人机模式：只增不减的分数（含杠分）
     private final boolean[] everDrawnNormal = new boolean[4];
 
     private Phase phase = Phase.SELF_ACTION;
@@ -591,6 +600,8 @@ public final class GameState {
 
         if (moneyMode) {
             ledger.charge(from, seat, 4, "明杠");
+        } else {
+            score[seat.index()] += KONG_SCORE;
         }
         record(seat, ActionType.KONG_EXPOSED, kind);
         fire(GameEvent.meld(GameEvent.Type.KONG_EXPOSED, seat, kind, from, wall.remaining()));
@@ -611,6 +622,8 @@ public final class GameState {
                     ledger.charge(s, seat, 4, "暗杠");
                 }
             }
+        } else {
+            score[seat.index()] += KONG_SCORE * 3;
         }
         record(seat, ActionType.KONG_CONCEALED, kind);
         fire(GameEvent.meld(GameEvent.Type.KONG_CONCEALED, seat, kind, null, wall.remaining()));
@@ -629,8 +642,12 @@ public final class GameState {
         h.remove(kind);
         h.upgradePongToKong(kind);
 
-        if (moneyMode && payer != null) {
-            ledger.charge(payer, seat, 4, "补杠");
+        if (moneyMode) {
+            if (payer != null) {
+                ledger.charge(payer, seat, 4, "补杠");
+            }
+        } else {
+            score[seat.index()] += KONG_SCORE;
         }
         record(seat, ActionType.KONG_ADDED, kind);
         fire(GameEvent.meld(GameEvent.Type.KONG_ADDED, seat, kind, payer, wall.remaining()));

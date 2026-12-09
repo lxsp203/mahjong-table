@@ -60,6 +60,9 @@ public final class LayoutTest {
         section("牌墙尾端（C2）");
         wallTail();
 
+        section("平放牌几何");
+        flatGeometry();
+
         section("极端局面");
         extremes();
 
@@ -635,6 +638,83 @@ public final class LayoutTest {
         list.add(new TableSnapshot(
                 new TableSnapshot.SeatState[]{late, late, late, late}, 6, 2, null));
         return list;
+    }
+
+    // ================================================================
+    // 平放牌的几何：盒子长宽必须跟着 faceDir 换轴
+    // ================================================================
+
+    /**
+     * 2026-12-09 的 bug：{@link TileGeo} 给 UP/DOWN 算局部半宽时写死 {@code lhx=hx / lhy=hz}，
+     * faceDir=0/2 时整张牌（不是贴图）被转 90°：
+     * <ul>
+     *   <li>牌墙全部 faceDir=0 → 四面墙都横躺，17 墩按 {@code TILE_W} 排，相邻墩压进 0.044 格；</li>
+     *   <li>东/西两家的牌河横躺，南/北却是竖的。</li>
+     * </ul>
+     *
+     * <p>这里直接量 {@link TileGeo#emit} 发出来的世界 AABB —— 它必须等于
+     * {@link PlacedTile} 自己的 {@code sx/sy/sz}，不管 faceDir 是几。</p>
+     */
+    private static void flatGeometry() {
+        // 平放牌的 sx/sz 跟着座位轴走：東/西径向沿 X（sx=TILE_H），南/北径向沿 Z（sz=TILE_H）。
+        // faceDir 必须和这套轴一致（牌面顶部朝自己），所以四种 dir 各测一次。
+        for (int dir = 0; dir < 4; dir++) {
+            boolean even = dir % 2 == 0;
+            double sx = even ? TILE_H : TILE_W;
+            double sz = even ? TILE_W : TILE_H;
+            checkFlatBox("牌河 dir=" + dir, sx, TILE_T, sz, dir, PlacedTile.Face.UP);
+            checkFlatBox("牌墙 dir=" + dir, sx, TILE_T, sz, dir, PlacedTile.Face.DOWN);
+            checkFlatBox("副露 dir=" + dir, sx, TILE_T, sz, dir, PlacedTile.Face.UP);
+        }
+
+        for (int seat = 0; seat < 4; seat++) {
+            final int s = seat;
+            List<PlacedTile> row = new ArrayList<>();
+            Layout.river(row, seat, new int[]{0, 1, 2, 3, 4, 5});
+            // 六个列按切向坐标排序（西/南的 along 是负方向，排序后仍是同一排）
+            row.sort((a, b) -> Double.compare(
+                    s % 2 == 0 ? a.cz() : a.cx(),
+                    s % 2 == 0 ? b.cz() : b.cx()));
+            check("座位 " + seat + " 牌河 6 张", row.size() == 6);
+            for (int i = 0; i + 1 < row.size(); i++) {
+                double gap = (s % 2 == 0
+                        ? row.get(i + 1).cz() - row.get(i).cz()
+                        : row.get(i + 1).cx() - row.get(i).cx()) - TILE_W;
+                checkNear("座位 " + seat + " 河 " + i + "→" + (i + 1) + " 切向缝",
+                        gap, TableGeom.RIVER_COL_STEP - TILE_W, 1e-4);
+            }
+            check("座位 " + seat + " 牌河牌面顶朝桌心（萬朝自己）",
+                    row.get(0).faceDir() == ((seat + 2) & 3));
+        }
+    }
+
+    private static void checkFlatBox(String what, double sx, double sy, double sz,
+                                     int dir, PlacedTile.Face face) {
+        PlacedTile t = new PlacedTile(0, 0, 0, 0, sx, sy, sz, face,
+                PlacedTile.Zone.RIVER, dir);
+        float[] b = {Float.MAX_VALUE, -Float.MAX_VALUE,
+                Float.MAX_VALUE, -Float.MAX_VALUE,
+                Float.MAX_VALUE, -Float.MAX_VALUE};
+        TileGeo.emit(t, 0f, (slot,
+                             x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3,
+                             nx, ny, nz) -> {
+            include(b, x0, y0, z0);
+            include(b, x1, y1, z1);
+            include(b, x2, y2, z2);
+            include(b, x3, y3, z3);
+        });
+        checkNear(what + " x 宽", b[1] - b[0], sx, 1e-4);
+        checkNear(what + " y 高", b[3] - b[2], sy, 1e-4);
+        checkNear(what + " z 深", b[5] - b[4], sz, 1e-4);
+    }
+
+    private static void include(float[] b, float x, float y, float z) {
+        b[0] = Math.min(b[0], x);
+        b[1] = Math.max(b[1], x);
+        b[2] = Math.min(b[2], y);
+        b[3] = Math.max(b[3], y);
+        b[4] = Math.min(b[4], z);
+        b[5] = Math.max(b[5], z);
     }
 
     private static long count(List<PlacedTile> tiles, PlacedTile.Zone zone) {

@@ -17,7 +17,7 @@ import mahjong.mc.layout.TableParts;
 /**
  * 牌桌的离线等距预览。
  *
- * <p>直接读 {@link TableParts#all()} —— 和游戏里渲染的是<b>同一份几何</b>，
+ * <p>直接读 {@link TableParts#faces()} —— 和游戏里渲染的是<b>同一份几何</b>，
  * 所以这张图能代表游戏里看到的东西。</p>
  *
  * <p>不带贴图，只用纯色 + 三个面的明暗，目的是核对<b>比例、层次、哪些面被挡住</b>。</p>
@@ -66,15 +66,13 @@ public final class PreviewTable {
         g.setFont(new Font("Microsoft YaHei", Font.BOLD, 22));
         g.drawString("牌桌离线预览（和游戏同一份几何 · TableParts）", 40, 44);
 
-        List<TableParts.Part> parts = new ArrayList<>(TableParts.all());
-        // 这张桌子是"一层压一层"的结构，所以按高度排最稳：
-        // 低层先画、高层后画，上面的自然盖住下面的。
-        parts.sort(Comparator
-                .comparingDouble(TableParts.Part::y0)
-                .thenComparingDouble(p -> p.x0() + p.z0()));
+        List<TableParts.Face> faces = new ArrayList<>(TableParts.faces());
+        // 等距图用画家算法：先画远离相机的面（x+z 小的），再画近的
+        faces.removeIf(f -> f.kind == TableParts.Kind.SHADOW);
+        faces.sort(Comparator.comparingDouble(f -> f.x[0] + f.z[0]));
 
-        for (TableParts.Part p : parts) {
-            drawBox(g, p);
+        for (TableParts.Face f : faces) {
+            drawFace(g, f);
         }
 
         legend(g);
@@ -82,32 +80,26 @@ public final class PreviewTable {
         return img;
     }
 
-    private static void drawBox(Graphics2D g, TableParts.Part p) {
-        Color base = switch (p.kind()) {
+    /** 一块面：按材质取色，按法线做明暗（和游戏同一套光）。 */
+    private static void drawFace(Graphics2D g, TableParts.Face f) {
+        Color base = switch (f.kind) {
             case GOLD -> C_GOLD;
-            case TOP -> C_FELT;
+            case TOP -> f.uv == TableParts.Uv.FELT ? C_FELT : C_WOOD;
             case WOOD_BASE -> C_WOOD_BASE;
             case WOOD -> C_WOOD;
+            case SHADOW -> C_WOOD_BASE;
         };
-
-        // 顶面
-        fill(g, base, 1.00,
-                p.x0(), p.y1(), p.z0(),
-                p.x1(), p.y1(), p.z0(),
-                p.x1(), p.y1(), p.z1(),
-                p.x0(), p.y1(), p.z1());
-        // 南面 +Z
-        fill(g, base, 0.82,
-                p.x0(), p.y0(), p.z1(),
-                p.x1(), p.y0(), p.z1(),
-                p.x1(), p.y1(), p.z1(),
-                p.x0(), p.y1(), p.z1());
-        // 东面 +X
-        fill(g, base, 0.66,
-                p.x1(), p.y0(), p.z0(),
-                p.x1(), p.y0(), p.z1(),
-                p.x1(), p.y1(), p.z1(),
-                p.x1(), p.y1(), p.z0());
+        double d = f.nx * -0.46 + f.ny * 0.80 + f.nz * 0.39;
+        double light = f.ny < -0.5 ? 0.52 : 0.70 + 0.30 * Math.max(0, d);
+        Polygon poly = new Polygon();
+        for (int i = 0; i < f.n; i++) {
+            add(poly, f.x[i], f.y[i], f.z[i]);
+        }
+        g.setColor(scale(base, light));
+        g.fill(poly);
+        g.setColor(new Color(0, 0, 0, 55));
+        g.setStroke(new BasicStroke(0.8f));
+        g.draw(poly);
     }
 
     /** 四个角点（世界坐标）→ 投影 → 填充。 */

@@ -7,6 +7,7 @@ import static mahjong.mc.layout.TableGeom.BAND_IN;
 import static mahjong.mc.layout.TableGeom.DRAWN_GAP;
 import static mahjong.mc.layout.TableGeom.MELD_GAP;
 import static mahjong.mc.layout.TableGeom.RIVER_COLS;
+import static mahjong.mc.layout.TableGeom.RIVER_COL_STEP;
 import static mahjong.mc.layout.TableGeom.RIVER_IN;
 import static mahjong.mc.layout.TableGeom.RIVER_ROW_STEP;
 import static mahjong.mc.layout.TableGeom.TILE_H;
@@ -219,7 +220,8 @@ public final class Layout {
             double along = a + s.width / 2;
             if (s.zone == PlacedTile.Zone.MELD) {
                 // 平放：(切向, 垂直, 径向) = (TILE_W, TILE_T, TILE_H)
-                // 牌面顶部朝桌心，主人从外侧看才是正的
+                // 牌面顶部朝**桌心**（远离自己），于是“萬”在靠近自己的一侧，字读正。
+                // 反过来（顶部朝自己）整张牌是倒的 —— 2026-12-09 实机/坐姿图确认过。
                 out.add(place(seat, s.kind, along, meldR, TILE_T / 2,
                         TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.MELD,
                         (seat + 2) & 3));
@@ -262,9 +264,11 @@ public final class Layout {
         for (int i = 0; i < n; i++) {
             int col = i % RIVER_COLS;
             int row = i / RIVER_COLS;
-            double along = (col - (RIVER_COLS - 1) / 2.0) * TILE_W;
+            // 列距比牌宽多 6 mm：打出去的牌之间要有缝，不能像一整块砖
+            double along = (col - (RIVER_COLS - 1) / 2.0) * RIVER_COL_STEP;
             double r = RIVER_IN + row * RIVER_ROW_STEP + TILE_H / 2;
-            // 平放，正面朝上；牌面顶部朝桌心，打牌的人从外侧看是正的
+            // 平放，正面朝上；牌面顶部朝**桌心**（远离自己），
+            // 于是“萬”在靠近自己的一侧，打牌的人从外侧看是正的。
             out.add(place(seat, tiles[from + i], along, r, TILE_T / 2,
                     TILE_W, TILE_T, TILE_H, PlacedTile.Face.UP, PlacedTile.Zone.RIVER,
                     (seat + 2) & 3));
@@ -345,13 +349,16 @@ public final class Layout {
             int i = idx % WALL_STACKS_PER_SIDE;
             double along = (i - (WALL_STACKS_PER_SIDE - 1) / 2.0) * TILE_W;
             // 先画下层再画上层，牌尾那一张（上层）自然排在列表最后
+            // 牌背顶朝桌心（背面图案对称，方向只为四面统一；真正读正的是平放的牌面）
             if (hasBottom) {
                 out.add(place(seat, -1, along, WALL_R, TILE_T / 2,
-                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL, 0));
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL,
+                        (seat + 2) & 3));
             }
             if (hasTop) {
                 out.add(place(seat, -1, along, WALL_R, TILE_T / 2 + TILE_T,
-                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL, 0));
+                        TILE_W, TILE_T, TILE_H, PlacedTile.Face.DOWN, PlacedTile.Zone.WALL,
+                        (seat + 2) & 3));
             }
         }
     }

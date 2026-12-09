@@ -3,6 +3,20 @@
 一个源码树、一个 jar。**规则在 `src/main/java/mahjong/{core,ai,game}`**（纯 Java，不依赖 Forge），
 接入层在 `src/main/java/mahjong/mc/`。逻辑层怎么单独跑自检，见 [`../逻辑层说明.md`](../逻辑层说明.md)。
 
+> **v0.5.32（2026-12-09）**：**牌墙/牌河朝向 + 桌腿贴图修复**。`TileGeo` 的平放牌局部半宽
+> 改用 `min/max(hx,hz)` —— 以前 `faceDir=0/2` 时整张牌转 90°，牌墙四面横躺、17 墩
+> 互相压进 0.044 格，东/西牌河也横躺；`faceDir` 修回朝桌心（`(seat+2)&3`，萬朝自己，
+> 读正）。牌河列距加
+> **6 mm 缝**（`RIVER_COL_STEP`，桌面格位线 / 金框同步重生成）。桌腿底 0.070 → 0.057，
+> 脚箍补**顶面盖板**；腿 UV 改成 `u=绕腿周长 / v=高度`，木纹竖直、接缝藏内角。
+> 布局自检 159 → **223**，总自检 **4302**；`mahjong-0.5.32.jar`；新增
+> `docs/table-render-leg.png` 与更新的 `docs/table-render-seat.png`。
+>
+> **v0.5.30（2026-12-08）**：**计分模式也计杠分** —— 人机 / 只记分桌的**明杠、补杠 +4**、
+> **暗杠 +12**（与真钱杠款同额），杠成立时**立即**计入本局得分；计分模式没有账本，
+> 流局 / 中止不退回。**真钱模式不变**（账本 → 和牌兑现 → 流局作废）。规则 42 按 Q24 修订；
+> `SelfTest [30]` 8 条断言；逻辑自检 898 → 906。
+>
 > **v0.5.29（2026-12-07）**：**出牌时桌边的女仆 / 村民会说话**（头顶气泡，不进聊天栏）。
 > 服务端 `mc/mob/MobChat`：每 tick 看 `game.actions()` 的增量，只认真人 `DISCARD`；70% 概率，
 > 桌子 2.4 s / 同一个生物 5 s 两道冷却；说完让那只生物 head+body 转向出牌者 **3 秒**（60 tick，
@@ -128,7 +142,7 @@ mc/
 │   ├── game/                   ⭐ 单局状态机 + 多局层 + 驱动层
 │   │   ├── TableDriver.java       ⭐ 座位 / 计时 / 队列 / 退款事件（纯 Java，注入时钟）
 │   │   └── DealGate.java          开牌门（开局后压住人类动作）
-│   ├── test/                   ⭐ 五套自检（898 项，test-logic.bat 跑）
+│   ├── test/                   ⭐ 五套自检（906 项，test-logic.bat 跑）
 │   │   └── TableDriverTest.java   驱动层 191 项（test-driver.bat 单独跑）
 │   ├── mc/                     MC 接入层
 │   │   ├── MahjongMod.java         Mod 入口（只做注册）
@@ -167,7 +181,7 @@ mc/
 │   │       ├── Layout.java          布局函数本体（开牌墩、按座位转贴图）
 │   │       ├── HandOrder.java       D6：理牌（三种显示顺序，摸牌位不动）
 │   │       ├── DealPlan.java        发牌动画：53 张牌的起终点
-│   │       └── LayoutTest.java      159 项自检
+│   │       └── LayoutTest.java      223 项自检
 ├── src/tlm/java/mahjong/mc/mob/tlm/  ⭐ 可选 TLM 集成（libs 里有 TLM jar 才编译）
 ├── libs/                               ⭐ 可选编译依赖（touhoulittlemaid-1.5.3.jar，gitignore）
 ├── src/main/resources/assets/mahjong/
@@ -182,10 +196,10 @@ mc/
 ## 跑
 
 ```bat
-test-logic.bat          :: 逻辑层自检 898 项，零 MC 依赖（故意不带 Forge classpath）
+test-logic.bat          :: 逻辑层自检 906 项，零 MC 依赖（故意不带 Forge classpath）
 test-driver.bat         :: 只跑驱动层 191 项（座位/计时/队列/退款事件/恢复宽限），比 test-logic 更快
-test-link.bat           :: 接缝自检：布局 159 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 135 项
-test-layout.bat         :: 只有布局 159 项（test-link 已包含，单独跑更快）
+test-link.bat           :: 接缝自检：布局 223 项 + 一整局每步 8 条不变量 + 每步 × 每座位选项隔离（3038 项）+ 动画 135 项
+test-layout.bat         :: 只有布局 223 项（test-link 已包含，单独跑更快）
 preview-table.bat       :: 等距预览桌体 -> docs/table-preview.png
 preview-tiles.bat       :: 等距预览桌体 + 136 张牌（贴图版）-> docs/table-tiles-*.png
 render-table.bat        :: 牌桌离线渲染（真贴图 + 透视 + 阴影）-> docs/table-render*.png

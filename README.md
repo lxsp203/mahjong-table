@@ -7,7 +7,7 @@ mc/src/main/java/mahjong/
 ├── core/     规则内核（无状态，纯 Java）
 ├── ai/       人机决策（只吃 AiView，结构上偷看不到别人的牌）
 ├── game/     单局状态机 + 多局层 + 驱动层（TableDriver：座位/计时/队列，可离线自检）
-├── test/     五套自检（898 项：内核 / AI / 多局 / 钱包 / 驱动）
+├── test/     五套自检（906 项：内核 / AI / 多局 / 钱包 / 驱动）
 └── mc/       Minecraft 接入层
     ├── block/ client/ registry/
     ├── item/    ⭐ 麻将钱包（9 格只收钻石，入座托管）
@@ -24,7 +24,37 @@ mc/src/main/java/mahjong/
 
 ---
 
-## 现在能做什么（v0.5.29）
+## 现在能做什么（v0.5.32）
+
+- **牌墙/牌河朝向 + 桌腿贴图修复（v0.5.32）**：平放牌的局部半宽改用牌自己的
+  `TILE_W × TILE_H`（以前拿世界 AABB 的 `hx/hz`，东/西两家的牌整张转 90°：牌墙四面
+  横躺、17 墩按 0.125 排却压进 0.169 的长边里，相邻墩重叠 0.044 格；东/西牌河也横躺）。
+  `faceDir` 保持**朝桌心**（`(seat+2)&3`）：顶部朝桌心、萬在靠近自己的一侧，主人才读正
+  （中途误改成“朝自己”，离线坐姿图看出整张牌是倒的，已改回）；牌河列距加 **6 mm 缝**，桌面格位线 / 金框同步
+  （`RIVER_COL_STEP` / `RIVER_HALF`）。桌腿底从 0.070 落到脚箍顶以下 1 mm、脚箍补
+  **顶面盖板**（原来 12 mm 缝 + 开口环，实机从缝里看到地面，像贴图碎了）；腿的 UV 改成
+  **u = 绕腿周长 / v = 高度**，木纹竖直、拐角接缝藏到朝桌心的内角。布局自检 **159 → 223**，
+  总自检 **4302**（906 + 223 + 3038 + 135）；`gradlew build` → `mahjong-0.5.32.jar`；
+  新增离线机位 [`table-render-leg.png`](mc/docs/table-render-leg.png) 与坐姿
+  [`table-render-seat.png`](mc/docs/table-render-seat.png)。
+
+- **牌桌美术重做（v0.5.31）**：桌体从"31 个直角盒子 + 一张印刷贴图"改成
+  **168 个带倒角/圆角的面**（扶手 7 段断面、锥形八边腿、金脚箍、底部横撑、**4.88 m 的大底座删掉**），
+  渲染器补上**逐面明暗 + 逐顶点 AO + 地面软阴影**，贴图全部重画（木料 64²→**256²**/4 m 周期、
+  绒布 512²→**1024²**/204 px 每格并去掉烘焙暗角、金件改走横断面、新增倒角专用"断面图"），
+  牌加 **6 mm 倒角**（`TileGeo`，和离线渲染共用一份）。**实机抓到两个只有真机才暴露的 bug**：
+  `entityCutoutNoCull` 的顶点模式是 **QUADS**（按三角形喂 → 整张桌子被撕成碎片）、
+  断面的 v 写成了 0/1（采到牌面区 → 桌沿一排白点）；都修好并**实机复验**。
+  新 `client/DevWorldShot`（`.world-shot` → 自动拨中午/对准/入座/开局，拍 4 张分层截图）。
+  实机图 [`ingame-2026-12-08.png`](mc/docs/ingame-2026-12-08.png)、
+  对照 [`table-render-compare-2026-12-08.png`](mc/docs/table-render-compare-2026-12-08.png)。
+  记录见 [`mc/docs/牌桌美化-2026-12-08.md`](mc/docs/牌桌美化-2026-12-08.md)；
+  图集 1.24 → 2.13 MB，jar 2.63 → 3.52 MB；自检 4238 全绿。
+
+- **计分模式也计杠分（v0.5.30）**：人机/只记分桌里，明杠 **+4**、补杠 **+4**、暗杠 **+12**
+  （与真钱杠款同额），杠成立时**立即**计入本局得分；计分模式没有账本，流局/中止不退回。
+  **真钱模式不变**：杠款只记进账本，和牌时兑现、流局作废。规则 42 按 Q24 修订
+  （[`规则确认记录.md`](规则确认记录.md)），逻辑自检 +8 条（`SelfTest [30]`）。
 
 - **出牌时桌边会说话（v0.5.29）**：真人每打一张牌，桌边的**女仆 / 村民**有 70% 概率在**自己头顶**
   冒一句气泡（女仆是关心脸、村民是嘴臭脸），并转头看向出牌的人 **3 秒**。三道闸防刷屏
@@ -208,7 +238,7 @@ mc/src/main/java/mahjong/
 
 ```bat
 cd mc
-test-logic.bat      :: 逻辑层 898 项，秒级，不需要 MC（故意不带 Forge classpath）
+test-logic.bat      :: 逻辑层 906 项，秒级，不需要 MC（故意不带 Forge classpath）
 test-driver.bat     :: 只跑驱动层 191 项（座位/计时/队列/退款事件/恢复宽限/消息通道/筹备期剩余）
 test-link.bat       :: 布局 159 + 接缝 3038 + 动画 135 项：一整局每步验 8 条不变量 + 每步 × 每座位验选项隔离
 test-layout.bat     :: 只有布局 159 项
@@ -217,7 +247,7 @@ autotest-client.bat :: 客户端自动验收：自动入座 + 代码替玩家点
 autotest-v.bat afk  :: V4：真客户端坐下不动 → 40 秒判离桌 → 退款，报告 run\vtest-report.txt
 autotest-v.bat late :: V3：演示局打到一半坐下 → 排队 → 局末上桌 → 下一局开打
 autotest-v2.bat     :: V2：专用服务端 + 真客户端，被踢后 4 秒重连回原座位（牌局还在）
-gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.27.jar）
+gradlew.bat build   :: 出 jar（build/libs/mahjong-0.5.32.jar）
 gradlew.bat runClient --args="--quickPlaySingleplayer shotworld"
 ```
 
@@ -257,7 +287,7 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | 0 | 规则文档：72 条 + §13 三条 + §14 两条 | ✅ |
-| 1 | 逻辑层：core / ai / game | ✅ 898 项自检（含钱包、驱动层、E 的消息通道与 G 的筹备期剩余） |
+| 1 | 逻辑层：core / ai / game | ✅ 906 项自检（含钱包、驱动层、E 的消息通道与 G 的筹备期剩余） |
 | 2 | Forge 1.20.1 工程 | ✅ 一个 jar |
 | 3 | 牌桌：25 块、图集、方位字 | ✅ 159 项布局自检 |
 | 4 | 136 张牌：34 牌面 + 牌背 + 牌侧 | ✅ |
@@ -280,6 +310,8 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 | 12 | **G 女仆/村民入座**（v0.5.26）：`mc/mob/MobSeats` + `TableDriver.lobbyRemaining` + `TableBlock` 寻路 BLOCKED + 实体 NBT 标记 | ✅ 专用 3/3 同侧、3/3 绕桌、重启 3/3；**TLM 真机 3/3 + 重启 3/3** |
 | 13 | **v0.5.27 GUI 高清 + TLM 工作模式**：`UiAtlas` 1024² / 128×176；`@LittleMaidExtension` 注册 `mahjong:mahjong` + `MobSeats` 门控；轻量实例正/负/重启 | ✅ 正例 3/3、idle 2/2、重启 3/3；`docs/ui-v0527-input.png` |
 | 14 | **v0.5.28 桌体在游戏里可见 + 离线渲染 + 上下两色 + 钱包退款**；**v0.5.29 出牌时女仆/村民头顶说话 + 转头** | ✅ 自检 4230；`mahjong-0.5.29.jar`（`mods.toml` = 0.5.29）；气泡只有实机验证 |
+| 15 | **v0.5.30 计分模式杠也计分**：明杠 / 补杠 +4、暗杠 +12（与真钱杠款同额），杠成立即入分；真钱模式不变（Q24） | ✅ 逻辑自检 906；`SelfTest [30]` 8 条 |
+| 16 | **v0.5.31 牌桌美术重做**：168 面几何 / 逐面明暗 / 地面阴影 / 全套新贴图 / 牌倒角 / 实机截图钩子 | ✅ 自检 4238；`mahjong-0.5.31.jar`；实机 `docs/ingame-2026-12-08.png` |
 
 > **2026-11-26 第四轮四项已定**：经济载体 = 麻将钱包（只收游戏内真钻石，§14 · 52）·
 > 区块 = 局中强制加载（§11.2，Q21）· 门槛 = 统一「不足 4」（§14 · 52b，Q22）·
@@ -300,6 +332,9 @@ gradlew.bat runClient -PrunDir=run-client2 --args="--username Dev2 --quickPlayMu
 
 | 版本 | 日期 | 内容 |
 |---|---|---|
+| **v0.5.32** | 2026-12-09 | **牌墙/牌河朝向 + 桌腿贴图修复**：`TileGeo` 的 UP/DOWN 局部半宽改用 `min/max(hx,hz)`（以前 faceDir=0/2 时整张牌转 90°：牌墙四面横躺、相邻墩压进 0.044 格；东/西牌河横躺）；`faceDir` 修回朝桌心（`(seat+2)&3`，萬朝自己）；牌河列距 +6 mm（桌面格位线同步）；腿底 0.070→0.057、脚箍补顶面盖板；腿 UV 改 u=周长 / v=高度（竖纹、接缝藏内角）。布局 159→223，总自检 4302；`mahjong-0.5.32.jar`；新增 `docs/table-render-leg.png` |
+| **v0.5.31** | 2026-12-08 | **牌桌美术重做**：几何 31 个直角盒子 → **168 个面**（扶手 7 段断面、锥形八边腿 + 金脚箍、底部横撑、4.88 m 大底座删掉、台面下沿倒角、扶手顶面嵌金线）；渲染器改成 **任意凸面 + 四平面裁剪**，补上**逐面明暗**（`0.70 + 0.30·max(0,n·L)`）、**逐顶点 AO**、**地面软阴影**（`SHADOW` 面只由主块画一次，`entityTranslucent`）；贴图全重画（木料 64²/1 m → **256²/4 m**、绒布 512²/102 px → **1024²/204 px** 并去掉烘焙暗角、金件改走"横断面"、新增倒角专用断面图、`Uv.BAND`）；牌加 **6 mm 倒角**（新纯 Java `TileGeo`，游戏与离线渲染共用）。**实机抓到两个离线测不出的 bug**：`entityCutoutNoCull` 顶点模式是 **QUADS**（按三角形喂 → 整张桌子碎成三角片）、断面 v 写成 0/1（采到牌面区 → 桌沿白点）。新 `client/DevWorldShot`（`.world-shot` → 拨中午/对准/入座/开局 + 4 张分层截图）。图集 1.24 → 2.13 MB；`gradlew build` → `mahjong-0.5.31.jar`（3.52 MB）；自检 **4238** 全绿；实机 `docs/ingame-2026-12-08.png` |
+| **v0.5.30** | 2026-12-08 | **计分模式杠也计分**：人机 / 只记分桌的**明杠、补杠 +4**、**暗杠 +12**（与真钱杠款同额），杠成立时**立即**计入本局得分；计分模式没有账本，流局 / 中止不退回。**真钱模式不变**（杠款 → 账本 → 和牌兑现 → 流局作废）。规则 42 按 Q24 修订；`SelfTest [30]` 8 条断言；逻辑自检 898 → 906（全量 4230 → 4238）。版本号 `gradle.properties` / `mods.toml` 同步到 0.5.30 |
 | **v0.5.29** | 2026-12-07 | **出牌时桌边的女仆 / 村民会说话（头顶气泡，不进聊天栏）**：服务端 `mc/mob/MobChat` 每 tick 看 `game.actions()` 的增量，只认真人 `DISCARD`；70% 概率 + 桌子 2.4 s / 同一个生物 5 s 两道冷却；说完让那只生物转向出牌者 **3 秒**（60 tick，在 `LevelTickEvent.END` 每 tick 重写，压住 `setNoAi` 定格后的回抽）。客户端 `mc/client/ClientBubbles` 在 `RenderGuiEvent.Post` 里把头顶坐标手工投到屏幕（淡入 160 ms / 存活 3.6 s / 淡出 360 ms；最远 42 格，同屏最多 5 条，随距离 0.75–1.15 倍）。新 S2C `ClientboundMobBubble`，**协议 6 → 7 —— 客户端和服务端必须一起换**。自检 4230 不变；气泡**没有离线断言**，只有实机（2026-12-06 的宣传片就是这一版）。同时修掉 `mods.toml` 版本号漂移（0.5.27 → 0.5.29）；`gradlew build` → `mahjong-0.5.29.jar`（2.63 MB） |
 | **v0.5.28** | 2026-12-05 | **桌体在游戏里能看见了 + 离线渲染器 + 上下两色 + 钱包退款**：`TableRenderer` 的木料 / 金料 UV 起点从写死的 `0.5` 改成 `TileAtlas.WOOD_X / ATLAS`（图集扩到 2048² 后这个数没跟着改，木料采到透明区，`entityCutoutNoCull` 把整张桌体当镂空扔掉 —— 表现是只剩一张绿纸浮在空中）；新 `tools/RenderTable.java` + `render-table.bat`：透视相机 + 逐像素 z-buffer 的离线渲染，出 `docs/table-render*.png`；`TableParts.Kind.WOOD_BASE` 拆出底座两色（台面紫檀 / 底座深胡桃）；`giveEscrow` 先填满背包里所有钱包、全满了才发新的（以前只填第一个，坐/离一局多一个空钱包）。自检 4230；`gradlew build` → `mahjong-0.5.28.jar`（2.63 MB） |
 | **v0.5.27** | 2026-12-04 | **GUI 牌面高清 + TLM「打麻将」工作模式**：`UiAtlas` 256²/32×44 → **1024²/128×176（1:1）**，`GenUiTextures` 1:1 复制；`UiKit.tileIcon` 读新小牌面（GUI 图集无 mipmap），选牌/HUD/M 全部生效；`ui.png` 912 KB，jar 2.60 MB，实机 `docs/ui-v0527-input.png`。新 `src/tlm/java`：`@LittleMaidExtension` + `IMaidTask` 注册 `mahjong:mahjong`；`MobSeats` 只吸该工作模式的女仆（idle 负例不绑、任务切走释放）；轻量实例 47.4.28 + TLM 1.5.3 正例 3/3、负例 2/2、重启 3/3；自检 4230 不变；`gradlew build` → `mahjong-0.5.27.jar` |

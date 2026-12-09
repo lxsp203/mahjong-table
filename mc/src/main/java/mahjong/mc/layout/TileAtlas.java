@@ -1,35 +1,75 @@
 package mahjong.mc.layout;
 
 /**
- * 牌面 / 牌背 / 牌侧在图集里的位置。<b>纯数学，零 Minecraft 依赖</b>。
+ * 图集分区：牌面 / 牌背 / 牌侧 / 桌面绒布 / 木料 / 木料·底座 / 金料 / 断面 / 阴影 / 骰子。
+ * <b>纯数学，零 Minecraft 依赖</b>。
  *
- * <p>图集 2048² 的划分：</p>
+ * <p>2048² 的划分（2026-12-08 重排：绒布从 512² 提到 1024²，木料从 64² 提到 256²）：</p>
+ *
  * <pre>
- *   桌面      (0,0)       512²     uv 0.0000–0.2500
- *   木料·上   (512,0)      64²     台面侧板 / 凸边
- *   底座木料  (576,0)      64²     底座 / 桌腿 / 束腰（和上面的木料不同色）
- *   金料      (512,64)     64²
- *   牌图      (0,512) 起   8 列 × 128×176：
- *        槽 0–33 = 34 种牌面，槽 34 = 牌背，槽 35 = 牌侧
+ *   绒布      (0,0)        1024²   uv 0.0000–0.5000
+ *   木料      (1024,0)      256²   4 m 一个周期（64 px/格）
+ *   底座木料  (1280,0)      256²   同上，另一档色
+ *   金料      (1024,256)     64²   竖向条纹：薄金件上下各一道高光
+ *   断面·木   (1088,256)     64²   倒角专用：横向渐变（暗→亮），u 沿棱、v 跨棱
+ *   断面·金   (1152,256)     64²
+ *   阴影      (1024,320)    128²   径向 alpha，铺在地面上
+ *   骰子      (1024,448)  6×64²
+ *   牌图      (0,1024) 起   8 列 × 128×176：槽 0–33 牌面、34 牌背、35 牌侧
  * </pre>
  *
- * <p>渲染器和离线预览都从这里取 UV，避免两边各写一份、改一处忘一处。</p>
+ * <p>渲染器、离线渲染、贴图生成器都从这里取 UV / 像素矩形，避免各写一份、改一处忘一处。
+ * 上一次踩的坑就是这个：图集从 1024² 扩到 2048² 时渲染器里写死的 {@code 0.5} 没跟着改，
+ * 木料采到透明区，整张桌体被 cutout 当镂空扔掉。</p>
  */
 public final class TileAtlas {
 
     /** 图集边长。 */
     public static final int SIZE = 2048;
-    /** 一块材质（木料 / 底座木料 / 金料）的边长。 */
-    public static final int MAT = 64;
-    /** 台面侧板 / 凸边的木料。 */
-    public static final int WOOD_X = 512;
+    /** 世界像素密度：1 格 = 64 px。木料 / 金料的平铺周期都由它推出来。 */
+    public static final float PX_PER_BLOCK = 64f;
+
+    // ---- 桌面（绒布）----
+    public static final int FELT_X = 0;
+    public static final int FELT_Y = 0;
+    public static final int FELT_SIZE = 1024;
+
+    // ---- 木料：台面侧板 / 凸边 ----
+    public static final int WOOD_X = 1024;
     public static final int WOOD_Y = 0;
-    /** 底座 / 腿 / 束腰的木料（另一块色）。 */
-    public static final int WOOD_BASE_X = 576;
+    public static final int WOOD_SIZE = 256;
+    /** 木料一个平铺周期有多少格（256 px ÷ 64 px/格）。 */
+    public static final float WOOD_PERIOD = WOOD_SIZE / PX_PER_BLOCK;
+
+    // ---- 木料：底座 / 桌腿 / 束腰（另一档色）----
+    public static final int WOOD_BASE_X = 1280;
     public static final int WOOD_BASE_Y = 0;
-    /** 金料。 */
-    public static final int GOLD_X = 512;
-    public static final int GOLD_Y = 64;
+    public static final int WOOD_BASE_SIZE = 256;
+
+    // ---- 金料 ----
+    public static final int GOLD_X = 1024;
+    public static final int GOLD_Y = 256;
+    public static final int GOLD_SIZE = 64;
+    public static final float GOLD_PERIOD = GOLD_SIZE / PX_PER_BLOCK;
+
+    // ---- 断面（倒角 / 圆角专用）----
+    public static final int TRIM_WOOD_X = 1088;
+    public static final int TRIM_WOOD_Y = 256;
+    public static final int TRIM_GOLD_X = 1152;
+    public static final int TRIM_GOLD_Y = 256;
+    public static final int TRIM_SIZE = 64;
+
+    // ---- 地面软阴影 ----
+    public static final int SHADOW_X = 1024;
+    public static final int SHADOW_Y = 320;
+    public static final int SHADOW_SIZE = 128;
+
+    // ---- 骰子 ----
+    public static final int DICE_X0 = 1024;
+    public static final int DICE_Y0 = 448;
+    public static final int DICE_SIZE = 64;
+
+    // ---- 牌图 ----
     /** 一个牌面 / 牌背的像素尺寸。 */
     public static final int FACE_W = 128;
     public static final int FACE_H = 176;
@@ -37,18 +77,12 @@ public final class TileAtlas {
     public static final int COLS = 8;
     /** 牌图区左上角。 */
     public static final int ORIGIN_X = 0;
-    public static final int ORIGIN_Y = 512;
+    public static final int ORIGIN_Y = 1024;
     /** 牌背、牌侧的槽位。 */
     public static final int BACK_SLOT = 34;
     public static final int SIDE_SLOT = 35;
-
     /** 牌种数量。 */
     public static final int KINDS = 34;
-
-    /** 骰子面：6 张 64×64，放在图集 (1536,0) 起的横排。 */
-    public static final int DICE_X0 = 1536;
-    public static final int DICE_Y0 = 0;
-    public static final int DICE_SIZE = 64;
 
     private TileAtlas() {
     }
@@ -91,7 +125,7 @@ public final class TileAtlas {
         FRONT,
         /** 牌背（全局一张）。 */
         BACK,
-        /** 牌侧（浅灰白）。 */
+        /** 牌侧（浅玉白）。 */
         SIDE
     }
 
@@ -105,6 +139,34 @@ public final class TileAtlas {
             case SOUTH -> PlacedTile.Face.NORTH;
             case NORTH -> PlacedTile.Face.SOUTH;
         };
+    }
+
+    // ================================================================
+    // UV 换算：世界尺寸 → 图集 UV
+    // ================================================================
+
+    /** 世界坐标（格）→ 图集 u（已折回指定区域）。 */
+    public static float u(float world, int regionX, int regionSize) {
+        float px = Math.floorMod(Math.round(world * PX_PER_BLOCK), regionSize);
+        return (regionX + px) / (float) SIZE;
+    }
+
+    /** 世界坐标（格）→ 图集 v（已折回指定区域）。 */
+    public static float v(float world, int regionY, int regionSize) {
+        float px = Math.floorMod(Math.round(world * PX_PER_BLOCK), regionSize);
+        return (regionY + px) / (float) SIZE;
+    }
+
+    /** 桌面：世界坐标 → 绒布区域的图集 UV（不是 0..1，已经带上区域偏移）。 */
+    public static float feltU(float world) {
+        float t = (world + (float) TableGeom.TABLE_HALF) / (float) TableGeom.TABLE_SIZE;
+        return (FELT_X + t * (FELT_SIZE - 1)) / (float) SIZE;
+    }
+
+    /** 桌面：世界坐标 → 绒布区域的图集 UV。 */
+    public static float feltV(float world) {
+        float t = (world + (float) TableGeom.TABLE_HALF) / (float) TableGeom.TABLE_SIZE;
+        return (FELT_Y + t * (FELT_SIZE - 1)) / (float) SIZE;
     }
 
     /**

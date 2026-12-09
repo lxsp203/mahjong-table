@@ -120,6 +120,20 @@ public class TableBlockEntity extends BlockEntity {
         return new Vec3(m.getX() + 2.5, m.getY(), m.getZ() + 2.5);
     }
 
+    /**
+     * 渲染包围盒放大到整张桌子。
+     *
+     * <p>默认是"自己那一格"，于是站在桌边低头看的时候，主块所在的区块段一出视锥，
+     * 地面阴影（只由主块画）就会突然消失。整张桌子是一个整体，任何一块可见就都该画。</p>
+     */
+    @Override
+    public net.minecraft.world.phys.AABB getRenderBoundingBox() {
+        BlockPos m = masterPos();
+        return new net.minecraft.world.phys.AABB(
+                m.getX() - 1.2, m.getY() - 0.4, m.getZ() - 1.2,
+                m.getX() + 6.2, m.getY() + 1.6, m.getZ() + 6.2);
+    }
+
     // ------------------------------------------------------------------
     // 服务端
     // ------------------------------------------------------------------

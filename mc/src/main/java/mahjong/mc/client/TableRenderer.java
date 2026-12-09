@@ -8,7 +8,6 @@ import com.mojang.math.Axis;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -16,7 +15,6 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 
-import mahjong.core.Seat;
 import mahjong.mc.MahjongMod;
 import mahjong.mc.anim.Frame;
 import mahjong.mc.anim.Motion;
@@ -26,6 +24,7 @@ import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableParts;
 import mahjong.mc.layout.TileAtlas;
+import mahjong.mc.layout.TileGeo;
 
 import java.util.List;
 import java.util.Set;
@@ -37,21 +36,29 @@ import java.util.Set;
  *
  * <p>原先桌面 / 木料 / 金料是三个 {@link RenderType}、三张贴图，结果在游戏里
  * <b>全部被画成了金料那张</b>（整张桌子一片土黄）。改成一张 2048×2048 的图集，
- * 三种材质靠 UV 区域区分，全程只有一个 RenderType —— 从根上不会绑错，
+ * 各种材质靠 UV 区域区分，全程只有一个 RenderType —— 从根上不会绑错，
  * 而且只要一次 draw call。</p>
- *
- * <pre>
- *   桌面  (0,0)     512²   uv 0.0000~0.2500
- *   木料  (512,0)    64²   uv 0.2500~0.2812, 0.0000~0.0312
- *   金料  (512,64)   64²   uv 0.2500~0.2812, 0.0312~0.0625
- * </pre>
- * <p>（图集划分的唯一来源是 {@link TileAtlas}，这里只是给人看的。）</p>
  *
  * <h2>为什么每块只画自己那一列</h2>
  *
  * <p>MC 按区块段（16³）做视锥剔除，BER 只在所在段可见时被调用。整张 5×5 的几何
  * 全挂在主块上的话，主块那段一出视锥整张桌子就消失。所以几何按块分摊：
  * 每块只画落在自己 1×1 列里的部分，被切开的面不画。</p>
+ *
+ * <h2>2026-12-08：光从哪来</h2>
+ *
+ * <p>方块实体渲染器拿到的 {@code packedLight} 是<b>这个方块位置</b>的光照，桌体所有面
+ * 都一样；原版的 AO 也只作用于方块模型，不作用于 {@code BufferSource} 里的顶点。
+ * 于是"纸糊感"的第一因：顶面、侧面、底面一样亮，桌子不投影、不接地。</p>
+ *
+ * <p>现在补三件事：</p>
+ * <ol>
+ *   <li><b>逐面明暗</b>：按面法线算一盏固定方向光的 {@code ambient + diffuse}，
+ *       写进顶点色（RGBA 的 RGB 是乘上去的，alpha 留给流局淡出）；</li>
+ *   <li><b>逐顶点 AO</b>：几何自带的 {@code ao[]}，越贴地越暗（假接触遮蔽）；</li>
+ *   <li><b>地面软阴影</b>：几何里那张 {@code SHADOW} 面，只由主块画一次，
+ *       走 {@code entityTranslucent} 混合。</li>
+ * </ol>
  */
 public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
@@ -60,42 +67,43 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final RenderType ATLAS_TYPE = RenderType.entityCutoutNoCull(ATLAS_TEX);
     /** C1：流局淡出用带混合的 RenderType；不淡出时仍走 cutout（更快、无排序问题）。 */
     private static final RenderType ATLAS_FADE_TYPE = RenderType.entityTranslucent(ATLAS_TEX);
+    /** 地面软阴影：唯一一处透明混合。 */
+    private static final RenderType ATLAS_SHADOW_TYPE = RenderType.entityTranslucent(ATLAS_TEX);
 
     /** 图集尺寸。 */
     private static final float ATLAS = TileAtlas.SIZE;
-    /** 一个贴图块（64px）在 UV 里的大小，也就是"1 格"。 */
-    private static final float TILE_UV = 64f / ATLAS;
-    /** 桌面区域（512px）。 */
-    private static final float TOP_UV = 512f / ATLAS;
-    /**
-     * 三种材质在图集里的 u 起点（像素 → UV）。<b>不要写死数字</b>：1024² 图集时代这里
-     * 是 {@code 0.5}，图集扩到 2048² 后没跟着改，整张桌体就被当成镂空扔掉了。
-     * 现在统一从 {@link TileAtlas} 的像素坐标算。
-     */
-    private static final float WOOD_U = TileAtlas.WOOD_X / ATLAS;
-    /** 底座 / 桌腿 / 束腰那一块木料（另一块色）。 */
-    private static final float WOOD_BASE_U = TileAtlas.WOOD_BASE_X / ATLAS;
-    /** 金料。 */
-    private static final float GOLD_U = TileAtlas.GOLD_X / ATLAS;
-    private static final float GOLD_V = TileAtlas.GOLD_Y / ATLAS;
 
-    private static final float HALF = (float) TableGeom.TABLE_HALF;
     /** 绒布上表面 = 布局里 y=0 的那一层。 */
     private static final float FELT_Y = (float) TableGeom.TABLE_TOP_Y;
 
-    private static final float EPS = 1e-5f;
+    // ================================================================
+    // 光
+    // ================================================================
+
+    /** 固定方向光（指向光源）：左上前方。 */
+    private static final float LX = -0.46f;
+    private static final float LY = 0.80f;
+    private static final float LZ = 0.39f;
+    /** 环境项：没有任何面会低于这个亮度。 */
+    private static final float AMBIENT = 0.70f;
+    /** 漫反射项。 */
+    private static final float DIFFUSE = 0.30f;
+    /** 底面：没有反弹光，单独压暗。 */
+    private static final float DOWN_LIGHT = 0.52f;
+
+    // ================================================================
+    // 裁剪用的临时缓冲（渲染线程单线程，避免每帧分配）
+    // ================================================================
+
+    private static final float[] CLIP_A = new float[8 * 6];
+    private static final float[] CLIP_B = new float[8 * 6];
 
     // ================================================================
     // 东南西北
     // ================================================================
 
-    /**
-     * 方位字离桌心的半径。放在牌墙里侧（1.09），把正中间让给骰子 ——
-     * 原来 0.765 会把骰子挡在字后面。
-     */
     private static final float WIND_R = 0.90f;
     private static final String[] WINDS = {"東", "南", "西", "北"};
-    /** 每个座位对应的 Y 轴旋转，让字正对自己那一侧。 */
     private static final float[] WIND_ANGLE = {90f, 0f, -90f, 180f};
     private static final int WIND_COLOR_TOP = 0xFFFFE3A3;
     private static final int WIND_COLOR_BOTTOM = 0xFF3FA46E;
@@ -103,6 +111,15 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private static final float WIND_TEXT_Y = 0.20f;
     private static final float WIND_GRAD_TOP = -4f;
     private static final float WIND_GRAD_BOTTOM = 4f;
+
+    // ================================================================
+    // 牌
+    // ================================================================
+
+    /** 调试开关：{@link DevWorldShot} 分四张截图时逐层关掉，用来定位问题在哪一层。 */
+    static boolean DBG_NO_SHADOW;
+    static boolean DBG_NO_TILES;
+    static boolean DBG_NO_BODY;
 
     public TableRenderer(BlockEntityRendererProvider.Context context) {
     }
@@ -127,20 +144,19 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
         VertexConsumer vc = buffers.getBuffer(ATLAS_TYPE);
 
-        // 几何只有一份：和离线预览读的是同一个 TableParts.all()
-        for (TableParts.Part p : TableParts.all()) {
-            boolean isTop = p.kind() == TableParts.Kind.TOP;
-            // 台面的顶面由 topFace() 铺桌面图；它的侧面用"上面那块"木料。
-            // 底座 / 桌腿 / 束腰用另一块木料（上下两色）。
-            float u0 = switch (p.kind()) {
-                case GOLD -> GOLD_U;
-                case WOOD_BASE -> WOOD_BASE_U;
-                default -> WOOD_U;
-            };
-            float v0 = p.kind() == TableParts.Kind.GOLD ? GOLD_V : 0f;
-            box(vc, m, packedLight, packedOverlay,
-                    p.x0(), p.y0(), p.z0(), p.x1(), p.y1(), p.z1(),
-                    isTop, u0, v0, cx0, cx1, cz0, cz1);
+        // 桌体：只有一份几何，和离线预览读的是同一个 TableParts.faces()
+        if (!DBG_NO_BODY) {
+            for (TableParts.Face f : TableParts.faces()) {
+                if (f.kind == TableParts.Kind.SHADOW) {
+                    continue;                      // 阴影只由主块画，见下
+                }
+                drawFace(vc, m, packedLight, packedOverlay, f, 255, cx0, cx1, cz0, cz1);
+            }
+        }
+
+        // 地面软阴影：25 块里只有主块画一次（否则叠 25 层，黑成一块炭）
+        if (dx == 0 && dz == 0 && !DBG_NO_SHADOW) {
+            drawGroundShadow(buffers, m, packedOverlay);
         }
 
         // ---- 东南西北：只由盖住它的那一块画 ----
@@ -149,10 +165,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         // ---- 牌：一张牌整块由"盖住牌心"的那个方块画，跨列也不裁，避免 UV 被拉歪 ----
         // 看得到谁的手牌由服务端决定（B1.3 的 per-player 包），渲染器不再按站位猜
         // C1：流局时整桌牌一起淡出；桌面/骰子不淡。
-        drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick,
-                be.drawFade(), cx0, cx1, cz0, cz1);
+        if (!DBG_NO_TILES) {
+            drawTiles(buffers, m, packedLight, packedOverlay, be, partialTick,
+                    be.drawFade(), cx0, cx1, cz0, cz1);
+        }
 
-        // ---- 骰子：B1 的演示，位置固定在桌面中央偏东 ----
+        // ---- 骰子 ----
         drawDice(buffers, pose, packedLight, packedOverlay, be, partialTick, cx0, cx1, cz0, cz1);
 
         pose.popPose();
@@ -164,125 +182,169 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     }
 
     // ================================================================
-    // 几何
+    // 面：裁剪 + 明暗 + 顶点色
     // ================================================================
 
-    /**
-     * 轴对齐长方体，<b>裁剪到本列</b>。
-     *
-     * @param isTop kind == TOP 时，顶面用桌面区域；侧面永远是木料
-     * @param u0    贴图 u 起点：木料 / 金料都是 {@link #WOOD_U}（512/2048）
-     * @param v0    贴图 v 起点：木料 0，金料 {@link #GOLD_V}
-     */
-    private static void box(VertexConsumer vc, Matrix4f m, int light, int ov,
-                            float x0, float y0, float z0,
-                            float x1, float y1, float z1,
-                            boolean isTop, float u0, float v0,
-                            float cx0, float cx1, float cz0, float cz1) {
-        float ax0 = Math.max(x0, cx0);
-        float ax1 = Math.min(x1, cx1);
-        float az0 = Math.max(z0, cz0);
-        float az1 = Math.min(z1, cz1);
-        if (ax0 >= ax1 || az0 >= az1) {
+    /** 一个几何面裁到本列之后画出来。 */
+    private static void drawFace(VertexConsumer vc, Matrix4f m, int light, int ov,
+                                 TableParts.Face f, int alpha,
+                                 float cx0, float cx1, float cz0, float cz1) {
+        int n = f.n;
+        if (n < 3) {
+            return;
+        }
+        // 快速剔除：整个面都不在本列
+        float minX = f.x[0];
+        float maxX = f.x[0];
+        float minZ = f.z[0];
+        float maxZ = f.z[0];
+        for (int i = 1; i < n; i++) {
+            minX = Math.min(minX, f.x[i]);
+            maxX = Math.max(maxX, f.x[i]);
+            minZ = Math.min(minZ, f.z[i]);
+            maxZ = Math.max(maxZ, f.z[i]);
+        }
+        if (maxX <= cx0 || minX >= cx1 || maxZ <= cz0 || minZ >= cz1) {
             return;
         }
 
-        float ex = ax1 - ax0;
-        float ez = az1 - az0;
-        float ey = y1 - y0;
+        float[] src = CLIP_A;
+        for (int i = 0; i < n; i++) {
+            int o = i * 6;
+            src[o] = f.x[i];
+            src[o + 1] = f.y[i];
+            src[o + 2] = f.z[i];
+            src[o + 3] = f.u[i];
+            src[o + 4] = f.v[i];
+            src[o + 5] = f.ao[i];
+        }
+        int count = n;
+        float[] dst = CLIP_B;
+        count = clip(src, count, dst, 0, cx0, +1);
+        if (count < 3) {
+            return;
+        }
+        count = clip(dst, count, src, 0, cx1, -1);
+        if (count < 3) {
+            return;
+        }
+        count = clip(src, count, dst, 2, cz0, +1);
+        if (count < 3) {
+            return;
+        }
+        count = clip(dst, count, src, 2, cz1, -1);
+        if (count < 3) {
+            return;
+        }
 
-        // 上 +Y
-        if (isTop) {
-            topFace(vc, m, light, ov, ax0, y1, az0, ax1, az1);
-        } else {
-            quad(vc, m, light, ov,
-                    ax0, y1, az1, ax1, y1, az1, ax1, y1, az0, ax0, y1, az0,
-                    u0, v0, u0 + ex * TILE_UV, v0 + ez * TILE_UV, 0, 1, 0);
+        int shade = Math.round(255 * faceLight(f.nx, f.ny, f.nz));
+        if (count == 4) {
+            // 最常见的分支：裁完还是四边形，直接喂一个 quad
+            for (int i = 0; i < 4; i++) {
+                polyVert(vc, m, src, i, f, light, ov, shade, alpha);
+            }
+            return;
         }
-        // 下 -Y
-        quad(vc, m, light, ov,
-                ax0, y0, az0, ax1, y0, az0, ax1, y0, az1, ax0, y0, az1,
-                u0, v0, u0 + ex * TILE_UV, v0 + ez * TILE_UV, 0, -1, 0);
-
-        // 北 -Z：只有原始表面就在这一侧时才画
-        if (z0 >= cz0 - EPS) {
-            quad(vc, m, light, ov,
-                    ax1, y0, az0, ax0, y0, az0, ax0, y1, az0, ax1, y1, az0,
-                    u0, v0, u0 + ex * TILE_UV, v0 + ey * TILE_UV, 0, 0, -1);
-        }
-        // 南 +Z
-        if (z1 <= cz1 + EPS) {
-            quad(vc, m, light, ov,
-                    ax0, y0, az1, ax1, y0, az1, ax1, y1, az1, ax0, y1, az1,
-                    u0, v0, u0 + ex * TILE_UV, v0 + ey * TILE_UV, 0, 0, 1);
-        }
-        // 西 -X
-        if (x0 >= cx0 - EPS) {
-            quad(vc, m, light, ov,
-                    ax0, y0, az0, ax0, y0, az1, ax0, y1, az1, ax0, y1, az0,
-                    u0, v0, u0 + ez * TILE_UV, v0 + ey * TILE_UV, -1, 0, 0);
-        }
-        // 东 +X
-        if (x1 <= cx1 + EPS) {
-            quad(vc, m, light, ov,
-                    ax1, y0, az1, ax1, y0, az0, ax1, y1, az0, ax1, y1, az1,
-                    u0, v0, u0 + ez * TILE_UV, v0 + ey * TILE_UV, 1, 0, 0);
+        // 裁出 3 / 5 / 6 个顶点时按三角形扇拆。
+        // ⚠️ 每个三角形必须补第 4 个顶点：entityCutoutNoCull 的顶点模式是 **QUADS**，
+        // 顶点流按 4 个一组解释。只喂 3 个顶点，后面的顶点就会错位、把整张桌子撕成三角碎片。
+        for (int i = 1; i + 1 < count; i++) {
+            polyVert(vc, m, src, 0, f, light, ov, shade, alpha);
+            polyVert(vc, m, src, i, f, light, ov, shade, alpha);
+            polyVert(vc, m, src, i + 1, f, light, ov, shade, alpha);
+            polyVert(vc, m, src, i + 1, f, light, ov, shade, alpha);
         }
     }
 
-    /** 台面顶面：整张桌面图按世界坐标铺，落在图集的 (0,0)~(0.5,0.5) 区域。 */
-    private static void topFace(VertexConsumer vc, Matrix4f m, int light, int ov,
-                                float x0, float y0, float z0, float x1, float z1) {
-        float u0 = (x0 + HALF) / (2 * HALF) * TOP_UV;
-        float u1 = (x1 + HALF) / (2 * HALF) * TOP_UV;
-        float v0 = (z0 + HALF) / (2 * HALF) * TOP_UV;
-        float v1 = (z1 + HALF) / (2 * HALF) * TOP_UV;
-
-        float y = y0;
-        vertex(vc, m, x0, y, z1, u0, v1, 0, 1, 0, light, ov);
-        vertex(vc, m, x1, y, z1, u1, v1, 0, 1, 0, light, ov);
-        vertex(vc, m, x1, y, z0, u1, v0, 0, 1, 0, light, ov);
-        vertex(vc, m, x0, y, z0, u0, v0, 0, 1, 0, light, ov);
+    private static void polyVert(VertexConsumer vc, Matrix4f m, float[] buf, int i,
+                                 TableParts.Face f, int light, int ov, int shade, int alpha) {
+        int o = i * 6;
+        int c = Math.max(0, Math.min(255, Math.round(shade * buf[o + 5])));
+        vc.vertex(m, buf[o], buf[o + 1], buf[o + 2])
+                .color(c, c, c, alpha)
+                .uv(buf[o + 3], buf[o + 4])
+                .overlayCoords(ov)
+                .uv2(light)
+                .normal(f.nx, f.ny, f.nz)
+                .endVertex();
     }
 
     /**
-     * 一个四边形面。UV 由调用方按<b>世界尺寸</b>算好传进来（1 个贴图块 = 1 格），
-     * 不能固定 0..1 —— 那样 0.14 格高的桌腿会把整张贴图压成一条。
+     * Sutherland–Hodgman：把凸多边形裁到半空间 {@code sign * (coord - value) >= 0}。
+     *
+     * @param axis 0 = x、2 = z
+     * @param sign +1 = 保留不小于 value 的一侧
      */
-    private static void quad(VertexConsumer vc, Matrix4f m, int light, int ov,
-                             float ax, float ay, float az,
-                             float bx, float by, float bz,
-                             float cx, float cy, float cz,
-                             float dx, float dy, float dz,
-                             float u0, float v0, float u1, float v1,
-                             float nx, float ny, float nz) {
-        vertex(vc, m, ax, ay, az, u0, v1, nx, ny, nz, light, ov);
-        vertex(vc, m, bx, by, bz, u1, v1, nx, ny, nz, light, ov);
-        vertex(vc, m, cx, cy, cz, u1, v0, nx, ny, nz, light, ov);
-        vertex(vc, m, dx, dy, dz, u0, v0, nx, ny, nz, light, ov);
+    private static int clip(float[] in, int n, float[] out, int axis, float value, int sign) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            float di = (in[i * 6 + axis] - value) * sign;
+            float dj = (in[j * 6 + axis] - value) * sign;
+            boolean ini = di >= 0;
+            boolean inj = dj >= 0;
+            if (ini) {
+                copy(in, i, out, m++);
+            }
+            if (ini != inj && m < 8) {
+                float t = di / (di - dj);
+                int o = m * 6;
+                for (int k = 0; k < 6; k++) {
+                    out[o + k] = in[i * 6 + k] + (in[j * 6 + k] - in[i * 6 + k]) * t;
+                }
+                m++;
+            }
+            if (m >= 8) {
+                return m;
+            }
+        }
+        return m;
     }
 
-    private static void vertex(VertexConsumer vc, Matrix4f m,
-                               float x, float y, float z,
-                               float u, float v,
-                               float nx, float ny, float nz,
-                               int light, int ov) {
-        vertex(vc, m, x, y, z, u, v, nx, ny, nz, light, ov, 255);
+    private static void copy(float[] src, int i, float[] dst, int j) {
+        int a = i * 6;
+        int b = j * 6;
+        dst[b] = src[a];
+        dst[b + 1] = src[a + 1];
+        dst[b + 2] = src[a + 2];
+        dst[b + 3] = src[a + 3];
+        dst[b + 4] = src[a + 4];
+        dst[b + 5] = src[a + 5];
     }
 
-    /** 带透明度的顶点（C1：流局淡出；不透明时 alpha = 255）。 */
-    private static void vertex(VertexConsumer vc, Matrix4f m,
-                               float x, float y, float z,
-                               float u, float v,
-                               float nx, float ny, float nz,
-                               int light, int ov, int alpha) {
-        vc.vertex(m, x, y, z)
-                .color(255, 255, 255, alpha)
-                .uv(u, v)
-                .overlayCoords(ov)
-                .uv2(light)
-                .normal(nx, ny, nz)
-                .endVertex();
+    /** 一块面的亮度：环境 + 方向光。底面单独压暗（没有反弹光）。 */
+    private static float faceLight(float nx, float ny, float nz) {
+        if (ny < -0.5f) {
+            return DOWN_LIGHT;
+        }
+        float d = nx * LX + ny * LY + nz * LZ;
+        return AMBIENT + DIFFUSE * Math.max(0f, d);
+    }
+
+    /**
+     * 地面阴影：几何里那张 SHADOW 面，UV 换成图集的阴影区。
+     *
+     * <p>贴图是"黑色 + alpha 渐变"，顶点色给白色，所以混合出来只是压暗地面。
+     * 用 {@code entityTranslucent}：它在不透明几何之后画，不会和桌体抢深度。</p>
+     */
+    private static void drawGroundShadow(MultiBufferSource buffers, Matrix4f m, int ov) {
+        for (TableParts.Face f : TableParts.faces()) {
+            if (f.kind != TableParts.Kind.SHADOW) {
+                continue;
+            }
+            VertexConsumer vc = buffers.getBuffer(ATLAS_SHADOW_TYPE);
+            for (int i = 0; i < f.n; i++) {
+                float u = (TileAtlas.SHADOW_X + f.u[i] * TileAtlas.SHADOW_SIZE) / ATLAS;
+                float v = (TileAtlas.SHADOW_Y + f.v[i] * TileAtlas.SHADOW_SIZE) / ATLAS;
+                vc.vertex(m, f.x[i], f.y[i], f.z[i])
+                        .color(255, 255, 255, 255)
+                        .uv(u, v)
+                        .overlayCoords(ov)
+                        .uv2(0xF000F0)
+                        .normal(f.nx, f.ny, f.nz)
+                        .endVertex();
+            }
+        }
     }
 
     // ================================================================
@@ -293,12 +355,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     private record Uv(float u0, float v0, float u1, float v1) {
     }
 
-    /**
-     * 画本块负责的牌。
-     *
-     * <p>和桌体不同，这里<b>不裁切</b>：一张牌整块交给"盖住牌心"的那个方块画。
-     * 裁切会让牌面 UV 跟着被拉，而牌只有 12.5 cm 宽，跨列最多溢出 6 cm，看不出来。</p>
-     */
     private static void drawTiles(MultiBufferSource buffers, Matrix4f m, int light, int ov,
                                   TableBlockEntity be, float partialTick, float fade,
                                   float cx0, float cx1, float cz0, float cz1) {
@@ -318,11 +374,9 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         Set<PlacedTile> hidden = frame.hidden();
         VertexConsumer vc = buffers.getBuffer(type);
         for (PlacedTile t : tiles) {
-            // 发牌动画期间，手牌先不画 —— 由下面的"飞行中的牌"顶替
             if (dealing && t.zone() == PlacedTile.Zone.HAND) {
                 continue;
             }
-            // C1：正在飞的那张的终点先扣掉，否则会和飞行中的牌重影
             if (!hidden.isEmpty() && hidden.contains(t)) {
                 continue;
             }
@@ -335,7 +389,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
             drawFlights(vc, m, light, ov, be, ticks, alpha, cx0, cx1, cz0, cz1);
             return;
         }
-        // P2.4b：还没开始推的那些牌，按立牌补回来（它们已经从静态层扣掉了）
         for (PlacedTile t : frame.pending()) {
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
                 continue;
@@ -346,13 +399,12 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         drawPushes(vc, m, light, ov, frame, alpha, cx0, cx1, cz0, cz1);
     }
 
-    /** P2.4b：正在从立到平的那张，尺寸在起止之间插值。 */
     private static void drawPushes(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
                                    int alpha, float cx0, float cx1, float cz0, float cz1) {
         long now = frame.ms();
         for (mahjong.mc.anim.PushMotion p : frame.pushes()) {
             if (!p.started(now)) {
-                continue;                      // 还没开始：由 pending 画成立牌
+                continue;
             }
             PlacedTile t = p.at(now);
             if (t.cx() < cx0 || t.cx() >= cx1 || t.cz() < cz0 || t.cz() >= cz1) {
@@ -362,7 +414,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
     }
 
-    /** C1：局中动画 —— 每张牌按它自己的起终点插值。 */
     private static void drawMotions(VertexConsumer vc, Matrix4f m, int light, int ov, Frame frame,
                                     int alpha, float cx0, float cx1, float cz0, float cz1) {
         long now = frame.ms();
@@ -379,7 +430,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
     }
 
-    /** 发牌动画：每张牌从墙上的位置飞到手位，带一点抛物线。 */
     private static void drawFlights(VertexConsumer vc, Matrix4f m, int light, int ov,
                                     TableBlockEntity be, float ticks, int alpha,
                                     float cx0, float cx1, float cz0, float cz1) {
@@ -407,89 +457,80 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         }
     }
 
-    /** 一张牌：6 个面，每个面按"正面 / 牌背 / 侧面"各取一块 UV。 */
-    private static void tileBox(VertexConsumer vc, Matrix4f m, int light, int ov, PlacedTile t,
-                                int alpha) {
-        float x0 = (float) t.minX();
-        float x1 = (float) t.maxX();
-        float y0 = FELT_Y + (float) t.minY();
-        float y1 = FELT_Y + (float) t.maxY();
-        float z0 = (float) t.minZ();
-        float z1 = (float) t.maxZ();
+    // ================================================================
+    // ================================================================
+    // 一张牌
+    // ================================================================
 
-        double[][] top = TileAtlas.topCorners(t, x0, z0, x1, z1);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.UP), 0, 1, 0,
-                (float) top[0][0], y1, (float) top[0][1],
-                (float) top[1][0], y1, (float) top[1][1],
-                (float) top[2][0], y1, (float) top[2][1],
-                (float) top[3][0], y1, (float) top[3][1], alpha);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.DOWN), 0, -1, 0,
-                x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, alpha);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.EAST), 1, 0, 0,
-                x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, alpha);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.WEST), -1, 0, 0,
-                x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, alpha);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.SOUTH), 0, 0, 1,
-                x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, alpha);
-        face(vc, m, light, ov, uv(t, PlacedTile.Face.NORTH), 0, 0, -1,
-                x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, alpha);
+    /** 槽位 → UV 矩形，类加载时算一次。 */
+    private static final Uv[] SLOT_UV = new Uv[TileAtlas.SIDE_SLOT + 1];
+
+    static {
+        for (int i = 0; i < SLOT_UV.length; i++) {
+            int[] r = TileAtlas.rect(i);
+            SLOT_UV[i] = new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
+        }
     }
 
     /**
-     * 一个面：四个角按 {@code (u0,v1) → (u1,v1) → (u1,v0) → (u0,v0)} 对应。
-     * v0 是贴图顶部，所以贴图的上边永远落在世界坐标的高处 —— 字不会倒。
+     * 一张牌。几何在 {@link TileGeo} 里（纯 Java，和离线渲染共用同一份）：
+     * 盒体 6 个面 + 牌面那一侧 4 条 6 mm 倒角。
      */
-    private static void face(VertexConsumer vc, Matrix4f m, int light, int ov, Uv uv,
-                             float nx, float ny, float nz,
-                             float ax, float ay, float az,
-                             float bx, float by, float bz,
-                             float cx, float cy, float cz,
-                             float dx, float dy, float dz) {
-        face(vc, m, light, ov, uv, nx, ny, nz, ax, ay, az, bx, by, bz,
-                cx, cy, cz, dx, dy, dz, 255);
+    private static void tileBox(VertexConsumer vc, Matrix4f m, int light, int ov, PlacedTile t,
+                                int alpha) {
+        SINK.vc = vc;
+        SINK.m = m;
+        SINK.light = light;
+        SINK.ov = ov;
+        SINK.alpha = alpha;
+        TileGeo.emit(t, FELT_Y, SINK);
     }
 
-    /** 带透明度的面（C1：流局淡出；不透明时 alpha = 255）。 */
-    private static void face(VertexConsumer vc, Matrix4f m, int light, int ov, Uv uv,
-                             float nx, float ny, float nz,
-                             float ax, float ay, float az,
-                             float bx, float by, float bz,
-                             float cx, float cy, float cz,
-                             float dx, float dy, float dz,
+    /** 把 {@link TileGeo} 的面直接写进顶点流（复用同一个实例，避免每帧分配）。 */
+    private static final class TileSink implements TileGeo.Sink {
+        VertexConsumer vc;
+        Matrix4f m;
+        int light;
+        int ov;
+        int alpha;
+
+        @Override
+        public void quad(int slot,
+                         float x0, float y0, float z0,
+                         float x1, float y1, float z1,
+                         float x2, float y2, float z2,
+                         float x3, float y3, float z3,
+                         float nx, float ny, float nz) {
+            Uv uv = SLOT_UV[slot];
+            int shade = Math.max(0, Math.min(255, Math.round(faceLight(nx, ny, nz) * 255)));
+            vert(vc, m, x0, y0, z0, uv.u0, uv.v1, nx, ny, nz, light, ov, shade, alpha);
+            vert(vc, m, x1, y1, z1, uv.u1, uv.v1, nx, ny, nz, light, ov, shade, alpha);
+            vert(vc, m, x2, y2, z2, uv.u1, uv.v0, nx, ny, nz, light, ov, shade, alpha);
+            vert(vc, m, x3, y3, z3, uv.u0, uv.v0, nx, ny, nz, light, ov, shade, alpha);
+        }
+    }
+
+    private static final TileSink SINK = new TileSink();
+
+    private static void vert(VertexConsumer vc, Matrix4f m,
+                             float x, float y, float z, float u, float v,
+                             float nx, float ny, float nz, int light, int ov, int shade,
                              int alpha) {
-        vertex(vc, m, ax, ay, az, uv.u0, uv.v1, nx, ny, nz, light, ov, alpha);
-        vertex(vc, m, bx, by, bz, uv.u1, uv.v1, nx, ny, nz, light, ov, alpha);
-        vertex(vc, m, cx, cy, cz, uv.u1, uv.v0, nx, ny, nz, light, ov, alpha);
-        vertex(vc, m, dx, dy, dz, uv.u0, uv.v0, nx, ny, nz, light, ov, alpha);
+        vc.vertex(m, x, y, z)
+                .color(shade, shade, shade, alpha)
+                .uv(u, v)
+                .overlayCoords(ov)
+                .uv2(light)
+                .normal(nx, ny, nz)
+                .endVertex();
     }
-
-    /** 这个朝向该贴哪一块 UV。 */
-    private static Uv uv(PlacedTile t, PlacedTile.Face dir) {
-        TileAtlas.Role role = TileAtlas.role(t, dir);
-        int slot = switch (role) {
-            case FRONT -> TileAtlas.slot(t.kind());
-            case BACK -> TileAtlas.BACK_SLOT;
-            case SIDE -> TileAtlas.SIDE_SLOT;
-        };
-        int[] r = TileAtlas.rect(slot);
-        return new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
-    }
-
-    // ================================================================
     // 骰子
     // ================================================================
 
-    /**
-     * 两颗骰子：掷出后先滚 45 tick（约 2.2 秒），再停到最终点数。
-     *
-     * <p>停稳时通过旋转把点数那一面转到 +Y。旋转用"整圈 + 终点"的写法，
-     * t→1 时正好落在终点角度上，不会突兀。</p>
-     */
     private static void drawDice(MultiBufferSource buffers, PoseStack pose, int light, int ov,
                                  TableBlockEntity be, float partialTick,
                                  float cx0, float cx1, float cz0, float cz1) {
         float t = be.rollProgress(partialTick);
-        // 放在桌面正中间、左右对称；两颗跨列也没问题，各自只由盖住自己的那一块画
         if (inside(-0.11f, 0.0f, cx0, cx1, cz0, cz1)) {
             drawDie(buffers, pose, light, ov, be.dieA(), -0.11f, 0.0f, t);
         }
@@ -504,8 +545,7 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     private static void drawDie(MultiBufferSource buffers, PoseStack pose, int light, int ov,
                                 int value, float x, float z, float t) {
-        // M3：原来 0.085 → 0.17 格的立方，和一张牌一样高（真骰子约 2.5 cm，
-        // 牌高 16.9 cm，比例约 1:6）。0.058 → 0.116 格，落在牌高的一半以内。
+        // M3：真骰子约 2.5 cm，牌高 16.9 cm，比例约 1:6。0.058 → 0.116 格。
         float h = 0.058f;
         float ease = (1f - t) * (1f - t);
         float rx = settleX(value) + 720f * ease;
@@ -523,23 +563,45 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
 
     /** 骰子面标签：+Y=1、−Y=6、−Z=2、+Z=5、+X=3、−X=4。 */
     private static void cube(VertexConsumer vc, Matrix4f m, int light, int ov, float h) {
-        face(vc, m, light, ov, diceUv(1), 0, 1, 0,
+        diceFace(vc, m, light, ov, 1, 0, 1, 0,
                 -h, h, h, h, h, h, h, h, -h, -h, h, -h);
-        face(vc, m, light, ov, diceUv(6), 0, -1, 0,
+        diceFace(vc, m, light, ov, 6, 0, -1, 0,
                 -h, -h, -h, h, -h, -h, h, -h, h, -h, -h, h);
-        face(vc, m, light, ov, diceUv(3), 1, 0, 0,
+        diceFace(vc, m, light, ov, 3, 1, 0, 0,
                 h, -h, h, h, -h, -h, h, h, -h, h, h, h);
-        face(vc, m, light, ov, diceUv(4), -1, 0, 0,
+        diceFace(vc, m, light, ov, 4, -1, 0, 0,
                 -h, -h, -h, -h, -h, h, -h, h, h, -h, h, -h);
-        face(vc, m, light, ov, diceUv(5), 0, 0, 1,
+        diceFace(vc, m, light, ov, 5, 0, 0, 1,
                 -h, -h, h, h, -h, h, h, h, h, -h, h, h);
-        face(vc, m, light, ov, diceUv(2), 0, 0, -1,
+        diceFace(vc, m, light, ov, 2, 0, 0, -1,
                 h, -h, -h, -h, -h, -h, -h, h, -h, h, h, -h);
     }
 
-    private static Uv diceUv(int value) {
+    private static void diceFace(VertexConsumer vc, Matrix4f m, int light, int ov, int value,
+                                 float nx, float ny, float nz,
+                                 float ax, float ay, float az,
+                                 float bx, float by, float bz,
+                                 float cx, float cy, float cz,
+                                 float dx, float dy, float dz) {
         int[] r = TileAtlas.diceRect(value);
-        return new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
+        int shade = Math.max(0, Math.min(255, Math.round(faceLight(nx, ny, nz) * 255)));
+        Uv uv = new Uv(r[0] / ATLAS, r[1] / ATLAS, r[2] / ATLAS, r[3] / ATLAS);
+        vert(vc, m, ax, ay, az, uv.u0, uv.v1, nx, ny, nz, light, ov, shade);
+        vert(vc, m, bx, by, bz, uv.u1, uv.v1, nx, ny, nz, light, ov, shade);
+        vert(vc, m, cx, cy, cz, uv.u1, uv.v0, nx, ny, nz, light, ov, shade);
+        vert(vc, m, dx, dy, dz, uv.u0, uv.v0, nx, ny, nz, light, ov, shade);
+    }
+
+    private static void vert(VertexConsumer vc, Matrix4f m,
+                             float x, float y, float z, float u, float v,
+                             float nx, float ny, float nz, int light, int ov, int shade) {
+        vc.vertex(m, x, y, z)
+                .color(shade, shade, shade, 255)
+                .uv(u, v)
+                .overlayCoords(ov)
+                .uv2(light)
+                .normal(nx, ny, nz)
+                .endVertex();
     }
 
     /** 把某个点数转到朝上需要的 X 轴角度。 */
@@ -565,12 +627,6 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
     // 东南西北
     // ================================================================
 
-    /**
-     * 画四家的方位：一块<b>立起来的字牌</b>，字是纵向渐变色。
-     *
-     * <p><b>不用贴图、也不用着色器</b>：字直接调游戏的 {@link Font} 画，
-     * 渐变由 {@link GradientFont} 在每个顶点上按局部 y 插值实现。</p>
-     */
     private static void drawWinds(MultiBufferSource buffers, PoseStack pose, Matrix4f m,
                                   float cx0, float cx1, float cz0, float cz1) {
         Font font = Minecraft.getInstance().font;
@@ -578,34 +634,23 @@ public class TableRenderer implements BlockEntityRenderer<TableBlockEntity> {
         for (int seat = 0; seat < 4; seat++) {
             float cx;
             float cz;
-            float rtx;
-            float rtz;
-            // 座位 = 世界方位：0 東(+X) 1 南(+Z) 2 西(−X) 3 北(−Z)
             switch (seat) {
-                case 0:
+                case 0 -> {
                     cx = WIND_R;
                     cz = 0f;
-                    rtx = 0f;
-                    rtz = -1f;
-                    break;
-                case 1:
+                }
+                case 1 -> {
                     cx = 0f;
                     cz = WIND_R;
-                    rtx = 1f;
-                    rtz = 0f;
-                    break;
-                case 2:
+                }
+                case 2 -> {
                     cx = -WIND_R;
                     cz = 0f;
-                    rtx = 0f;
-                    rtz = 1f;
-                    break;
-                default:
+                }
+                default -> {
                     cx = 0f;
                     cz = -WIND_R;
-                    rtx = -1f;
-                    rtz = 0f;
-                    break;
+                }
             }
 
             if (cx + 0.3f <= cx0 || cx - 0.3f >= cx1

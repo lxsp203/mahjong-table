@@ -22,6 +22,7 @@ import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableParts;
 import mahjong.mc.layout.TableSnapshot;
+import mahjong.mc.layout.TileGeo;
 import mahjong.mc.layout.TileAtlas;
 
 /**
@@ -54,28 +55,16 @@ public final class RenderTable {
             "src/main/resources/assets/mahjong/textures/block/table_atlas.png";
 
     // ================================================================
-    // 图集划分（像素）—— 与 GenTableTextures 的拼图位置一致
+    // 光（和游戏里 TableRenderer 的常量逐字一致）
     // ================================================================
 
-    /** 桌面：整张 512² 铺满 5×5。 */
-    private static final int TOP_X = 0;
-    private static final int TOP_Y = 0;
-    private static final int TOP_S = 512;
-    /** 一个贴图块 = 1 格 = 64px。 */
-    private static final int PX_PER_BLOCK = 64;
-    /** 旧渲染器写死的 0.5 → 1024px，那块是透明的（复现"桌体看不见"用）。 */
-    private static final int BROKEN_U_PX = 1024;
-
-    // ================================================================
-    // 光照
-    // ================================================================
-
-    /** 指向光：屏幕左上方来光，左脸亮、右脸暗。 */
-    private static final double[] LIGHT = norm(-0.48, 0.80, 0.55);
-    private static final double AMBIENT = 0.42;
-    private static final double DIFFUSE = 0.62;
-    /** 整体提亮：图集里的绒布本身压得很暗（0,52,35），不提亮会糊成一团。 */
-    private static final double EXPOSURE = 1.32;
+    /** 固定方向光：左上前方。 */
+    private static final double[] LIGHT = norm(-0.46, 0.80, 0.39);
+    private static final double AMBIENT = 0.70;
+    private static final double DIFFUSE = 0.30;
+    private static final double DOWN_LIGHT = 0.52;
+    /** 离屏渲染不再额外提亮：贴图是按游戏里的亮度调的。 */
+    private static final double EXPOSURE = 1.0;
 
     private static final double HALF = TableGeom.TABLE_HALF;
     private static final double FELT_Y = TableGeom.TABLE_TOP_Y;
@@ -129,22 +118,38 @@ public final class RenderTable {
 
         Camera hero = orbit(15.0, 34, 45, 0.42, 30.0);
         Camera close = orbit(5.6, 26, 56, 0.95, 42.0);
+        Camera leg = legView();
+        Camera seat = seatView();
 
-        render(hero, demo(), false, "中局 · 副露 / 牌河", "table-render.png");
+        render(hero, demo(), "中局 · 副露 / 牌河", "table-render.png");
         if (heroOnly) {
             return;
         }
-        render(hero, initial(), false, "开局 · 庄家 14 张", "table-render-initial.png");
-        render(close, demo(), false, "近景 · 桌沿 / 凸边 / 牌背", "table-render-closeup.png");
-        render(hero, demo(), true, "旧 UV · 木料与金料取到透明区", "table-render-before.png");
-        composeCompare();
+        render(hero, initial(), "开局 · 庄家 14 张", "table-render-initial.png");
+        render(close, demo(), "近景 · 桌沿 / 扶手 / 牌背", "table-render-closeup.png");
+        render(leg, demo(), "桌腿特写 · 腿 / 脚箍 / 横撑", "table-render-leg.png");
+        render(seat, demo(), "坐姿视角 · 东家", "table-render-seat.png");
+    }
+
+    /** 真正的第一人称机位：眼高 1.62、离桌心 3.47、朝桌心低头 31.6°。 */
+    private static Camera seatView() {
+        double r = TableGeom.SEAT_R;
+        double eyeY = TableGeom.TABLE_TOP_Y + TableGeom.EYE_ABOVE_TOP;
+        double[] eye = {r, eyeY, 0.0};
+        double[] target = {0.0, TableGeom.TABLE_TOP_Y + 0.14, 0.0};
+        return new Camera(eye, target, 70.0);
+    }
+
+    /** 桌腿特写：站在东南角外侧、膝盖高度，正对近处那条腿。 */
+    private static Camera legView() {
+        return new Camera(new double[] {4.35, 1.05, 4.35},
+                new double[] {1.98, 0.30, 1.98}, 55.0);
     }
 
     /** 修复前 / 后并排：左边就是现在游戏里的样子（桌体全透明）。 */
     private static void composeCompare() throws Exception {
         BufferedImage a = ImageIO.read(new File(outDir, "table-render-before.png"));
-        BufferedImage b = ImageIO.read(new File(outDir, "table-render.png"));
-        // 去掉各自自带的标题 / 页脚，只看画面
+        BufferedImage b = ImageIO.read(new File(outDir, "table-render.png"));        // 去掉各自自带的标题 / 页脚，只看画面
         int cropTop = 70;
         int cropH = OUT_H - 120;
         int w = OUT_W / 2;
@@ -188,8 +193,8 @@ public final class RenderTable {
     // 渲染
     // ================================================================
 
-    private static void render(Camera cam, TableSnapshot snap, boolean brokenUv,
-                               String caption, String fileName) throws Exception {
+    private static void render(Camera cam, TableSnapshot snap, String caption, String fileName)
+            throws Exception {
         setupCamera(cam);
 
         BufferedImage canvas = new BufferedImage(W, H, BufferedImage.TYPE_INT_ARGB);
@@ -197,21 +202,27 @@ public final class RenderTable {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
         paintBackdrop(g);
-        paintShadow(g, brokenUv);
 
         out = ((DataBufferInt) canvas.getRaster().getDataBuffer()).getData();
         zbuf = new float[W * H];
         Arrays.fill(zbuf, 0f);
 
-        List<Quad> quads = buildQuads(snap, brokenUv);
+        List<Quad> quads = buildQuads(snap);
+        List<Quad> shadows = new ArrayList<>();
+        buildShadows(shadows);
+
         quads.sort(Comparator.comparingDouble((Quad q) -> -q.depthKey()));
         for (Quad q : quads) {
+            drawQuad(q);
+        }
+        // 阴影是不透明几何画完之后才混合的（和游戏里的 translucent pass 同一个顺序）
+        for (Quad q : shadows) {
             drawQuad(q);
         }
 
         g.setColor(new Color(0xE8, 0xD9, 0xB8));
         g.setFont(new Font("Microsoft YaHei", Font.BOLD, 22 * SS));
-        g.drawString("麻将桌 · 离线渲染（TableParts + Layout + table_atlas.png）",
+        g.drawString("麻将桌 · 离线渲染（TableParts + TileGeo + Layout + table_atlas.png）",
                 40 * SS, 46 * SS);
         g.setFont(new Font("Microsoft YaHei", Font.PLAIN, 18 * SS));
         g.setColor(new Color(0xC8, 0xC0, 0xB0));
@@ -225,7 +236,7 @@ public final class RenderTable {
         og.setColor(new Color(0x9A, 0x92, 0x84));
         og.setFont(new Font("Microsoft YaHei", Font.PLAIN, 16));
         og.drawString("桌面 5.0 × 5.0 格 · 台面高 0.85 · 牌 0.125 × 0.169 × 0.086 格"
-                + " · 木料 / 金料 / 绒布 / 牌面 / 骰子都取自 table_atlas.png", 40, OUT_H - 34);
+                + " · 光架与游戏同源（AMBIENT 0.70 + DIFFUSE 0.30）", 40, OUT_H - 34);
         og.dispose();
 
         if (!outDir.isDirectory() && !outDir.mkdirs()) {
@@ -269,116 +280,45 @@ public final class RenderTable {
         g.fillRect(0, 0, W, H);
     }
 
-    /** 桌体沿光线投到地面，逐盒取凸包叠起来，再模糊成软阴影。 */
-    private static void paintShadow(Graphics2D g, boolean brokenUv) {
-        if (brokenUv) {
-            return;                                  // 旧 UV 下桌体本来就不存在，不该有影子
-        }
-        BufferedImage sh = new BufferedImage(OUT_W, OUT_H, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D sg = sh.createGraphics();
-        sg.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-        for (TableParts.Part p : TableParts.all()) {
-            if (p.kind() == TableParts.Kind.GOLD) {
+        /**
+     * 地面阴影：几何里那张 SHADOW 面（和游戏同一个来源），贴图是"黑 + alpha"。
+     *
+     * <p>游戏里走 {@code entityTranslucent}，在这里就是不写深度、直接混合。</p>
+     */
+    private static void buildShadows(List<Quad> out) {
+        for (TableParts.Face f : TableParts.faces()) {
+            if (f.kind != TableParts.Kind.SHADOW) {
                 continue;
             }
-            List<double[]> pts = new ArrayList<>(8);
-            for (int i = 0; i < 8; i++) {
-                double x = (i & 1) == 0 ? p.x0() : p.x1();
-                double y = (i & 2) == 0 ? p.y0() : p.y1();
-                double z = (i & 4) == 0 ? p.z0() : p.z1();
-                double t = y / LIGHT[1];
-                pts.add(new double[] {x - LIGHT[0] * t, z - LIGHT[2] * t});
+            Quad q = newQuad(out);
+            q.tex = atlas;
+            q.rx = TileAtlas.SHADOW_X;
+            q.ry = TileAtlas.SHADOW_Y;
+            q.rw = TileAtlas.SHADOW_SIZE;
+            q.rh = TileAtlas.SHADOW_SIZE;
+            q.blend = true;
+            q.unlit = true;
+            q.nx = f.nx;
+            q.ny = f.ny;
+            q.nz = f.nz;
+            for (int i = 0; i < f.n; i++) {
+                setV(q, i, f.x[i], f.y[i], f.z[i]);
+                q.u[i] = f.u[i] * TileAtlas.SHADOW_SIZE + TileAtlas.SHADOW_X;
+                q.v[i] = f.v[i] * TileAtlas.SHADOW_SIZE + TileAtlas.SHADOW_Y;
             }
-            Path2D poly = new Path2D.Double();
-            List<double[]> hull = hull(pts);
-            for (int i = 0; i < hull.size(); i++) {
-                double[] s = projectOutput(hull.get(i)[0], 0, hull.get(i)[1]);
-                if (i == 0) {
-                    poly.moveTo(s[0], s[1]);
-                } else {
-                    poly.lineTo(s[0], s[1]);
-                }
-            }
-            poly.closePath();
-            sg.setColor(new Color(0, 0, 0, 42));
-            sg.fill(poly);
-        }
-        sg.dispose();
-
-        blur(sh, 10);
-
-        int[] px = ((DataBufferInt) sh.getRaster().getDataBuffer()).getData();
-        for (int i = 0; i < px.length; i++) {
-            int a = (px[i] >>> 24) & 0xFF;
-            px[i] = a == 0 ? 0 : (Math.min(255, (int) (a * 2.0)) << 24) | 0x0A0908;
-        }
-        g.drawImage(sh, 0, 0, W, H, null);
-    }
-
-    private static List<double[]> hull(List<double[]> pts) {
-        List<double[]> p = new ArrayList<>(pts);
-        p.sort(Comparator.comparingDouble((double[] a) -> a[0]).thenComparingDouble(a -> a[1]));
-        List<double[]> h = new ArrayList<>();
-        for (double[] q : p) {
-            while (h.size() >= 2 && cross(h.get(h.size() - 2), h.get(h.size() - 1), q) <= 0) {
-                h.remove(h.size() - 1);
-            }
-            h.add(q);
-        }
-        int lower = h.size() + 1;
-        for (int i = p.size() - 2; i >= 0; i--) {
-            double[] q = p.get(i);
-            while (h.size() >= lower && cross(h.get(h.size() - 2), h.get(h.size() - 1), q) <= 0) {
-                h.remove(h.size() - 1);
-            }
-            h.add(q);
-        }
-        return h;
-    }
-
-    private static double cross(double[] o, double[] a, double[] b) {
-        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    }
-
-    /** 两遍盒式模糊。 */
-    private static void blur(BufferedImage img, int radius) {
-        int w = img.getWidth();
-        int h = img.getHeight();
-        int[] a = ((DataBufferInt) img.getRaster().getDataBuffer()).getData();
-        int[] tmp = new int[a.length];
-        boxBlur(a, tmp, w, h, radius, true);
-        boxBlur(tmp, a, w, h, radius, false);
-    }
-
-    private static void boxBlur(int[] src, int[] dst, int w, int h, int r, boolean horiz) {
-        int n = 2 * r + 1;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int r0 = 0;
-                int g0 = 0;
-                int b0 = 0;
-                int a0 = 0;
-                for (int k = -r; k <= r; k++) {
-                    int xx = horiz ? x + k : x;
-                    int yy = horiz ? y : y + k;
-                    if (xx < 0 || xx >= w || yy < 0 || yy >= h) {
-                        continue;
-                    }
-                    int c = src[yy * w + xx];
-                    int ca = (c >>> 24) & 0xFF;
-                    r0 += ((c >> 16) & 0xFF) * ca / 255;
-                    g0 += ((c >> 8) & 0xFF) * ca / 255;
-                    b0 += (c & 0xFF) * ca / 255;
-                    a0 += ca;
-                }
-                dst[y * w + x] = ((a0 / n) << 24) | ((r0 / n) << 16) | ((g0 / n) << 8) | (b0 / n);
+            if (f.n == 3) {
+                q.x[3] = q.x[2];
+                q.y[3] = q.y[2];
+                q.z[3] = q.z[2];
+                q.u[3] = q.u[2];
+                q.v[3] = q.v[2];
             }
         }
     }
 
     // ================================================================
     // 几何 → 四边形
+    // ================================================================
     // ================================================================
 
     private static final class Quad {
@@ -400,6 +340,10 @@ public final class RenderTable {
         boolean twoSided;
         /** 自发光（东南西北的字卡不参与明暗）。 */
         boolean unlit;
+        /** 亮度已经由几何算好（和游戏同一个光架），不要再拿 lambert 乘一遍。 */
+        boolean baked;
+        /** 透明混合（地面阴影）。 */
+        boolean blend;
         double lit = 1;
         /** 调试用：不为 0 时直接用这个颜色（-Ddebug=1 看材质归属）。 */
         int flat;
@@ -413,15 +357,49 @@ public final class RenderTable {
         }
     }
 
-    private static List<Quad> buildQuads(TableSnapshot snap, boolean brokenUv) {
-        List<Quad> out = new ArrayList<>(1400);
+    /** 一块面的取样区域（像素）：把双线性限制在材质块内，边界不会漏到隔壁。 */
+    private static int[] regionOf(TableParts.Kind kind, TableParts.Uv uv) {
+        if (uv == TableParts.Uv.FELT) {
+            return new int[] {TileAtlas.FELT_X, TileAtlas.FELT_Y,
+                    TileAtlas.FELT_SIZE, TileAtlas.FELT_SIZE};
+        }
+        if (uv == TableParts.Uv.TRIM) {
+            return kind == TableParts.Kind.GOLD
+                    ? new int[] {TileAtlas.TRIM_GOLD_X, TileAtlas.TRIM_GOLD_Y,
+                            TileAtlas.TRIM_SIZE, TileAtlas.TRIM_SIZE}
+                    : new int[] {TileAtlas.TRIM_WOOD_X, TileAtlas.TRIM_WOOD_Y,
+                            TileAtlas.TRIM_SIZE, TileAtlas.TRIM_SIZE};
+        }
+        return switch (kind) {
+            case WOOD, TOP -> new int[] {TileAtlas.WOOD_X, TileAtlas.WOOD_Y,
+                    TileAtlas.WOOD_SIZE, TileAtlas.WOOD_SIZE};
+            case WOOD_BASE -> new int[] {TileAtlas.WOOD_BASE_X, TileAtlas.WOOD_BASE_Y,
+                    TileAtlas.WOOD_BASE_SIZE, TileAtlas.WOOD_BASE_SIZE};
+            case GOLD -> new int[] {TileAtlas.GOLD_X, TileAtlas.GOLD_Y,
+                    TileAtlas.GOLD_SIZE, TileAtlas.GOLD_SIZE};
+            case SHADOW -> new int[] {TileAtlas.SHADOW_X, TileAtlas.SHADOW_Y,
+                    TileAtlas.SHADOW_SIZE, TileAtlas.SHADOW_SIZE};
+        };
+    }
+
+    /** 和游戏 TableRenderer 完全同一套光。 */
+    private static double faceLight(double nx, double ny, double nz) {
+        if (ny < -0.5) {
+            return DOWN_LIGHT;
+        }
+        double d = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2];
+        return AMBIENT + DIFFUSE * Math.max(0, d);
+    }
+
+    private static List<Quad> buildQuads(TableSnapshot snap) {
+        List<Quad> out = new ArrayList<>(2400);
         String only = System.getProperty("scene", "all");
         boolean table = only.equals("all") || only.startsWith("table") || only.equals("felt");
         boolean tiles = only.equals("all") || only.equals("tiles") || only.equals("table-tiles");
         boolean winds = only.equals("all") || only.equals("winds");
         boolean dice = only.equals("all") || only.equals("dice");
         if (table) {
-            addTable(out, brokenUv);
+            addTable(out);
         }
         if (tiles) {
             addTiles(out, snap);
@@ -437,126 +415,163 @@ public final class RenderTable {
 
     // ---- 桌体 ----
 
-    private static void addTable(List<Quad> out, boolean brokenUv) {
+    private static void addTable(List<Quad> out) {
         boolean feltOnly = "felt".equals(System.getProperty("scene"));
-        for (TableParts.Part p : TableParts.all()) {
-            if (feltOnly && p.kind() != TableParts.Kind.TOP) {
+        for (TableParts.Face f : TableParts.faces()) {
+            if (f.kind == TableParts.Kind.SHADOW) {
                 continue;
             }
-            boolean top = p.kind() == TableParts.Kind.TOP;
-            int baseU = brokenUv ? BROKEN_U_PX
-                    : switch (p.kind()) {
-                        case GOLD -> TileAtlas.GOLD_X;
-                        case WOOD_BASE -> TileAtlas.WOOD_BASE_X;
-                        default -> TileAtlas.WOOD_X;
-                    };
-            int baseV = brokenUv ? 0
-                    : (p.kind() == TableParts.Kind.GOLD ? TileAtlas.GOLD_Y : TileAtlas.WOOD_Y);
-            int rw = PX_PER_BLOCK;
-            int rh = PX_PER_BLOCK;
-            // 旧 UV 复现：那时台面的侧面用 u0 = 0 去采桌面图（等于采它左上的 64² 角），
-            // 所以"桌体看不见"时，桌沿外侧还留着一圈桌面图的角。
-            int sideU = brokenUv && top ? 0 : baseU;
-            int sideV = brokenUv && top ? 0 : baseV;
-
-            double x0 = p.x0();
-            double y0 = p.y0();
-            double z0 = p.z0();
-            double x1 = p.x1();
-            double y1 = p.y1();
-            double z1 = p.z1();
-
-            // 台面顶面：整张桌面图铺满 5×5
-            if (top) {
-                double u0 = (x0 + HALF) / (2 * HALF) * TOP_S;
-                double u1 = (x1 + HALF) / (2 * HALF) * TOP_S;
-                double v0 = (z0 + HALF) / (2 * HALF) * TOP_S;
-                double v1 = (z1 + HALF) / (2 * HALF) * TOP_S;
-                face(out, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0,
-                        TOP_X, TOP_Y, TOP_S, TOP_S, false,
-                        u0, v0, u1 - u0, v1 - v0, 0, 1, 0);
-            } else {
-                face(out, x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0,
-                        baseU, baseV, rw, rh, true,
-                        baseU, baseV, (x1 - x0) * PX_PER_BLOCK, (z1 - z0) * PX_PER_BLOCK,
-                        0, 1, 0);
+            if (feltOnly && f.uv != TableParts.Uv.FELT) {
+                continue;
             }
-            // 南 +Z
-            face(out, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
-                    sideU, sideV, rw, rh, true,
-                    sideU, sideV, (x1 - x0) * PX_PER_BLOCK, (y1 - y0) * PX_PER_BLOCK,
-                    0, 0, 1);
-            // 东 +X
-            face(out, x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1,
-                    sideU, sideV, rw, rh, true,
-                    sideU, sideV, (z1 - z0) * PX_PER_BLOCK, (y1 - y0) * PX_PER_BLOCK,
-                    1, 0, 0);
-            // 北 −Z
-            face(out, x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0,
-                    sideU, sideV, rw, rh, true,
-                    sideU, sideV, (x1 - x0) * PX_PER_BLOCK, (y1 - y0) * PX_PER_BLOCK,
-                    0, 0, -1);
-            // 西 −X
-            face(out, x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0,
-                    sideU, sideV, rw, rh, true,
-                    sideU, sideV, (z1 - z0) * PX_PER_BLOCK, (y1 - y0) * PX_PER_BLOCK,
-                    -1, 0, 0);
-            // 底 −Y
-            face(out, x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1,
-                    sideU, sideV, rw, rh, true,
-                    sideU, sideV, (x1 - x0) * PX_PER_BLOCK, (z1 - z0) * PX_PER_BLOCK,
-                    0, -1, 0);
+            if (System.getProperty("clip") != null) {
+                addClipped(out, f);
+                continue;
+            }
+            Quad q = newQuad(out);
+            q.tex = atlas;
+            int[] reg = regionOf(f.kind, f.uv);
+            q.rx = reg[0];
+            q.ry = reg[1];
+            q.rw = reg[2];
+            q.rh = reg[3];
+            q.cutout = true;
+            q.baked = true;
+            q.nx = f.nx;
+            q.ny = f.ny;
+            q.nz = f.nz;
+            q.lit = faceLight(f.nx, f.ny, f.nz);
+            for (int i = 0; i < 4; i++) {
+                int k = Math.min(i, f.n - 1);
+                q.x[i] = f.x[k];
+                q.y[i] = f.y[k];
+                q.z[i] = f.z[k];
+                q.u[i] = f.u[k] * TileAtlas.SIZE;
+                q.v[i] = f.v[k] * TileAtlas.SIZE;
+            }
         }
+    }
+
+    /**
+     * 模拟游戏里的按列裁剪：把一块面裁到 25 个 1×1 列里，各自成四边形。
+     *
+     * <p>和 {@code TableRenderer.drawFace} 用同一套 Sutherland–Hodgman（四平面）。</p>
+     */
+    private static void addClipped(List<Quad> out, TableParts.Face f) {
+        float[] a = new float[8 * 6];
+        float[] b = new float[8 * 6];
+        for (int dx = 0; dx < 5; dx++) {
+            for (int dz = 0; dz < 5; dz++) {
+                float cx0 = dx - 2.5f;
+                float cx1 = cx0 + 1;
+                float cz0 = dz - 2.5f;
+                float cz1 = cz0 + 1;
+                for (int i = 0; i < 4; i++) {
+                    int o = i * 6;
+                    a[o] = f.x[i];
+                    a[o + 1] = f.y[i];
+                    a[o + 2] = f.z[i];
+                    a[o + 3] = f.u[i];
+                    a[o + 4] = f.v[i];
+                    a[o + 5] = f.ao[i];
+                }
+                int n = 4;
+                n = clipPoly(a, n, b, 0, cx0, +1);
+                if (n < 3) continue;
+                n = clipPoly(b, n, a, 0, cx1, -1);
+                if (n < 3) continue;
+                n = clipPoly(a, n, b, 2, cz0, +1);
+                if (n < 3) continue;
+                n = clipPoly(b, n, a, 2, cz1, -1);
+                if (n < 3) continue;
+                int[] reg = regionOf(f.kind, f.uv);
+                for (int i = 1; i + 1 < n; i++) {
+                    Quad q = newQuad(out);
+                    q.tex = atlas;
+                    q.rx = reg[0];
+                    q.ry = reg[1];
+                    q.rw = reg[2];
+                    q.rh = reg[3];
+                    q.cutout = true;
+                    q.baked = true;
+                    q.nx = f.nx;
+                    q.ny = f.ny;
+                    q.nz = f.nz;
+                    q.lit = faceLight(f.nx, f.ny, f.nz);
+                    for (int k = 0; k < 4; k++) {
+                        int src = k == 0 ? 0 : (k == 1 ? i : (k == 2 ? i + 1 : i + 1));
+                        setV(q, k, a[src * 6], a[src * 6 + 1], a[src * 6 + 2]);
+                        q.u[k] = a[src * 6 + 3] * TileAtlas.SIZE;
+                        q.v[k] = a[src * 6 + 4] * TileAtlas.SIZE;
+                    }
+                }
+            }
+        }
+    }
+
+    private static int clipPoly(float[] in, int n, float[] out, int axis, float value, int sign) {
+        int m = 0;
+        for (int i = 0; i < n; i++) {
+            int j = (i + 1) % n;
+            float di = (in[i * 6 + axis] - value) * sign;
+            float dj = (in[j * 6 + axis] - value) * sign;
+            boolean ini = di >= 0;
+            boolean inj = dj >= 0;
+            if (ini) {
+                System.arraycopy(in, i * 6, out, m * 6, 6);
+                m++;
+            }
+            if (ini != inj && m < 8) {
+                float t = di / (di - dj);
+                int o = m * 6;
+                for (int k = 0; k < 6; k++) {
+                    out[o + k] = in[i * 6 + k] + (in[j * 6 + k] - in[i * 6 + k]) * t;
+                }
+                m++;
+            }
+            if (m >= 8) return m;
+        }
+        return m;
     }
 
     // ---- 牌 ----
 
     private static void addTiles(List<Quad> out, TableSnapshot snap) {
+        // 和游戏同一个 TileGeo：盒体 + 牌面那一侧 6 mm 倒角
+        TileGeo.Sink sink = (slot,
+                             x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3,
+                             nx, ny, nz) -> {
+            int[] r = TileAtlas.rect(slot);
+            Quad q = new Quad();
+            out.add(q);
+            q.tex = atlas;
+            q.rx = 0;
+            q.ry = 0;
+            q.rw = atlas.w;
+            q.rh = atlas.h;
+            q.cutout = true;
+            q.baked = true;
+            q.nx = nx;
+            q.ny = ny;
+            q.nz = nz;
+            q.lit = faceLight(nx, ny, nz);
+            setV(q, 0, x0, y0, z0);
+            setV(q, 1, x1, y1, z1);
+            setV(q, 2, x2, y2, z2);
+            setV(q, 3, x3, y3, z3);
+            q.u[0] = r[0];
+            q.u[1] = r[2];
+            q.u[2] = r[2];
+            q.u[3] = r[0];
+            q.v[0] = r[3];
+            q.v[1] = r[3];
+            q.v[2] = r[1];
+            q.v[3] = r[1];
+        };
         for (PlacedTile t : Layout.layout(snap)) {
-            double x0 = t.minX();
-            double x1 = t.maxX();
-            double y0 = FELT_Y + t.minY();
-            double y1 = FELT_Y + t.maxY();
-            double z0 = t.minZ();
-            double z1 = t.maxZ();
-
-            // 角点顺序与 TableRenderer.tileBox 一致
-            double[][] top = TileAtlas.topCorners(t, x0, z0, x1, z1);
-            tileFace(out, t, PlacedTile.Face.UP,
-                    top[0][0], y1, top[0][1], top[1][0], y1, top[1][1],
-                    top[2][0], y1, top[2][1], top[3][0], y1, top[3][1], 0, 1, 0);
-            tileFace(out, t, PlacedTile.Face.DOWN,
-                    x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0, -1, 0);
-            tileFace(out, t, PlacedTile.Face.EAST,
-                    x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1, 0, 0);
-            tileFace(out, t, PlacedTile.Face.WEST,
-                    x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1, 0, 0);
-            tileFace(out, t, PlacedTile.Face.SOUTH,
-                    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0, 0, 1);
-            tileFace(out, t, PlacedTile.Face.NORTH,
-                    x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0, 0, -1);
+            TileGeo.emit(t, (float) FELT_Y, sink);
         }
     }
-
-    private static void tileFace(List<Quad> out, PlacedTile t, PlacedTile.Face dir,
-                                 double ax, double ay, double az,
-                                 double bx, double by, double bz,
-                                 double cx2, double cy2, double cz2,
-                                 double dx, double dy, double dz,
-                                 double nx, double ny, double nz) {
-        TileAtlas.Role role = TileAtlas.role(t, dir);
-        int slot = switch (role) {
-            case FRONT -> TileAtlas.slot(t.kind());
-            case BACK -> TileAtlas.BACK_SLOT;
-            case SIDE -> TileAtlas.SIDE_SLOT;
-        };
-        int[] r = TileAtlas.rect(slot);
-        // a→(u0,v1) b→(u1,v1) c→(u1,v0) d→(u0,v0)，和渲染器 face() 同一套
-        face(out, ax, ay, az, bx, by, bz, cx2, cy2, cz2, dx, dy, dz,
-                r[0], r[1], r[2] - r[0], r[3] - r[1], false,
-                r[0], r[1], r[2] - r[0], r[3] - r[1], nx, ny, nz);
-    }
-
     // ---- 骰子 ----
 
     private static void addDice(List<Quad> out) {
@@ -688,6 +703,12 @@ public final class RenderTable {
         return q;
     }
 
+    private static void setV(Quad q, int i, double x, double y, double z) {
+        q.x[i] = x;
+        q.y[i] = y;
+        q.z[i] = z;
+    }
+
     private static void set(Quad q,
                             double ax, double ay, double az,
                             double bx, double by, double bz,
@@ -734,7 +755,7 @@ public final class RenderTable {
         q.ny = ny;
         q.nz = nz;
         if (Boolean.getBoolean("debug")) {
-            q.flat = rx == TOP_X && ry == TOP_Y ? 0xFFFF00FF
+            q.flat = rx == TileAtlas.FELT_X && ry == TileAtlas.FELT_Y ? 0xFFFF00FF
                     : (rx == TileAtlas.WOOD_X ? 0xFF00FFFF
                     : (rx == TileAtlas.WOOD_BASE_X ? 0xFF40FF40
                     : (rx == TileAtlas.GOLD_X ? 0xFFFFFF00 : 0xFFFFFFFF)));
@@ -774,7 +795,7 @@ public final class RenderTable {
             zc[i] = d;
         }
 
-        if (!q.twoSided) {
+        if (!q.twoSided && System.getProperty("nocull") == null) {
             // 面朝眼睛才画：n·(eye − 面心) > 0
             double mx = camEye[0] - (q.x[0] + q.x[1] + q.x[2] + q.x[3]) / 4;
             double my = camEye[1] - (q.y[0] + q.y[1] + q.y[2] + q.y[3]) / 4;
@@ -784,13 +805,19 @@ public final class RenderTable {
             }
         }
 
-        double lit = q.unlit ? 1.0
-                : AMBIENT + DIFFUSE * Math.max(0, q.nx * LIGHT[0] + q.ny * LIGHT[1]
-                        + q.nz * LIGHT[2]);
-        if (q.ny < 0) {
-            lit *= 0.55;
+        double lit;
+        if (q.unlit) {
+            lit = 1.0;
+        } else if (q.baked) {
+            lit = q.lit;                       // 几何已经按游戏那套光架算好
+        } else {
+            lit = AMBIENT + DIFFUSE * Math.max(0, q.nx * LIGHT[0] + q.ny * LIGHT[1]
+                    + q.nz * LIGHT[2]);
+            if (q.ny < 0) {
+                lit *= 0.55;
+            }
+            q.lit = lit;
         }
-        q.lit = lit;
 
         for (int i = 0; i < 4; i++) {
             double px = q.x[i] - camEye[0];
@@ -812,6 +839,7 @@ public final class RenderTable {
         double footprint = quadArea > 1 ? Math.sqrt(uvArea / quadArea) : 1;
         int taps = (int) Math.min(3, Math.max(1, Math.ceil(footprint * 0.9)));
         double tapSpan = Math.max(1.0, footprint);
+
 
         tri(q, 0, 1, 2, sx, sy, iz, uz, vz, taps, tapSpan);
         tri(q, 0, 2, 3, sx, sy, iz, uz, vz, taps, tapSpan);
@@ -894,6 +922,14 @@ public final class RenderTable {
                 double v = (w0 * vz[a] + w1 * vz[b] + w2 * vz[c]) / zinv;
                 int col = sample(q, u, v, taps, tapSpan);
                 int alpha = (col >>> 24) & 0xFF;
+                if (q.blend) {
+                    // 阴影：不写深度，直接按 alpha 混到画面上（和游戏的 translucent pass 一个意思）
+                    if (alpha == 0) {
+                        continue;
+                    }
+                    out[idx] = blendArgb(out[idx], shade(col, q.lit), alpha / 255.0);
+                    continue;
+                }
                 if (alpha < 40) {
                     continue;
                 }
@@ -901,6 +937,19 @@ public final class RenderTable {
                 out[idx] = shade(col, q.lit);
             }
         }
+    }
+
+    private static int blendArgb(int dst, int src, double a) {
+        int sr = (src >> 16) & 0xFF;
+        int sg = (src >> 8) & 0xFF;
+        int sb = src & 0xFF;
+        int dr = (dst >> 16) & 0xFF;
+        int dg = (dst >> 8) & 0xFF;
+        int db = dst & 0xFF;
+        int r = (int) Math.round(dr * (1 - a) + sr * a);
+        int g = (int) Math.round(dg * (1 - a) + sg * a);
+        int b = (int) Math.round(db * (1 - a) + sb * a);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
     }
 
     /** 取色：缩小到 1 texel / 子像素以下时，用 taps×taps 次双线性覆盖足迹。 */
