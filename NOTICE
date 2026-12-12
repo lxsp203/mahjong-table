@@ -1,0 +1,31 @@
+# NOTICE
+
+麻将桌 Mahjong Table（下称“本模组”）由 lxxxp 独立开发。
+
+## 第三方名称与商标
+
+- **Minecraft** 是 Mojang Studios / Microsoft 的商标。本模组是独立的第三方作品，
+  与 Mojang Studios、Microsoft、网易无关，也未获得其背书。
+- **Minecraft Forge** 是 MinecraftForge 团队的开放源代码项目，遵循其 LGPL-2.1 许可。
+  本模组以 Forge 作为加载器运行，但未修改或再分发 Forge 本体。
+- **Touhou Little Maid（车万女仆）** 是独立的第三方模组。本模组提供**可选**的兼容实现
+  （女仆“打麻将”工作模式、入座与气泡对话），仅在玩家自行安装该模组时生效；
+  本模组不包含、也不再分发 Touhou Little Maid 的任何代码或资源。
+  相关兼容代码仅调用其公开 API，Touhou Little Maid 的版权归其作者所有。
+
+## 美术与音频
+
+- 牌面、牌桌、界面图集由本项目自带工具（`mc/tools/TileArt.java`、`UiArt` 等）程序化绘制，
+  版权归本模组作者所有。
+- 本模组不包含任何第三方音乐、音效或字体文件。
+
+## 代码
+
+- 本模组源代码中引用的 Minecraft / Forge 类名、方法签名属于 Mojang / MinecraftForge，
+  仅作为编译与运行时的接口使用。
+- 规则实现、AI、布局、渲染与自检代码均为原创。
+
+## 宣传素材
+
+仓库内的宣传视频与封面由本项目自行制作；其中出现的人物皮肤、女仆模型等素材
+分别归其原作者所有，仅用于展示本模组的玩法。

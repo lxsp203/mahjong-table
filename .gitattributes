@@ -1,0 +1,26 @@
+# 统一换行与二进制判定，避免 Windows 上 checkout 把贴图当文本处理
+* text=auto
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ogg binary
+*.wav binary
+*.mp4 binary
+*.jar binary
+*.zip binary
+*.ttf binary
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+gradlew text eol=lf
+*.sh text eol=lf
+
+# 自检报告与日志按文本处理
+*.txt text
+*.md text
+*.json text
+*.java text
+*.gradle text

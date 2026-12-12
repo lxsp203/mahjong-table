@@ -1,0 +1,64 @@
+name: Bug 报告
+description: 牌桌打不开、牌局卡住、崩溃、联机不同步
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先确认：Minecraft **1.20.1**、Forge **47.x**、Java **17**，模组和 Forge 版本对应。
+        客户端与服务端都要装同版本的 `mahjong-*.jar`。
+  - type: input
+    id: mod-version
+    attributes:
+      label: 模组版本
+      placeholder: mahjong-0.6.0.jar
+    validations:
+      required: true
+  - type: input
+    id: forge-version
+    attributes:
+      label: Forge 版本
+      placeholder: 47.4.20
+    validations:
+      required: true
+  - type: dropdown
+    id: side
+    attributes:
+      label: 出问题的环境
+      options:
+        - 单人游戏
+        - 局域网 / 联机
+        - 专用服务端
+    validations:
+      required: true
+  - type: input
+    id: tlm
+    attributes:
+      label: 是否装了车万女仆（Touhou Little Maid）
+      placeholder: 没装 / 1.5.3
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 什么时候、做了什么、期望是什么、实际是什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 放下麻将桌
+        2. 右键入座
+        3. …
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 贴 `logs/latest.log` 或 `crash-reports/` 里对应的段落
+      render: shell
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: 截图 / 录像（可选）
