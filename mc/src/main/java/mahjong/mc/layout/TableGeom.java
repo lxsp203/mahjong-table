@@ -5,9 +5,9 @@ package mahjong.mc.layout;
  *
  * <p>坐标系：原点 = 桌心，+X 东、+Z 南、+Y 上。
  * {@code y = 0} 是<strong>桌面上表面</strong>，所以牌的 y 从 0 往上算。
- * 长度单位 = 1 MC 格（1 m）。</p>
+ * 布局用固定的模型单位。世界尺寸通过 {@link TableSize} 换算，新桌每单位 0.8 格，旧桌每单位 1 格。</p>
  *
- * <h2>为什么是 5 × 5 格</h2>
+ * <h2>为什么模型使用 5 × 5 单位</h2>
  *
  * <p>2026-12-08 把桌面从 4 格见方拉到 5 格：不是越大越好，是<b>径向上有六段要放</b>：
  * 牌墙环、牌河、副露带、手牌带、桌沿，再加桌心。2 × 2 的桌子把这些塞完之后，
@@ -37,7 +37,7 @@ public final class TableGeom {
     // 桌面
     // ================================================================
 
-    /** 桌面边长（格）。5×5 = 25 块。 */
+    /** 模型边长。放置时的方块数见 TableSize.side。 */
     public static final double TABLE_SIZE = 5.0;
     /** 桌面半宽。 */
     public static final double TABLE_HALF = TABLE_SIZE / 2;
@@ -146,7 +146,7 @@ public final class TableGeom {
     /**
      * 站姿视点高于桌面的距离。
      *
-     * <p>站高 1.62、桌面 0.66 → 0.96。配合 {@link #SEAT_R} 得到约 44° 俯角，
+     * <p>原桌站姿眼高 1.62、桌面 0.85，相差 0.77。配合 {@link #SEAT_R} 得到约 32° 俯角，
      * 刚好是"低头看自己牌"的角度。</p>
      */
     public static final double EYE_ABOVE_TOP = 0.77;

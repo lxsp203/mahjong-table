@@ -7,6 +7,8 @@ import java.util.Map;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import mahjong.mc.layout.TableStyle;
+import mahjong.mc.layout.TableSize;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
@@ -30,7 +32,6 @@ import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableSnapshot;
 import mahjong.mc.layout.ViewSeat;
-import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientboundHand;
 import mahjong.mc.net.ModNetwork;
@@ -41,7 +42,7 @@ import mahjong.mc.wire.PublicTable;
 /**
  * 牌桌的方块实体。
  *
- * <p>25 块各有一个，每块只负责画自己那一列（见 {@code TableRenderer}）。</p>
+ * <p>每块各有一个，每块只负责画自己那一列（见 {@code TableRenderer}）。</p>
  *
  * <h2>B1.1 / B1.3：服务端权威 + 渲染句柄</h2>
  *
@@ -59,8 +60,6 @@ import mahjong.mc.wire.PublicTable;
  */
 public class TableBlockEntity extends BlockEntity {
 
-    /** 服务端每几 tick 看一次版本号（真正发不发由版本号决定）。 */
-    private static final int VIEW_TICKS = 4;
     /** 骰子滚多久（tick）—— 和 {@link DealPlan#ROLL_TICKS} 同一个数，别各写一份。 */
     private static final float ROLL_TICKS = DealPlan.ROLL_TICKS;
     /** 手牌包发给多远以内的玩家。 */
@@ -79,6 +78,7 @@ public class TableBlockEntity extends BlockEntity {
 
     /** 一张桌子在客户端的全部派生数据（快照 / 牌位 / 发牌动画 / 计时）。 */
     private static final class View {
+        long session;
         PublicTable table;
         TableSnapshot snap;
         List<PlacedTile> tiles;
@@ -86,14 +86,42 @@ public class TableBlockEntity extends BlockEntity {
         int tilesWall = -1;
         int tilesSeat = -99;
         int tilesHand = -1;
+        boolean dirty = true;
         long dealStartNanos;
         int handNumber;
         /** C1：流局淡出的起点（{@code 0} = 没在淡出）。 */
         long drawFadeAtNanos;
         /** C1：事件驱动的牌动画。 */
         final Animator animator = new Animator();
-        /** 每帧只算一次（25 个方块实体共用）。 */
+        /** 每帧只算一次（同桌所有方块实体共用）。 */
         Frame frame = Frame.empty(0);
+    }
+
+    // 外观属于桌子本身。仅主块持久化，不随开局、清桌或玩家离座重置。
+    private TableStyle style = TableStyle.LOCAL;
+
+    public TableStyle style() {
+        return style;
+    }
+
+    public void setStyle(TableStyle next) {
+        if (!(level instanceof ServerLevel server) || !isMaster() || !next.valid() || next.equals(style)) return;
+        style = next;
+        setChanged();
+        server.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), Block.UPDATE_CLIENTS);
+    }
+
+    private void writeStyle(CompoundTag tag) {
+        if (isMaster() && !style.equals(TableStyle.LOCAL)) {
+            tag.putString("TableFinish", style.table());
+            tag.putString("TileFinish", style.tile());
+        }
+    }
+
+    @Override
+    protected void saveAdditional(CompoundTag tag) {
+        super.saveAdditional(tag);
+        writeStyle(tag);
     }
 
     /** 服务端：上次广播的版本号。 */
@@ -106,7 +134,7 @@ public class TableBlockEntity extends BlockEntity {
     /** 我是不是主块。 */
     public boolean isMaster() {
         BlockState state = getBlockState();
-        return state.hasProperty(TableBlock.PART) && state.getValue(TableBlock.PART) == 0;
+        return state.hasProperty(TableBlock.PART) && state.getValue(TableBlock.PART) == size().first;
     }
 
     /** 主块的世界坐标。 */
@@ -114,10 +142,14 @@ public class TableBlockEntity extends BlockEntity {
         return TableBlock.masterPos(worldPosition, getBlockState());
     }
 
-    /** 桌子在世界里的中心点（5×5 的正中）。渲染和布局都从这里算。 */
+    public TableSize size() {
+        return TableBlock.size(getBlockState());
+    }
+
+    /** 整桌中心在地面上的投影。 */
     public Vec3 tableCenter() {
         BlockPos m = masterPos();
-        return new Vec3(m.getX() + 2.5, m.getY(), m.getZ() + 2.5);
+        return new Vec3(m.getX() + size().half, m.getY(), m.getZ() + size().half);
     }
 
     /**
@@ -131,7 +163,7 @@ public class TableBlockEntity extends BlockEntity {
         BlockPos m = masterPos();
         return new net.minecraft.world.phys.AABB(
                 m.getX() - 1.2, m.getY() - 0.4, m.getZ() - 1.2,
-                m.getX() + 6.2, m.getY() + 1.6, m.getZ() + 6.2);
+                m.getX() + size().side + 1.2, m.getY() + 1.6, m.getZ() + size().side + 1.2);
     }
 
     // ------------------------------------------------------------------
@@ -151,9 +183,6 @@ public class TableBlockEntity extends BlockEntity {
         if (level == null || level.isClientSide || !isMaster()) {
             return;
         }
-        if (level.getGameTime() % VIEW_TICKS != 0) {
-            return;
-        }
         Table table = ServerTables.table(level, worldPosition);
         if (table == null || table.version() == lastSentVersion) {
             return;
@@ -163,7 +192,6 @@ public class TableBlockEntity extends BlockEntity {
         sendHands(table);
     }
 
-    /** 只发"你这个座位"的牌面；没有别人的牌。 */
     /**
      * 只发"**你坐的那个座位**"的牌面。
      *
@@ -181,9 +209,8 @@ public class TableBlockEntity extends BlockEntity {
             if (seat == null) {
                 continue;
             }
-            int[] kinds = SnapshotLink.handForDisplay(game.hand(seat), game.lastDrawnKind());
-            ClientboundHand msg = new ClientboundHand(worldPosition, seat.index(), kinds,
-                    SnapshotLink.melds(game.hand(seat), true));
+            if (player.level() != level) continue;
+            ClientboundHand msg = ClientboundHand.forSeat(worldPosition, table, seat);
             ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), msg);
         }
     }
@@ -191,9 +218,11 @@ public class TableBlockEntity extends BlockEntity {
     @Override
     public CompoundTag getUpdateTag() {
         CompoundTag tag = super.getUpdateTag();
+        writeStyle(tag);
         if (level != null && !level.isClientSide) {
             Table table = ServerTables.table(level, worldPosition);
             if (table != null) {
+                tag.putLong("session", table.session);
                 tag.put("view", PublicTable.of(table).save());
             }
         }
@@ -209,24 +238,34 @@ public class TableBlockEntity extends BlockEntity {
     @Override
     public void load(CompoundTag tag) {
         super.load(tag);
+        if (isMaster()) {
+            TableStyle saved = new TableStyle(tag.getString("TableFinish"), tag.getString("TileFinish"));
+            style = saved.valid() ? saved : TableStyle.LOCAL;
+        }
         if (level != null && level.isClientSide && tag.contains("view")) {
-            applyView(masterPos(), PublicTable.load(tag.getCompound("view")));
+            applyView(masterPos(), tag.getLong("session"), PublicTable.load(tag.getCompound("view")));
         }
     }
 
-    private static void applyView(BlockPos master, PublicTable incoming) {
-        View view = VIEWS.computeIfAbsent(master, p -> new View());
+    private static void applyView(BlockPos master, long session, PublicTable incoming) {
+        View view = VIEWS.get(master);
+        if (view == null || view.session != session) {
+            view = new View();
+            view.session = session;
+            VIEWS.put(master, view);
+        }
+        if (view.table != null && incoming.animSeq() < view.table.animSeq()) return;
         if (view.handNumber != incoming.handNumber()) {
             // 已经看过这张桌子（view.table != null）才算"换局"，要播发牌动画；
             // 刚进世界第一次收到，直接摆好，不补放动画。
-            if (view.table != null) {
+            if (view.table != null && incoming.handNumber() > 0 && incoming.phase() != GameState.Phase.ENDED) {
                 view.dealStartNanos = System.nanoTime();
             }
             view.handNumber = incoming.handNumber();
         }
         view.table = incoming;
         view.snap = incoming.snapshot();
-        view.tiles = null;
+        view.dirty = true;
         view.flights = null;
         // C1：流局从"收到这条视图"开始计时淡出；换局 / 和牌 / 中止都复位。
         boolean draw = incoming.settlement() != null
@@ -262,8 +301,15 @@ public class TableBlockEntity extends BlockEntity {
     /**
      * 我坐哪一家：有手牌包就用包里的座位，否则 -1（旁观者 → 全牌背）。
      */
+    private ClientHands.View currentHand() {
+        View v = VIEWS.get(masterPos());
+        ClientHands.View h = ClientHands.get(masterPos());
+        return v != null && h != null && v.session == h.session() && v.handNumber == h.hand()
+                && h.seq() == v.table.animSeq() ? h : null;
+    }
+
     public int viewerSeat() {
-        ClientHands.View hand = ClientHands.get(masterPos());
+        ClientHands.View hand = currentHand();
         return hand == null ? -1 : hand.seat();
     }
 
@@ -274,7 +320,7 @@ public class TableBlockEntity extends BlockEntity {
             return TableSnapshot.initial(0);
         }
         TableSnapshot snap = view.snap;
-        ClientHands.View hand = ClientHands.get(masterPos());
+        ClientHands.View hand = currentHand();
         if (hand != null) {
             TableSnapshot.SeatState[] seats = snap.seats().clone();
             TableSnapshot.SeatState own = seats[hand.seat()];
@@ -282,7 +328,7 @@ public class TableBlockEntity extends BlockEntity {
             for (int[] m : hand.melds()) {
                 melds.add(m);
             }
-            seats[hand.seat()] = new TableSnapshot.SeatState(own.handCount(), melds, own.river());
+            seats[hand.seat()] = new TableSnapshot.SeatState(own.handCount(), melds, own.river(), hand.drawn());
             snap = new TableSnapshot(seats, snap.wallRemaining(), hand.seat(), hand.kinds(),
                     snap.winnerSeat(), snap.winTile(), snap.winnerHand(), snap.wallTailDrawn());
         }
@@ -295,13 +341,20 @@ public class TableBlockEntity extends BlockEntity {
         if (view == null) {
             return List.of();
         }
-        TableSnapshot snap = snapshotFor();
-        // 发牌期间墙上的张数每帧都在变（牌一张张飞出去），必须每帧重算；否则整段发牌画的是
+        ClientHands.View own = ClientHands.get(masterPos());
+        if (own != null && own.session() == view.session && currentHand() == null && view.tiles != null) {
+            return view.tiles;
+        }
+        // 只在墙牌张数、公开快照或私有手牌变化时重排；否则整段发牌画的是
         // "发牌开始那一帧"的牌位 —— 缺口要么一开始就是满的，要么到打第一张才突然出现。
         boolean dealing = dealTicksOf(view) < DealPlan.TOTAL_TICKS;
-        if (view.tiles == null || dealing || view.tilesHand != ClientHands.version()) {
+        int wall = wallCountNow(view);
+        if (view.dirty || view.tiles == null || wall != view.tilesWall || view.tilesHand != ClientHands.version()) {
+            view.dirty = false;
+            TableSnapshot snap = snapshotFor();
+            if (view.tilesHand != ClientHands.version()) view.flights = null;
             view.tiles = Layout.layout(snap, view.table.startSeat(), view.table.startStack());
-            if (view.flights == null) {
+            if (view.flights == null && dealing) {
                 view.flights = DealPlan.build(snap, view.table.startSeat(), view.table.startStack(),
                         view.table.dealer().index());
             }
@@ -325,10 +378,15 @@ public class TableBlockEntity extends BlockEntity {
         return System.nanoTime() / 1_000_000L;
     }
 
+    public Animator animation() {
+        View view = VIEWS.get(masterPos());
+        return view == null ? null : view.animator;
+    }
+
     /**
      * 这一帧的动画：正在飞的牌 + 要在静态层里扣掉的牌。
      *
-     * <p>25 个方块实体每帧各问一次，所以按毫秒缓存 —— 同一帧里所有人拿到的 {@code ms} 相同，
+     * <p>同桌所有方块实体每帧各问一次，所以按毫秒缓存 —— 同一帧里所有人拿到的 {@code ms} 相同，
      * 插值才不会各走各的。</p>
      */
     public Frame frame() {
@@ -341,7 +399,7 @@ public class TableBlockEntity extends BlockEntity {
         if (view.frame.ms() == now) {
             return view.frame;
         }
-        view.frame = new Frame(now, view.animator.motions(now), view.animator.pushes(now),
+        view.frame = new Frame(now, view.animator.motions(now), view.animator.slides(now), view.animator.pushes(now),
                 view.animator.pending(now), view.animator.hidden(now));
         if (now - animLogAt >= 1000 && java.nio.file.Files.exists(ANIM_LOG)) {
             animLogAt = now;
@@ -406,7 +464,7 @@ public class TableBlockEntity extends BlockEntity {
     /**
      * C1：流局淡出的当前 alpha（1 = 不透明，0 = 完全消失）。
      *
-     * <p>25 个方块实体每帧各问一次，只做一次减法和 {@link Fade#alpha}，没有分配。</p>
+     * <p>同桌所有方块实体每帧各问一次，只做一次减法和 {@link Fade#alpha}，没有分配。</p>
      */
     public float drawFade() {
         View view = VIEWS.get(masterPos());

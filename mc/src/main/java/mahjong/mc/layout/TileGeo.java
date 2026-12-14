@@ -1,32 +1,24 @@
 package mahjong.mc.layout;
 
-/**
- * 一张牌的几何：<b>盒体 + 牌面那一侧的四条倒角</b>。纯数学、零 Minecraft 依赖。
- *
- * <h2>为什么要倒角</h2>
- *
- * <p>方块实体渲染不经过原版的 AO，6 面直角的盒子摆在一起就是"一副纸牌"。把牌面那一侧的
- * 四条棱各切 6 mm，每条棱就多出一条法线不同的窄面 —— 配合渲染器的逐面明暗，厚度立刻读得出来，
- * 相邻牌之间也会自然出现一道细缝（真牌本来也有）。</p>
- *
- * <h2>为什么单独抽出来</h2>
- *
- * <p>游戏渲染器要"零分配"地画 136 张牌，离线渲染器要把同一批面喂进软光栅。两边的局部几何
- * 必须是同一份 —— 否则又是一个"预览好看、游戏里不对"的坑（这项目已经踩过一次）。</p>
- *
- * <p>做法：把牌看成局部坐标系里的一个盒子（<b>+Z = 牌面朝向</b>），所有面在局部坐标里写死；
- * 六种朝向只是三根轴不同。{@link Sink#quad} 收到的是 12 个<b>世界坐标</b>和一个图集槽位。</p>
- */
+/** 静止牌与飞牌共用的双层牌体，局部 +Z 指向牌面，+Y 指向字头。 */
 public final class TileGeo {
 
     /** 牌棱倒角（格）。12.5 cm 的牌上 6 mm，和真牌的比例接近。 */
     public static final float BEVEL = 0.006f;
+
+    /** 色料比表面低 1.4 mm。表层只在笔画处开口，遮挡关系随视角变化。 */
+    public static final float ENGRAVING = .0014f;
+    private static final float CORNER = .010f;
+    // 从下边向右绕一圈。相邻边在四个角各切掉一个三角形。
+    private static final int[] X = {-1, 1, 1, 1, 1, -1, -1, -1};
+    private static final int[] Y = {-1,-1,-1, 1, 1,  1,  1, -1};
 
     private TileGeo() {
     }
 
     /** 接面的地方：槽位 + 四个世界坐标角 + 世界法线。 */
     public interface Sink {
+        default boolean engraved() { return true; }
         void quad(int slot,
                   float x0, float y0, float z0,
                   float x1, float y1, float z1,
@@ -42,6 +34,23 @@ public final class TileGeo {
      * @param baseY 绒布面的世界高度（{@link TableGeom#TABLE_TOP_Y}）
      */
     public static void emit(PlacedTile t, float baseY, Sink sink) {
+        emit(t, baseY, sink, false);
+    }
+
+    /** 独立于手牌和差分动画的红漆庄牌，靠近庄家手牌带左侧。 */
+    public static PlacedTile dealer(int seat) {
+        double[] axis = TableGeom.seatAnchor(seat);
+        double x = axis[0] / TableGeom.SEAT_R, z = axis[1] / TableGeom.SEAT_R;
+        return new PlacedTile(-1, 2.05*x - 1.16*z, .084, 2.05*z + 1.16*x,
+                x == 0 ? .164 : .092, .168, x == 0 ? .092 : .164,
+                Layout.outward(seat), PlacedTile.Zone.HAND, 0);
+    }
+
+    public static void emitDealer(PlacedTile marker, float baseY, Sink sink) {
+        emit(marker, baseY, sink, true);
+    }
+
+    private static void emit(PlacedTile t, float baseY, Sink sink, boolean marker) {
         float cx = (float) t.cx();
         float cz = (float) t.cz();
         float cy = baseY + (float) t.cy();
@@ -74,6 +83,10 @@ public final class TileGeo {
                 };
                 az = t.face() == PlacedTile.Face.UP
                         ? new float[] {0, 1, 0} : new float[] {0, -1, 0};
+                if (t.face() == PlacedTile.Face.DOWN) {
+                    ax[0] = -ax[0];
+                    ax[2] = -ax[2];
+                }
                 // 牌的局部坐标永远是「X = 牌宽（128 px）、Y = 牌高（176 px）」；
                 // 平放时只是把这两根轴转到世界上（ax/ay），**不能**拿世界 AABB 的
                 // hx/hz 直接当局部半宽 —— 东/西两家把长边放在 X 上，那样会把
@@ -120,39 +133,51 @@ public final class TileGeo {
         }
 
         float b = Math.min(BEVEL, Math.min(lhx, lhy) * 0.12f);
-        float ihx = lhx - b;
-        float ihy = lhy - b;
-        float ez = lhz - b;
-
-        int art = TileAtlas.role(t, t.face()) == TileAtlas.Role.FRONT
-                ? TileAtlas.slot(t.kind()) : TileAtlas.BACK_SLOT;
-        int side = TileAtlas.SIDE_SLOT;
-        int back = TileAtlas.BACK_SLOT;
-
-        // 背面（−Z）
+        float ix = lhx - b, iy = lhy - b;
+        float front = lhz - b, rear = -front;
+        float join = -lhz * .39f;
+        float cut = Math.min(CORNER, b * 1.8f);
+        int art = t.revealed() ? TileAtlas.slot(t.kind()) : TileAtlas.BACK_SLOT;
+        int back = marker ? TileAtlas.DEALER : TileAtlas.BACK_SLOT;
+        if (marker) art = back;
+        int base = marker ? TileAtlas.DEALER_SIDE : TileAtlas.BACK_EDGE;
+        int side = marker ? TileAtlas.DEALER_SIDE : TileAtlas.SIDE_SLOT;
+        int bevel = marker ? TileAtlas.DEALER_SIDE : TileAtlas.FACE_EDGE;
+        // 每圈 8 个面。四个斜角贯穿两层，前后两道圆边各收至矩形贴图。
+        for (int i = 0; i < 8; i++) {
+            int j = (i + 1) & 7;
+            float x0 = X[i] * (lhx - ((i & 2) == 0 ? cut : 0));
+            float y0 = Y[i] * (lhy - ((i & 2) == 0 ? 0 : cut));
+            float x1 = X[j] * (lhx - ((j & 2) == 0 ? cut : 0));
+            float y1 = Y[j] * (lhy - ((j & 2) == 0 ? 0 : cut));
+            float nx = (X[i] + X[j]) * .5f, ny = (Y[i] + Y[j]) * .5f;
+            float ax0 = X[i]*ix, ay0 = Y[i]*iy, ax1 = X[j]*ix, ay1 = Y[j]*iy;
+            float slope = (i & 1) == 0 ? 1 : (2*b - cut) / b;
+            emit(sink, base, cx, cy, cz, ax, ay, az, nx, ny, -slope,
+                    ax0,ay0,-lhz, ax1,ay1,-lhz, x1,y1,rear, x0,y0,rear);
+            emit(sink, base, cx, cy, cz, ax, ay, az, nx, ny, 0,
+                    x0,y0,rear, x1,y1,rear, x1,y1,join, x0,y0,join);
+            emit(sink, side, cx, cy, cz, ax, ay, az, nx, ny, 0,
+                    x0,y0,join, x1,y1,join, x1,y1,front, x0,y0,front);
+            emit(sink, bevel, cx, cy, cz, ax, ay, az, nx, ny, slope,
+                    x0,y0,front, x1,y1,front, ax1,ay1,lhz, ax0,ay0,lhz);
+        }
         emit(sink, back, cx, cy, cz, ax, ay, az, 0, 0, -1,
-                -lhx, -lhy, -lhz, lhx, -lhy, -lhz, lhx, lhy, -lhz, -lhx, lhy, -lhz);
-        // 四个侧面：从 −Z 到 ez
-        emit(sink, side, cx, cy, cz, ax, ay, az, 1, 0, 0,
-                lhx, -lhy, -lhz, lhx, lhy, -lhz, lhx, lhy, ez, lhx, -lhy, ez);
-        emit(sink, side, cx, cy, cz, ax, ay, az, -1, 0, 0,
-                -lhx, -lhy, -lhz, -lhx, lhy, -lhz, -lhx, lhy, ez, -lhx, -lhy, ez);
-        emit(sink, side, cx, cy, cz, ax, ay, az, 0, 1, 0,
-                -lhx, lhy, -lhz, lhx, lhy, -lhz, lhx, lhy, ez, -lhx, lhy, ez);
-        emit(sink, side, cx, cy, cz, ax, ay, az, 0, -1, 0,
-                -lhx, -lhy, -lhz, lhx, -lhy, -lhz, lhx, -lhy, ez, -lhx, -lhy, ez);
-        // 牌面（内缩 b）
+                ix,-iy,-lhz, -ix,-iy,-lhz, -ix,iy,-lhz, ix,iy,-lhz);
+        boolean carved = art != back && sink.engraved();
+        float bed = carved ? lhz - ENGRAVING : lhz;
         emit(sink, art, cx, cy, cz, ax, ay, az, 0, 0, 1,
-                -ihx, -ihy, lhz, ihx, -ihy, lhz, ihx, ihy, lhz, -ihx, ihy, lhz);
-        // 四条倒角：外侧棱（z = ez）→ 牌面边（z = lhz）
-        emit(sink, side, cx, cy, cz, ax, ay, az, 1, 0, 1,
-                lhx, -lhy, ez, lhx, lhy, ez, ihx, ihy, lhz, ihx, -ihy, lhz);
-        emit(sink, side, cx, cy, cz, ax, ay, az, -1, 0, 1,
-                -lhx, lhy, ez, -lhx, -lhy, ez, -ihx, -ihy, lhz, -ihx, ihy, lhz);
-        emit(sink, side, cx, cy, cz, ax, ay, az, 0, 1, 1,
-                lhx, lhy, ez, -lhx, lhy, ez, -ihx, ihy, lhz, ihx, ihy, lhz);
-        emit(sink, side, cx, cy, cz, ax, ay, az, 0, -1, 1,
-                -lhx, -lhy, ez, lhx, -lhy, ez, ihx, -ihy, lhz, -ihx, -ihy, lhz);
+                -ix,-iy,bed, ix,-iy,bed, ix,iy,bed, -ix,iy,bed);
+        if (carved) {
+            // 从槽底到表面复用两道深浅不同的轮廓。斜看时先见槽壁，避免露白。
+            float wall = bed + ENGRAVING / 3, rim = lhz - ENGRAVING / 3;
+            emit(sink, TileAtlas.GROOVE_WALL + art, cx, cy, cz, ax, ay, az, 0, 0, 1,
+                    -ix,-iy,wall, ix,-iy,wall, ix,iy,wall, -ix,iy,wall);
+            emit(sink, TileAtlas.GROOVE_RIM + art, cx, cy, cz, ax, ay, az, 0, 0, 1,
+                    -ix,-iy,rim, ix,-iy,rim, ix,iy,rim, -ix,iy,rim);
+            emit(sink, TileAtlas.SHELL + art, cx, cy, cz, ax, ay, az, 0, 0, 1,
+                    -ix,-iy,lhz, ix,-iy,lhz, ix,iy,lhz, -ix,iy,lhz);
+        }
     }
 
     /** 一个局部面：法线转到世界，12 个局部角也转过去，交给 sink。 */

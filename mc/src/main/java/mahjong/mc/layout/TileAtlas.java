@@ -15,7 +15,8 @@ package mahjong.mc.layout;
  *   断面·金   (1152,256)     64²
  *   阴影      (1024,320)    128²   径向 alpha，铺在地面上
  *   骰子      (1024,448)  6×64²
- *   牌图      (0,1024) 起   8 列 × 128×176：槽 0–33 牌面、34 牌背、35 牌侧
+ *   牌图      (0,1024) 起   8 列 × 128×176：槽 0–33 牌面、34 牌背、35–37 牌身、38–39 庄牌
+ *   开孔表层  (1024,1024) 起 8 列 × 128×176：34 张。两层槽壁共用同一套 UV
  * </pre>
  *
  * <p>渲染器、离线渲染、贴图生成器都从这里取 UV / 像素矩形，避免各写一份、改一处忘一处。
@@ -78,11 +79,27 @@ public final class TileAtlas {
     /** 牌图区左上角。 */
     public static final int ORIGIN_X = 0;
     public static final int ORIGIN_Y = 1024;
+    /** 牌种数量。 */
+    public static final int KINDS = 34;
     /** 牌背、牌侧的槽位。 */
     public static final int BACK_SLOT = 34;
     public static final int SIDE_SLOT = 35;
-    /** 牌种数量。 */
-    public static final int KINDS = 34;
+    public static final int BACK_EDGE = 36;
+    public static final int FACE_EDGE = 37;
+    public static final int DEALER = 38;
+    public static final int DEALER_SIDE = 39;
+    /** 镂空的正面层在右下象限，与左下的 34 张完整牌面一一对应。 */
+    public static final int SHELL = 40;
+    public static final int GROOVE_RIM = SHELL + KINDS;
+    public static final int GROOVE_WALL = GROOVE_RIM + KINDS;
+    public static final int SLOT_COUNT = GROOVE_WALL + KINDS;
+
+    public static float materialLight(int slot) {
+        if (slot >= GROOVE_WALL) return .31f;
+        if (slot >= GROOVE_RIM) return .59f;
+        if (slot >= SHELL || slot < KINDS) return 1.075f;
+        return 1;
+    }
 
     private TileAtlas() {
     }
@@ -100,8 +117,9 @@ public final class TileAtlas {
 
     /** 槽位在图集里的像素矩形 {@code {x0, y0, x1, y1}}。 */
     public static int[] rect(int slot) {
-        int col = slot % COLS;
-        int row = slot / COLS;
+        int index = slot < SHELL ? slot : (slot - SHELL) % KINDS;
+        int col = index % COLS + (slot >= SHELL ? COLS : 0);
+        int row = index / COLS;
         int x0 = ORIGIN_X + col * FACE_W;
         int y0 = ORIGIN_Y + row * FACE_H;
         return new int[] {x0, y0, x0 + FACE_W, y0 + FACE_H};

@@ -28,7 +28,7 @@ public final class ModBlocks {
     /**
      * 麻将桌。
      *
-     * <p>{@code noOcclusion()} 是必须的：桌面只有 0.89 格高（台面 0.85 + 凸边 0.04），不是整块，
+     * <p>{@code noOcclusion()} 是必须的：桌腿之间有空隙，
      * 否则相邻方块的贴面会被错误剔除。</p>
      */
     public static final RegistryObject<Block> TABLE = BLOCKS.register("table", () -> new TableBlock(

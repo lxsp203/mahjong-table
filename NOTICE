@@ -15,8 +15,10 @@
 
 ## 美术与音频
 
-- 牌面、牌桌、界面图集由本项目自带工具（`mc/tools/TileArt.java`、`UiArt` 等）程序化绘制，
-  版权归本模组作者所有。
+- 牌面、牌桌、界面图集由本项目自带工具（`mc/tools/TileArt.java`、`GenTableTextures.java` 等）
+  程序化绘制，版权归本模组作者所有。
+- 随包的 11 个音效（`assets/mahjong/sounds/table/*.ogg`）为本项目自行合成，
+  不使用任何第三方采样、音乐或素材。
 - 本模组不包含任何第三方音乐、音效或字体文件。
 
 ## 代码

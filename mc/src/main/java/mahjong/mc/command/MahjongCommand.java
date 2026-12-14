@@ -20,6 +20,7 @@ import mahjong.game.GameState.ActionType;
 import mahjong.game.GameState.Option;
 import mahjong.game.Table;
 import mahjong.mc.server.ServerTables;
+import mahjong.mc.net.TableStyleMessages;
 
 /**
  * /mahjong —— 人用命令出牌（B1.5 的命令形式，GUI 后补）。
@@ -98,6 +99,9 @@ public final class MahjongCommand {
                                                 ctx.getArgument("tile", String.class))))))
                 .then(Commands.literal("confirm")
                         .executes(MahjongCommand::confirm))
+                .then(Commands.literal("style")
+                        .requires(source -> source.getEntity() instanceof ServerPlayer p && TableStyleMessages.allowed(p))
+                        .executes(ctx -> TableStyleMessages.openTarget(ctx.getSource().getPlayerOrException())))
                 .then(Commands.literal("start")
                         .requires(source -> source.hasPermission(2))
                         .executes(MahjongCommand::start))
@@ -133,6 +137,7 @@ public final class MahjongCommand {
                         + "/mahjong confirm   确认下一局（局末，30 秒不确认判离桌）\n"
                         + "/mahjong info   看手牌、托管、排队和倒计时\n"
                         + "/mahjong leave   离桌（潜行右键也行；局中会先让你确认）\n"
+                        + "/mahjong style   瞄准牌桌，设置本桌外观（需要 OP 或单机房主）\n"
                         + "/mahjong start | reset   开局 / 散桌（需要 OP）"), false);
         return 1;
     }

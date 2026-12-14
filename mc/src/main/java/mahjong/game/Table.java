@@ -99,6 +99,8 @@ public final class Table {
     private final List<String> log = new ArrayList<>();
     private final Random random;
     private final long seedBase;
+    // 运行期桌子身份，和洗牌种子完全独立。重建或重载时开始新的同步会话。
+    public final long session = java.util.UUID.randomUUID().getLeastSignificantBits();
 
     private Mode mode = Mode.SCORE;
     /** 一旦转成只记分，就再也不回真钱（Q18=B）。 */
@@ -182,6 +184,10 @@ public final class Table {
         if (seat == null) {
             return;
         }
+        leaveSeat(seat);
+    }
+
+    private void leaveSeat(Seat seat) {
         Player p = seats[seat.index()];
         version++;
         note(p + " 离桌 " + seat);
@@ -254,7 +260,7 @@ public final class Table {
     public void leave(java.util.UUID uuid) {
         Seat seat = seatOf(uuid);
         if (seat != null) {
-            leave(seats[seat.index()].id);
+            leaveSeat(seat);
         }
     }
 
@@ -812,7 +818,7 @@ public final class Table {
         Seat actor = game.actor();
         Player p = seats[actor.index()];
         note(p + " 出牌超时，判离桌（规则 19b）");
-        leave(p.id);
+        leaveSeat(actor);
         return true;
     }
 

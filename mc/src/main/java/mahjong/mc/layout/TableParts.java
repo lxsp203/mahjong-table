@@ -153,9 +153,6 @@ public final class TableParts {
     private static final float RAIL_Y1 = 0.155f;
     private static final float RAIL_HALF = 0.050f;
 
-    /** 扶手顶面的金线（调试开关：怀疑它和顶面打架出白点，先关）。 */
-    private static final boolean INLAY = true;
-
     /** 地面阴影半径。 */
     private static final float SHADOW_HALF = 3.30f;
     private static final float SHADOW_Y = 0.004f;
@@ -172,25 +169,38 @@ public final class TableParts {
     // 面列表（几何是静态的，只算一次）
     // ================================================================
 
-    private static List<Face> cached;
-
-    /** 全部面。第一次调用时算好并缓存 —— 25 个方块实体每帧各调一次，不能每次新建。 */
-    public static synchronized List<Face> faces() {
-        if (cached == null) {
-            List<Face> out = new ArrayList<>(256);
-            build(out);
-            cached = Collections.unmodifiableList(out);
-        }
-        return cached;
+    /** 新旧桌各自缓存，几何只生成一次。 */
+    private static final class Geometry {
+        static final List<Face> ORIGINAL = build(TableSize.LEGACY);
+        static final List<Face> STANDARD = build(TableSize.STANDARD);
     }
 
-    private static void build(List<Face> out) {
+    public static List<Face> faces(TableSize size) {
+        return size == TableSize.STANDARD ? Geometry.STANDARD : Geometry.ORIGINAL;
+    }
+
+    public static List<Face> faces() {
+        return faces(TableSize.LEGACY);
+    }
+
+    private static List<Face> build(TableSize size) {
+        List<Face> out = new ArrayList<>(256);
         legs(out);
         rails(out);
+        joinery(out);
+        out.add(shadow());
+        // 牌桌整体抬升，脚套、横撑和阴影仍贴地，中间的锥形桌腿相应拉长。
+        if (size.lift != 0) {
+            for (Face f : out) {
+                for (int i = 0; i < f.n; i++) {
+                    if (f.y[i] <= .18f) f.y[i] -= size.lift / size.scale;
+                }
+            }
+        }
         apron(out);
         top(out);
-        rim(out);
-        out.add(shadow());
+        rim(out, size);
+        return Collections.unmodifiableList(out);
     }
 
     // ================================================================
@@ -199,7 +209,14 @@ public final class TableParts {
 
     private static void top(List<Face> out) {
         // 侧面：倒角以上到绒布面
-        wall(out, Kind.TOP, Uv.WALL, HALF, TOP_BOTTOM + TOP_CHAMFER, FELT_Y, +1);
+        wall(out, Kind.TOP, Uv.WALL, HALF, TOP_BOTTOM + TOP_CHAMFER, .747f, +1);
+        // 线脚向内收，嵌入铜条，外沿始终在 5×5 方块的渲染范围内。
+        float groove = HALF - .005f;
+        annulus(out, Kind.TOP, Uv.TRIM, HALF, .747f, groove, .751f, 1, 1, 0);
+        wall(out, Kind.WOOD_BASE, Uv.WALL, groove, .751f, .768f, +1);
+        wall(out, Kind.GOLD, Uv.BAND, groove, .768f, .778f, +1);
+        annulus(out, Kind.TOP, Uv.TRIM, groove, .778f, HALF, .783f, 1, -1, 0);
+        wall(out, Kind.TOP, Uv.WALL, HALF, .783f, FELT_Y, +1);
         // 下沿倒角（朝外下）
         annulus(out, Kind.TOP, Uv.TRIM, HALF, TOP_BOTTOM + TOP_CHAMFER,
                 HALF - TOP_CHAMFER, TOP_BOTTOM, 0, -1, 0);
@@ -229,24 +246,28 @@ public final class TableParts {
     // 凸边（扶手）
     // ================================================================
 
-    private static void rim(List<Face> out) {
-        // 内立面（贴着绒布）—— 法线朝桌心
-        wall(out, Kind.WOOD, Uv.WALL, RIM_IN, FELT_Y, 0.872f, -1);
-        // 内圆角 → 顶面 → 外圆角：三块斜带拼出一根有厚度的"扶手"
-        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN, 0.872f, RIM_IN + 0.014f, 0.886f, 0, 1, 0);
-        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN + 0.014f, 0.886f, RIM_IN + 0.044f, RIM_TOP, 0, 1, 0);
-        annulus(out, Kind.WOOD, Uv.TOP, HALF - 0.038f, RIM_TOP, RIM_IN + 0.044f, RIM_TOP, 0, 1, 0);
-        annulus(out, Kind.WOOD, Uv.TRIM, HALF - 0.008f, 0.884f, HALF - 0.038f, RIM_TOP,
+    private static void rim(List<Face> out, TableSize size) {
+        boolean compact = size == TableSize.STANDARD;
+        float crest = compact ? (1f - size.lift) / size.scale : RIM_TOP;
+        // 从手牌底边到站姿视点的斜率约 0.68。内沿缓升，避免将万字牌底部遮掉。
+        float lip = compact ? .854f : .872f;
+        float bevel = compact ? .862f : .886f;
+        float shoulder = compact ? .878f : RIM_TOP;
+        float inner = compact ? crest - .002f : crest;
+        wall(out, Kind.WOOD, Uv.WALL, RIM_IN, FELT_Y, lip, -1);
+        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN, lip, RIM_IN+.014f, bevel, 0,1,0);
+        annulus(out, Kind.WOOD, Uv.TRIM, RIM_IN+.014f, bevel, RIM_IN+.044f, shoulder, 0,1,0);
+        // 木料在铜嵌条处断开，两侧削出窄斜面。避免浮在顶面上的共面金线。
+        annulus(out, Kind.WOOD, Uv.TOP, HALF-.038f, crest, HALF-.141f, crest, 0,1,0);
+        annulus(out, Kind.WOOD_BASE, Uv.TRIM, HALF-.141f, crest, HALF-.146f, crest-.003f, 0,1,0);
+        annulus(out, Kind.GOLD, Uv.TRIM, HALF-.146f, crest-.003f, HALF-.156f, crest-.003f, 0,1,0);
+        annulus(out, Kind.WOOD, Uv.TRIM, HALF-.156f, crest-.003f, HALF-.161f, inner, 0,1,0);
+        annulus(out, Kind.WOOD, Uv.TOP, HALF-.161f, inner, RIM_IN+.044f, shoulder, 0,1,0);
+        annulus(out, Kind.WOOD, Uv.TRIM, HALF - 0.008f, crest - .006f, HALF - 0.038f, crest,
                 1, 1, 0);
-        annulus(out, Kind.WOOD, Uv.TRIM, HALF, 0.870f, HALF - 0.008f, 0.884f, 1, 1, 0);
+        annulus(out, Kind.WOOD, Uv.TRIM, HALF, 0.870f, HALF - 0.008f, crest - .006f, 1, 1, 0);
         // 外立面（和台面板的侧面接成一条 0.15 格高的墙）
         wall(out, Kind.WOOD, Uv.WALL, HALF, 0.870f, FELT_Y, +1);
-
-        // 扶手顶面嵌一道 1 cm 金线（比顶面高 2.5 mm，远大于深度缓冲精度，不会打架）
-        if (INLAY) {
-            annulus(out, Kind.GOLD, Uv.TRIM, HALF - 0.146f, RIM_TOP + 0.0025f,
-                    HALF - 0.156f, RIM_TOP + 0.0025f, 0, 1, 0);
-        }
     }
 
     // ================================================================
@@ -308,6 +329,10 @@ public final class TableParts {
         align(cap);
         out.add(cap);
 
+        // 腿肩承接牙板，足端与黄铜脚箍之间留一圈收口。
+        boxFaces(out, Kind.WOOD, cx-.15f,.495f,cz-.15f,cx+.15f,.599f,cz+.15f,true,true);
+        boxFaces(out, Kind.GOLD, cx-.145f,.479f,cz-.145f,cx+.145f,.495f,cz+.145f,false,true);
+        boxFaces(out, Kind.WOOD, cx-.122f,.058f,cz-.122f,cx+.122f,.079f,cz+.122f,true,false);
         foot(out, cx, cz);
     }
 
@@ -340,6 +365,30 @@ public final class TableParts {
         flatAt(out, Kind.GOLD, Uv.TOP, cx, cz, h - c, top, +1);
         // 底面
         flatAt(out, Kind.GOLD, Uv.TOP, cx, cz, h - c, 0f, -1);
+    }
+
+    /** 四侧使用相同的牙板、阶梯牙头和横撑上沿。沿桌边的局部坐标逐面旋转。 */
+    private static void joinery(List<Face> out) {
+        for (int face = 0; face < 4; face++) {
+            bar(out, face, Kind.WOOD, 0, 1.84f, .528f, .599f, LEG_AT, .083f);
+            bar(out, face, Kind.WOOD_BASE, 0, 1.82f, .511f, .529f, LEG_AT, .090f);
+            bar(out, face, Kind.WOOD, 0, 1.88f, RAIL_Y1, .175f, LEG_AT, .036f);
+            for (int sign : new int[]{-1, 1}) {
+                bar(out, face, Kind.WOOD, sign*1.671f,.160f,.448f,.512f,LEG_AT,.069f);
+                bar(out, face, Kind.WOOD_BASE, sign*1.795f,.073f,.365f,.449f,LEG_AT,.062f);
+                bar(out, face, Kind.GOLD, sign*1.78f,.021f,RAIL_Y0-.003f,.178f,LEG_AT,.054f);
+            }
+        }
+    }
+
+    private static void bar(List<Face> out, int face, Kind kind, float x, float half,
+                            float bottom, float top, float radius, float thickness) {
+        float z = face < 2 ? radius : -radius;
+        if ((face & 1) == 0) {
+            boxFaces(out, kind, x-half,bottom,z-thickness,x+half,top,z+thickness,true,true);
+        } else {
+            boxFaces(out, kind, z-thickness,bottom,x-half,z+thickness,top,x+half,true,true);
+        }
     }
 
     /** 底部横撑：连接四条腿，让"桌子下面"不再是一片空洞。 */

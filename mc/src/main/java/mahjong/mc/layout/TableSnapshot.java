@@ -50,7 +50,10 @@ public record TableSnapshot(
      * @param melds     副露，每组 3 张（碰/明杠实为 4）或 4 张（杠）；牌面公开
      * @param river     牌河，按打出顺序
      */
-    public record SeatState(int handCount, List<int[]> melds, int[] river) {
+    public record SeatState(int handCount, List<int[]> melds, int[] river, boolean hasDraw) {
+        public SeatState(int handCount, List<int[]> melds, int[] river) {
+            this(handCount, melds, river, handCount % 3 == 2);
+        }
 
         public static SeatState plain(int handCount) {
             return new SeatState(handCount, List.of(), new int[0]);

@@ -257,7 +257,7 @@ public final class TileArt {
     // 玉牌底
     // ================================================================
 
-    private static void jadePanel(BufferedImage img, int seed) {
+    static void jadePanel(BufferedImage img, int seed) {
         for (int y = 0; y < TH; y++) {
             for (int x = 0; x < TW; x++) {
                 double t = 0.10 + 0.62 * (0.60 * x / TW + 0.40 * y / TH);

@@ -9,6 +9,7 @@ import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.TableSnapshot;
+import mahjong.mc.layout.TableSize;
 
 /**
  * 动画的离线自检（C1）。
@@ -22,8 +23,19 @@ public final class AnimTest {
     private static int failed;
 
     public static void main(String[] args) {
+        var east = mahjong.core.Seat.EAST;
+        check(mahjong.mc.link.SnapshotLink.publicKind(GameEvent.draw(east, 9, 80)) == -1, "摸牌事件只展示动作");
+        check(mahjong.mc.link.SnapshotLink.publicKind(GameEvent.drawKong(east, 9, 79)) == -1, "杠补只展示动作");
+        check(mahjong.mc.link.SnapshotLink.publicKind(GameEvent.meld(GameEvent.Type.KONG_CONCEALED,
+                east, 9, null, 80)) == -1, "暗杠事件只展示动作");
+        check(mahjong.mc.link.SnapshotLink.publicKind(GameEvent.discard(east, 9, 80)) == 9, "牌河事件展示牌面");
         draw();
         discard();
+        tilePicking();
+        guestMotion();
+        clickedPair();
+        hands();
+        armMesh();
         pong();
         drawKong();
         armIk();
@@ -116,7 +128,15 @@ public final class AnimTest {
                 "t=末时位置等于终点");
 
         // 飞行中的牌要把静态布局里的终点那张扣掉，否则会重影
-        check(an.hidden(1001).size() == 1, "终点那张被静态层扣掉（防重影）");
+        check(an.hidden(1001).contains(m.target()), "飞牌终点从静态层扣掉");
+        check(an.hidden(1001).size() == 1 + an.slides(1001).size(), "所有理牌和飞牌的终点恰好隐藏一次");
+        check(!an.slides(1001).isEmpty() && an.slides(1200).isEmpty(), "理牌自动收拢后复位");
+        var drawFrame = sample(an, m.startMs() + m.durMs() - 1);
+        var catchHand = HandAction.automatic(0, ArmRig.Side.RIGHT, drawFrame);
+        check(catchHand != null && Math.abs(catchHand.tip().x() - m.tx()) < .09, "摸牌末段接到手牌带");
+        check(HandAction.automatic(1, ArmRig.Side.RIGHT, drawFrame) == null, "其他座位摸牌时不伸手");
+        check(an.impacts(end - 1).isEmpty() && an.impacts(end).equals(List.of(SoundCue.DRAW))
+                && an.impacts(end).isEmpty(), "落牌音效在到达时只触发一次");
 
         // 播完之后不再返回
         check(an.motions(end + 1).isEmpty(), "播完就不再有动画");
@@ -154,6 +174,220 @@ public final class AnimTest {
         check(m.kind() == 5, "牌面是打出去的那张（5）");
     }
 
+    private record SkinVertex(ArmRig.Point p, ArmRig.Point n, float u, float v) {}
+    private record Edge(ArmRig.Point a, ArmRig.Point b) {}
+
+    /** 实际提交给渲染器的四边形必须首尾闭合、朝向一致，皮肤跨肘时不能换行错位。 */
+    private static void armMesh() {
+        for (int seat = 0; seat < 4; seat++) {
+            for (var side : ArmRig.Side.values()) {
+                for (boolean slim : new boolean[]{false, true}) {
+                    boolean closed = true, facing = true, uv = true, sleeveOutside = true;
+                    HandPose rest = HandPose.tucked(seat, side);
+                    HandPose reach = new HandPose(HandPose.local(seat, .92 * side.sign(), 1.12, 1.94),
+                            .55 * side.sign());
+                    for (int step = 0; step <= 20; step++) {
+                        var pose = rest.mix(reach, step / 20.0);
+                        var mesh = new ArmMesh(seat, side, pose, slim);
+                        List<SkinVertex> base = new ArrayList<>();
+                        for (boolean sleeve : new boolean[]{false, true}) {
+                            List<SkinVertex> vertices = sleeve ? new ArrayList<>() : base;
+                            mesh.emit(sleeve, (p, n, u, v) -> vertices.add(new SkinVertex(p, n, u, v)));
+                            var edges = new java.util.HashSet<Edge>();
+                            int quads = vertices.size() / 4;
+                            int strips = (quads - 2) / 4;
+                            closed &= strips >= 4 && strips * 4 + 2 == quads;
+                            int u = side == ArmRig.Side.LEFT ? (sleeve ? 48 : 32) : 40;
+                            int v = side == ArmRig.Side.LEFT ? 48 : (sleeve ? 32 : 16);
+                            for (int i = 0; i < vertices.size(); i += 4) {
+                                for (int j = 0; j < 4; j++) {
+                                    var a = vertices.get(i + j);
+                                    var b = vertices.get(i + (j + 1) % 4);
+                                    var c = vertices.get(i + (j + 2) % 4);
+                                    closed &= edges.add(new Edge(a.p, b.p));
+                                    var x = b.p.minus(a.p);
+                                    var y = c.p.minus(a.p);
+                                    var n = b.n;
+                                    double area = n.x() * (x.y()*y.z() - x.z()*y.y())
+                                            + n.y() * (x.z()*y.x() - x.x()*y.z())
+                                            + n.z() * (x.x()*y.y() - x.y()*y.x());
+                                    facing &= area > 1e-8 && Math.abs(n.length() - 1) < 1e-8;
+                                    uv &= a.u >= u && a.u <= u + (slim ? 14 : 16) && a.v >= v && a.v <= v + 16;
+                                    if (sleeve) {
+                                        var delta = a.p.minus(base.get(i + j).p);
+                                        sleeveOutside &= delta.x()*a.n.x() + delta.y()*a.n.y() + delta.z()*a.n.z() > .009;
+                                    }
+                                }
+                                if (i / 4 >= strips * 4) continue;
+                                int row = (i / 4) % strips;
+                                var start = vertices.get(i);
+                                var end = vertices.get(i + 1);
+                                uv &= end.v > start.v;
+                                if (row == 0) uv &= start.v == v + 4;
+                                else uv &= start.equals(vertices.get(i - 3)) && vertices.get(i + 3).equals(vertices.get(i - 2));
+                                if (row == strips / 2) uv &= start.v == v + 10;
+                                if (row == strips - 1) uv &= end.v == v + 16;
+                            }
+                            for (var edge : edges) closed &= edges.contains(new Edge(edge.b, edge.a));
+                        }
+                    }
+                    String name = seat + "/" + side + (slim ? "/slim" : "/wide");
+                    check(closed, "网格边成对闭合 " + name);
+                    check(facing, "收手到伸手各面无翻折 " + name);
+                    check(uv, "皮肤与袖层沿肘部连续 " + name);
+                    check(sleeveOutside, "袖层在皮肤外侧 " + name);
+                }
+            }
+        }
+    }
+
+    private static void hands() {
+        var left = ArmRig.Side.LEFT;
+        var right = ArmRig.Side.RIGHT;
+        check(HandPose.choose(0, 14, right, null) == left, "左端用左手");
+        check(HandPose.choose(13, 14, left, null) == right, "右端用右手");
+        check(HandPose.choose(6, 14, left, null) == left && HandPose.choose(7, 14, right, null) == right,
+                "中间优先惯用手");
+        check(HandPose.choose(7, 14, right, left) == left && HandPose.choose(6, 14, left, right) == right,
+                "跨过中线时不来回换手");
+        for (int seat = 0; seat < 4; seat++) {
+            for (var side : ArmRig.Side.values()) {
+                for (double r : new double[]{1.84, 2.28, 2.85}) {
+                    var point = HandPose.local(seat, .82 * side.sign(), 1.09, r);
+                    var bones = new HandPose(point, .15).solve(seat, side);
+                    check(near(ArmRig.alongOf(seat, point), .82 * side.sign())
+                                    && near(bones.shoulder().distance(bones.elbow()), .55)
+                                    && near(bones.elbow().distance(bones.wrist()), .55)
+                                    && point.equals(bones.wrist()), "双骨定位 " + seat + "/" + side + "/" + r);
+                }
+            }
+        }
+    }
+
+    private static Frame sample(Animator animator, long now) {
+        return new Frame(now, animator.motions(now), animator.slides(now), animator.pushes(now),
+                animator.pending(now), animator.hidden(now));
+    }
+
+    private static void both(Animator animator, long now, String label) {
+        var frame = sample(animator, now);
+        var left = HandAction.automatic(0, ArmRig.Side.LEFT, frame);
+        var right = HandAction.automatic(0, ArmRig.Side.RIGHT, frame);
+        check(left != null && right != null && ArmRig.alongOf(0, left.tip()) > ArmRig.alongOf(0, right.tip()),
+                label + " 双手朝向与间距");
+        check(HandAction.automatic(2, ArmRig.Side.RIGHT, frame) == null, label + " 对家动作不接管本机");
+    }
+
+    private static void guestMotion() {
+        for (int seat=0; seat<4; seat++) {
+            check(Math.abs(SeatMotion.heading(seat, (seat+2)%4, -1)) < .001, "正视对家 " + seat);
+            check(near(SeatMotion.heading(seat, (seat+1)%4, -1), -45)
+                    && near(SeatMotion.heading(seat,(seat+3)%4,-1),45), "邻座视角 " + seat);
+            check(SeatMotion.heading(seat,seat,0) * SeatMotion.heading(seat,seat,5) < 0,
+                    "第一排左右落点 " + seat);
+        }
+        int social = 0;
+        for (var cue : SeatMotion.Cue.values()) {
+            if (cue.social()) social++;
+            for (boolean maid : new boolean[]{true,false}) {
+                var rest = SeatMotion.sample(SeatMotion.Cue.REST,maid,0,10,0,0);
+                check(rest.equals(SeatMotion.sample(cue,maid,0,10,45,20))
+                        && rest.equals(SeatMotion.sample(cue,maid,cue.duration,10,45,20)),
+                        "动作首尾归位 " + cue + "/" + maid);
+                boolean range = true;
+                for (double age=0; age<=cue.duration; age+=.25) {
+                    var p = SeatMotion.sample(cue,maid,age,10+age,45,20);
+                    var a = SeatMotion.arms(cue,age);
+                    range &= Math.abs(p.yaw())<=61 && Math.abs(p.pitch())<=30
+                            && Math.abs(p.lean())<=11 && Math.abs(p.tilt())<=8
+                            && p.lift()>=0 && p.lift()<=.15 && a.weight()>=0 && a.weight()<=1;
+                }
+                check(range,"姿态边界 " + cue + "/" + maid);
+            }
+            check(SeatMotion.arms(cue,cue.duration).weight()==0, "手臂复位 " + cue);
+        }
+        check(social==4, "只开放四种短语");
+        check(SeatMotion.sample(SeatMotion.Cue.WIN,true,10,10,0,0).lift()>.1, "女仆赢牌小跳");
+        check(SeatMotion.arms(SeatMotion.Cue.PONG,9).folded() < -20, "村民碰牌抬臂");
+        check(SeatMotion.arms(SeatMotion.Cue.GREET,12).wave() < -25, "女仆挥手向外避开面部");
+    }
+
+    private static void tilePicking() {
+        TilePose origin = new TilePose(0, 0, 0, 0, 0);
+        var straight = new TileRay(0, 0, 1, 0, 0, -1);
+        check(near(straight.hit(origin), 1 - TableGeom.TILE_T / 2), "正面命中牌面");
+        check(straight.hit(origin) < straight.hit(new TilePose(0, 0, -.2, 0, 0)), "重叠牌选择前一张");
+        check(Double.isInfinite(new TileRay(0, 0, 1, 0, 0, 1).hit(origin)), "忽略背后的牌");
+        check(Double.isInfinite(new TileRay(0, 0, 1, 1, 0, 0).hit(origin)), "平行射线在牌外");
+        check(Double.isInfinite(new TileRay(TableGeom.TILE_W/2-.001, TableGeom.TILE_H/2-.001,
+                1, 0, 0, -1).hit(origin)), "倒角外不命中");
+        for (int seat = 0; seat < 4; seat++) {
+            var seats = TableSnapshot.initial(seat).seats();
+            var snapshot = new TableSnapshot(seats, 83, seat, withPair(hand(14), 5));
+            var row = Layout.layout(snapshot).stream()
+                    .filter(t -> t.zone() == PlacedTile.Zone.HAND && t.revealed()).toList();
+            check(row.size() == 14, "本家可见手牌 " + seat);
+            var a = row.get(0);
+            var b = row.get(1);
+            var axis = ArmRig.inward(seat);
+            var gap = new TileRay((a.cx()+b.cx())/2-axis[0], a.cy(), (a.cz()+b.cz())/2-axis[1],
+                    axis[0], 0, axis[1]);
+            check(row.stream().noneMatch(t -> Double.isFinite(gap.hit(HandPose.raised(t, 0)))),
+                    "摸牌间隙不能出牌 " + seat);
+            for (var size : TableSize.values()) {
+                var eye = size.seat(seat);
+                double x = eye[0]/size.scale, y = (TableGeom.EYE_Y-size.top)/size.scale, z = eye[1]/size.scale;
+                for (int i = 0; i < row.size(); i++) {
+                    for (int lift = 0; lift <= 1; lift++) {
+                        var p = HandPose.raised(row.get(i), lift);
+                        var ray = new TileRay(x, y, z, p.x()-x, p.y()-y, p.z()-z);
+                        double hit = ray.hit(p);
+                        boolean first = hit > 0 && hit < 1;
+                        for (int j = 0; j < row.size(); j++) {
+                            if (i != j && ray.hit(HandPose.raised(row.get(j), 0)) <= hit) first = false;
+                        }
+                        check(first, "本家点牌 " + size + "/" + seat + "/" + i + "/" + lift);
+                    }
+                }
+            }
+        }
+    }
+
+    private static void clickedPair() {
+        int[] kinds = withPair(hand(14), 5);
+        var before = Layout.layout(snap(14, 83, kinds));
+        TableSnapshot next = snap(13, 82, without(kinds, 5));
+        next.seats()[0] = new TableSnapshot.SeatState(13, List.of(), new int[]{5});
+        next.seats()[1] = TableSnapshot.SeatState.plain(14);
+        var selected = before.stream().filter(t -> t.kind() == 5).reduce((a,b) -> b).orElseThrow();
+        Animator animator = new Animator();
+        animator.update(before, 1, new int[0], 0);
+        animator.grab(selected, 50, 1);
+        animator.update(Layout.layout(next), 3, concat(packed(GameEvent.Type.DISCARD, 0, 5),
+                packed(GameEvent.Type.DRAW, 1, -1)), 80);
+        var m = animator.release();
+        var up = HandPose.raised(selected, 1);
+        check(near(up.y(), selected.cy() + .031) && near(up.pitch(), Math.toRadians(5)), "悬停抬牌与倾角");
+        check(m != null && up.equals(m.at(m.startMs())), "悬停与抓牌姿态连续");
+        var side = ArmRig.Side.LEFT;
+        var grab = new HandAction.Grab(selected, side, 50, HandPose.tucked(0, side), 1);
+        check(grab.sample(0, null, 1600) == null, "未确认时能超时收手");
+        check(grab.sample(0, null, m.startMs()).equals(grab.sample(0, m, m.startMs())), "服务器确认时手腕连续");
+        check(m.durMs() <= AnimTuning.MAX_MS, "手臂收回不延长飞牌时间");
+        long pull = m.startMs() + 50;
+        check(m.x(pull) > m.fx() && m.y(pull) > up.y(), "出牌先上提并向玩家回带");
+        check(near(grab.sample(0, m, pull).tip().x(), m.x(pull) + .065), "回带期间手跟随牌");
+        check(grab.sample(0, m, 690) == null, "常规出牌 640ms 内收手");
+        check(m != null && selected.equals(m.source()), "同牌种按实际点击位置飞出");
+        check(m != null && m.startMs() == 50 + AnimTuning.THROW_GRAB_MS, "提前收到确认也等到抓取再离手");
+        check(animator.motions(90).get(1).target().face() == Layout.outward(1), "连发事件只匹配对应座位");
+        var card = new ArmRig.Point(m.fx(), m.fy() + TableGeom.TABLE_TOP_Y, m.fz());
+        var tip = ArmThrow.follow(0, card, m, m.startMs() + 50).target();
+        check(near(tip.x(), m.x(m.startMs() + 50)) && near(tip.y(), TableGeom.TABLE_TOP_Y + m.y(m.startMs() + 50)),
+                "指尖和牌共用轨迹");
+        check(ArmThrow.follow(0, card, m, m.startMs() + ArmThrow.heldMs(m) + AnimTuning.THROW_RETURN_MS).phase() == ArmThrow.Phase.DONE, "出牌后手回位");
+    }
+
     /** 碰：手里两张 + 别人牌河一张 → 副露带三张。 */
     private static void pong() {
         System.out.println("[A3] 碰");
@@ -180,6 +414,7 @@ public final class AnimTest {
 
         List<Motion> ms = an.motions(501);
         check(ms.size() == 3, "碰 = 三条动画（实际 " + ms.size() + "）");
+        both(an, 645, "碰");
         int meldEnds = 0;
         for (Motion m : ms) {
             for (PlacedTile t : Layout.layout(after)) {
@@ -444,6 +679,7 @@ public final class AnimTest {
         an.update(b, 6, packed(GameEvent.Type.WIN, 0, 13), 1000);
 
         List<PushMotion> ps = an.pushes(1000);
+        both(an, 1350, "推倒");
         check(ps.size() == 14, "赢家 14 张都进推倒（实际 " + ps.size() + "）");
         if (ps.size() != 14) {
             return;
@@ -468,6 +704,16 @@ public final class AnimTest {
                         && Math.abs(ps.get(0).tw() + ps.get(0).td()
                         - (TableGeom.TILE_W + TableGeom.TILE_H)) < 1e-9,
                 "终点尺寸是平牌（厚×高）");
+        PushMotion first = ps.get(0);
+        TilePose middle = first.at(1000 + first.durMs() / 2);
+        check(middle.pitch() < 0 && middle.pitch() > -Math.PI / 2, "推倒经过真实倾角");
+        check(near(first.at(1000).x(), first.fx()) && near(first.at(1220).x(), first.tx())
+                && near(first.at(1220).y(), first.ty()), "旋转两端与布局完全衔接");
+        for (int seat = 0; seat < 4; seat++) {
+            double up = TilePose.yaw(PlacedTile.Face.UP, (seat + 2) & 3);
+            check(near(Math.sin(up), Math.sin(TilePose.yaw(Layout.outward(seat), 0))) &&
+                    near(Math.cos(up), Math.cos(TilePose.yaw(Layout.outward(seat), 0))), "四家翻转朝向 " + seat);
+        }
         check(ps.get(13).kind() == 13, "和牌张（13）最后倒");
         check(an.hidden(1000).size() == 14, "14 张平牌终点都从静态层扣掉");
         check(an.pending(1000).size() == 13, "第一张开始后，还有 13 张立牌要补");

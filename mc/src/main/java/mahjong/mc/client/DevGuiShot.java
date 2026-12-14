@@ -47,7 +47,7 @@ import mahjong.mc.server.TableStore;
  * <pre>
  *   gui-1-hud        坐下、没有界面时的手牌 HUD
  *   gui-2-input      轮到你时自动弹出的选牌层
- *   gui-3-detail     M 详情
+ *   gui-3-detail     牌桌详情
  *   gui-4-map        N 平面图
  *   gui-5-seat       J 座位面板
  * </pre>

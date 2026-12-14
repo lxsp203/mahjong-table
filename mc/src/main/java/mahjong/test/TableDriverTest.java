@@ -281,6 +281,11 @@ public final class TableDriverTest {
         eq(1, r.driver.queuePosition(B), "B 排第 1 位");
         eq(2, r.driver.queuePosition(C), "C 排第 2 位");
         eq(100, r.players.wallet(B), "排队期间钱还在自己兜里");
+        r.players.join(D, "丁", 77);
+        r.driver.sit(Seat.NORTH, D, r.now);
+        r.players.elsewhere.add(D);
+        r.driver.queue(E);
+        check(r.driver.cancelQueue(E) && r.driver.queuePosition(E) == 0, "换桌撤回排队");
 
         check(r.runUntil(() -> r.table.phase() == Table.Phase.SETTLING, 5000), "这一局打完");
         r.advance(1);                              // 局间第一拍就 drainQueue
@@ -290,6 +295,9 @@ public final class TableDriverTest {
         eq(100, r.driver.escrow(B), "B 的托管额 100");
         eq(0, r.driver.queuePosition(B), "B 已经不在队列里");
         eq(3, r.count(TableDriver.Event.Seated.class), "三个人各一条入座事件");
+        eq(77, r.players.wallet(D), "其他桌已入座，不能再托管");
+        eq(0, r.driver.queuePosition(D), "排队转正前再检查跨桌状态");
+        check(!r.driver.isSeated(D), "跨桌不会重复分配座位");
     }
 
     // ==================================================================
@@ -683,6 +691,10 @@ public final class TableDriverTest {
 
     /** 假世界：谁在线、叫什么、兜里多少钻。 */
     private static final class FakePlayers implements TableDriver.Players {
+        final Set<UUID> elsewhere = new HashSet<>();
+
+        public boolean available(UUID id) { return !elsewhere.contains(id); }
+
 
         private final Map<UUID, Integer> wallets = new HashMap<>();
         private final Map<UUID, Integer> ids = new HashMap<>();

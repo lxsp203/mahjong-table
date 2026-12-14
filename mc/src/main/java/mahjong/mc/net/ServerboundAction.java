@@ -30,11 +30,18 @@ public final class ServerboundAction {
 
     public final BlockPos table;
     public final int intent;
+    private final long session;
+    private final int hand;
+    private final int action;
     /** 只有 {@link #INTENT_GAME} 有；confirm / leave 为 null。 */
     public final GameState.ActionType type;
     public final int kind;
 
-    public ServerboundAction(BlockPos table, int intent, GameState.ActionType type, int kind) {
+    private ServerboundAction(BlockPos table, int intent, GameState.ActionType type, int kind,
+                              long session, int hand, int action) {
+        this.session = session;
+        this.hand = hand;
+        this.action = action;
         this.table = table;
         this.intent = intent;
         this.type = type;
@@ -43,7 +50,11 @@ public final class ServerboundAction {
 
     /** 客户端入口。 */
     public static void send(BlockPos table, int intent, GameState.ActionType type, int kind) {
-        ModNetwork.CHANNEL.sendToServer(new ServerboundAction(table, intent, type, kind));
+        var state = ClientSeatStates.get(table);
+        if (state == null && intent != INTENT_SIT) return;
+        ModNetwork.CHANNEL.sendToServer(new ServerboundAction(table, intent, type, kind,
+                state == null ? 0 : state.session, state == null ? 0 : state.handNumber,
+                state == null ? 0 : state.action));
     }
 
     public static void encode(ServerboundAction m, FriendlyByteBuf buf) {
@@ -51,6 +62,9 @@ public final class ServerboundAction {
         buf.writeVarInt(m.intent);
         buf.writeVarInt(m.type == null ? 0 : m.type.ordinal() + 1);
         buf.writeVarInt(m.kind);
+        buf.writeLong(m.session);
+        buf.writeVarInt(m.hand);
+        buf.writeVarInt(m.action);
     }
 
     public static ServerboundAction decode(FriendlyByteBuf buf) {
@@ -61,7 +75,7 @@ public final class ServerboundAction {
         GameState.ActionType type = typeOrdinal == 0 ? null
                 : types[Math.floorMod(typeOrdinal - 1, types.length)];
         int kind = buf.readVarInt();
-        return new ServerboundAction(table, intent, type, kind);
+        return new ServerboundAction(table, intent, type, kind, buf.readLong(), buf.readVarInt(), buf.readVarInt());
     }
 
     public static void handle(ServerboundAction m, Supplier<NetworkEvent.Context> ctx) {
@@ -89,8 +103,8 @@ public final class ServerboundAction {
             return;
         }
         BlockPos master = TableBlock.masterPos(msg.table, state);
-        double dx = player.getX() - (master.getX() + 2.5);
-        double dz = player.getZ() - (master.getZ() + 2.5);
+        double dx = player.getX() - (master.getX() + TableBlock.size(state).half);
+        double dz = player.getZ() - (master.getZ() + TableBlock.size(state).half);
         if (dx * dx + dz * dz > 64.0) {
             return;                          // 8 格之外：不是"站在桌边入座"
         }
@@ -106,6 +120,8 @@ public final class ServerboundAction {
         if (seated == null || !seated.pos().equals(msg.table)) {
             return;
         }
+        var driver = ServerTables.driver(seated);
+        if (driver == null || driver.table().session != msg.session) return;
         if (msg.intent == INTENT_LEAVE) {
             // 离桌不看维度：人传送到别的维度之后，也该能把自己那张桌子退掉
             ServerTables.leaveByCommand(player);
@@ -116,14 +132,14 @@ public final class ServerboundAction {
             return;                          // 跨维度不能直接动牌
         }
         Table table = ServerTables.table(level, seated.pos());
-        if (table == null || table.seatOf(player.getUUID()) == null) {
+        if (table == null || table.handNumber() != msg.hand || table.seatOf(player.getUUID()) == null) {
             return;
         }
         if (msg.intent == INTENT_CONFIRM) {
             table.confirm(player.getUUID());
             return;
         }
-        if (msg.type == null) {
+        if (msg.type == null || table.game() == null || table.game().actions().size() != msg.action) {
             return;
         }
         ServerTables.act(player, msg.type, msg.kind);

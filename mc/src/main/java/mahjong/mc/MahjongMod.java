@@ -35,6 +35,7 @@ public final class MahjongMod {
         ModBlocks.BLOCK_ENTITIES.register(modBus);
         ModItems.ITEMS.register(modBus);
         ModMenus.MENUS.register(modBus);
+        mahjong.mc.registry.ModSounds.EVENTS.register(modBus);
         ModCreativeTabs.TABS.register(modBus);
 
         modBus.addListener(this::commonSetup);

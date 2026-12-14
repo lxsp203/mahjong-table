@@ -40,7 +40,7 @@ public final class TableStore extends SavedData {
         BlockPos key = master.immutable();
         Table t = tables.get(key);
         if (t == null) {
-            t = new Table(seedFor(key));
+            t = new Table(java.util.concurrent.ThreadLocalRandom.current().nextLong());
             tables.put(key, t);
             setDirty();
         }
@@ -87,8 +87,4 @@ public final class TableStore extends SavedData {
         return store;
     }
 
-    /** 同一张桌子每次重建都拿到同一副牌墙（但 E1 之前重启会重新开局，所以只是"稳定"。 */
-    private static long seedFor(BlockPos p) {
-        return p.asLong() * 0x9E3779B97F4A7C15L;
-    }
 }

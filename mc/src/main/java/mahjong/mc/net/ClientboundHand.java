@@ -1,6 +1,5 @@
 package mahjong.mc.net;
 
-import java.util.List;
 import java.util.function.Supplier;
 
 import net.minecraft.core.BlockPos;
@@ -28,17 +27,29 @@ public final class ClientboundHand {
     /** 自己的副露（暗杠对自己也看得见）。 */
     public final int[][] melds;
 
-    public ClientboundHand(BlockPos table, int seat, int[] kinds, List<int[]> melds) {
-        this.table = table;
-        this.seat = seat;
-        this.kinds = kinds;
-        this.melds = new int[melds.size()][];
-        for (int i = 0; i < melds.size(); i++) {
-            this.melds[i] = melds.get(i);
-        }
+    public final long session;
+    public final int handNumber;
+    public final long seq;
+    public final boolean hasDraw;
+
+    public static ClientboundHand forSeat(BlockPos pos, mahjong.game.Table table, mahjong.core.Seat seat) {
+        var g = table.game();
+        int drawn = g.drawnFor(seat);
+        return new ClientboundHand(pos, table.session, table.handNumber(), table.animSeq(), drawn >= 0,
+                seat.index(), mahjong.mc.link.SnapshotLink.handForDisplay(g.hand(seat), drawn),
+                mahjong.mc.link.SnapshotLink.melds(g.hand(seat), true).toArray(int[][]::new));
     }
 
-    private ClientboundHand(BlockPos table, int seat, int[] kinds, int[][] melds) {
+    public static ClientboundHand clear(BlockPos pos) {
+        return new ClientboundHand(pos, 0, 0, 0, false, -1, new int[0], new int[0][]);
+    }
+
+    private ClientboundHand(BlockPos table, long session, int handNumber, long seq, boolean hasDraw,
+                            int seat, int[] kinds, int[][] melds) {
+        this.session = session;
+        this.handNumber = handNumber;
+        this.seq = seq;
+        this.hasDraw = hasDraw;
         this.table = table;
         this.seat = seat;
         this.kinds = kinds;
@@ -47,6 +58,10 @@ public final class ClientboundHand {
 
     public static void encode(ClientboundHand m, FriendlyByteBuf buf) {
         buf.writeBlockPos(m.table);
+        buf.writeLong(m.session);
+        buf.writeVarInt(m.handNumber);
+        buf.writeVarLong(m.seq);
+        buf.writeBoolean(m.hasDraw);
         buf.writeVarInt(m.seat);
         buf.writeVarInt(m.kinds.length);
         for (int k : m.kinds) {
@@ -63,6 +78,10 @@ public final class ClientboundHand {
 
     public static ClientboundHand decode(FriendlyByteBuf buf) {
         BlockPos pos = buf.readBlockPos();
+        long session = buf.readLong();
+        int hand = buf.readVarInt();
+        long seq = buf.readVarLong();
+        boolean drawn = buf.readBoolean();
         int seat = buf.readVarInt();
         int[] kinds = new int[buf.readVarInt()];
         for (int i = 0; i < kinds.length; i++) {
@@ -75,7 +94,7 @@ public final class ClientboundHand {
                 melds[i][j] = buf.readVarInt();
             }
         }
-        return new ClientboundHand(pos, seat, kinds, melds);
+        return new ClientboundHand(pos, session, hand, seq, drawn, seat, kinds, melds);
     }
 
     public static void handle(ClientboundHand m, Supplier<NetworkEvent.Context> ctx) {

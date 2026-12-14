@@ -187,7 +187,7 @@ public final class Layout {
         // 以前 3D 是「摸牌位在最左」，和 HUD「摸牌位在最右」正好镜像 ——
         // P2.3 悬停按序号找牌时会左右反，且指到的是另一张牌。
         int handCount = st.handCount();
-        boolean holdingDrawn = handCount % 3 == 2;
+        boolean holdingDrawn = st.hasDraw();
         boolean gapNext = false;
         for (int i = handCount - 1; i >= 0; i--) {
             boolean drawn = holdingDrawn && i == handCount - 1;

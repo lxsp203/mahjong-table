@@ -166,9 +166,10 @@ public final class DevWorldShot {
         if (master == null || mc.player == null) {
             return;
         }
-        double cx = master.getX() + 2.5;
-        double cy = master.getY() + 0.85;
-        double cz = master.getZ() + 2.5;
+        var size = mahjong.mc.block.TableBlock.sizeAt(mc.level, master);
+        double cx = master.getX() + size.half;
+        double cy = master.getY() + size.top;
+        double cz = master.getZ() + size.half;
         double dx = cx - mc.player.getX();
         double dy = cy - (mc.player.getY() + mc.player.getEyeHeight());
         double dz = cz - mc.player.getZ();

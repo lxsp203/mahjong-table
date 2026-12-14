@@ -1,0 +1,41 @@
+{
+  "table.draw": {
+    "sounds": [
+      "mahjong:table/draw1",
+      "mahjong:table/draw2"
+    ]
+  },
+  "table.discard": {
+    "sounds": [
+      "mahjong:table/discard1",
+      "mahjong:table/discard2"
+    ]
+  },
+  "table.pong": {
+    "sounds": [
+      "mahjong:table/pong1",
+      "mahjong:table/pong2"
+    ]
+  },
+  "table.kong": {
+    "sounds": [
+      "mahjong:table/kong1",
+      "mahjong:table/kong2"
+    ]
+  },
+  "table.win": {
+    "sounds": [
+      "mahjong:table/win1"
+    ]
+  },
+  "table.draw_game": {
+    "sounds": [
+      "mahjong:table/draw_game1"
+    ]
+  },
+  "table.dice": {
+    "sounds": [
+      "mahjong:table/dice1"
+    ]
+  }
+}

@@ -3,6 +3,7 @@ package mahjong.mc.net;
 import net.minecraft.resources.ResourceLocation;
 
 import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.NetworkDirection;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 import mahjong.mc.MahjongMod;
@@ -17,12 +18,12 @@ import mahjong.mc.MahjongMod;
  * <p>公开视图不走这里（它挂在方块实体的 update tag 上，原版帮你发），
  * 所以通道上只有必须"按人下发 / 按人上行"的东西。</p>
  *
- * <p><b>协议版本 6</b>（E）：新增 {@link ClientboundNotice}（toast / banner）。
- * 5 → 6 不兼容 —— 客户端和服务端的包表必须一致，版本不同直接拒绝连接。</p>
+ * <p><b>协议版本 12</b>：桌边互动、座位和预置短语。
+ * 与早期版本不兼容 —— 客户端和服务端的包表必须一致，版本不同直接拒绝连接。</p>
  */
 public final class ModNetwork {
 
-    private static final String VERSION = "7";
+    private static final String VERSION = "12";
 
     public static final SimpleChannel CHANNEL = NetworkRegistry.ChannelBuilder
             .named(new ResourceLocation(MahjongMod.MODID, "main"))
@@ -69,11 +70,26 @@ public final class ModNetwork {
                 .decoder(ClientboundNotice::decode)
                 .consumerMainThread(ClientboundNotice::handle)
                 .add();
-        // 女仆 / 村民的头顶气泡：只在真人出牌时发，不是聊天栏。
-        CHANNEL.messageBuilder(ClientboundMobBubble.class, id++)
+        // 女仆和村民的动作、气泡及玩家互动。
+        CHANNEL.messageBuilder(ClientboundMobBubble.class, id++, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ClientboundMobBubble::encode)
                 .decoder(ClientboundMobBubble::decode)
                 .consumerMainThread(ClientboundMobBubble::handle)
+                .add();
+        CHANNEL.messageBuilder(ClientboundMobBubble.Request.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(ClientboundMobBubble.Request::encode)
+                .decoder(ClientboundMobBubble.Request::decode)
+                .consumerMainThread(ClientboundMobBubble.Request::handle)
+                .add();
+        CHANNEL.messageBuilder(TableStyleMessages.Open.class, id++, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(TableStyleMessages.Open::encode)
+                .decoder(TableStyleMessages.Open::decode)
+                .consumerMainThread(TableStyleMessages.Open::handle)
+                .add();
+        CHANNEL.messageBuilder(TableStyleMessages.Save.class, id++, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(TableStyleMessages.Save::encode)
+                .decoder(TableStyleMessages.Save::decode)
+                .consumerMainThread(TableStyleMessages.Save::handle)
                 .add();
     }
 }

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>方寸之间 · 牌桌选型</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f1e7;color:#282d28;font:15px/1.65 "Microsoft YaHei",sans-serif}main{max-width:1170px;padding:25px 4%;margin:auto}
+header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid #c8bdab;padding-bottom:14px}header span,small{color:#706552;letter-spacing:.1em;font-size:12px}b,h1,h2{font-family:"Songti SC",SimSun,serif}h1,h2{margin:0}h1{font-size:25px}h2{font-size:28px;letter-spacing:.1em}
+article{display:grid;grid-template-columns:1.6fr 1fr;gap:4%;align-items:center;margin-top:18px}figure{margin:0}svg{display:block;width:100%}button{font:inherit;background:none;color:inherit;cursor:pointer;border:1px solid #c6bead;border-radius:5px;padding:7px 12px}
+button[aria-pressed=true]{color:#fff;background:#214d42;border-color:#214d42}button:hover{border-color:#214d42}button:focus-visible{outline:3px solid #be694c}
+nav{display:flex;gap:6px;margin:8px 0 14px}nav button{flex:1;padding:7px 3px}#styles button{display:flex;align-items:center;justify-content:center;gap:6px;font-size:14px}i{width:14px;height:14px;border-radius:50%;box-shadow:0 0 0 1px #d2b278}
+p{margin:6px 0 13px;color:#53574c;font-size:14px}.stats{display:flex;gap:7%;padding:8px 0 12px;border-bottom:1px solid #d3cabb}.stats span{display:block;font-size:21px;font-family:Georgia,serif}
+figcaption,footer{font-size:12px;color:#726a5c}footer{margin-top:17px;padding-top:10px;border-top:1px solid #c8bdab}a{color:#30594e}
+@media(max-width:780px){article{display:block}main{padding:14px}aside{margin-top:12px}header span{letter-spacing:0}h1{font-size:20px}}
+</style><main><header><h1>方寸之间　<small>牌桌选型</small></h1><span>FORGE　1.20.1　/　v0.8.1 提案</span></header>
+<article><figure><svg viewBox="0 0 600 600" id="top" role="img" aria-label="以方块为标尺的牌桌俯视图"></svg>
+<figcaption class="line"><span>每格代表一个方块 · 虚线框为旧版 5 × 5 占地</span><button onclick="full=!full;draw()" id="toggle"></button></figcaption></figure>
+<aside><small>壹　/　桌面纹样</small><nav id="styles"></nav><h2 id="title"></h2><p id="note"></p>
+<small>贰　/　方桌边长</small><nav id="sizes"></nav>
+<div class="stats"><div><small>占地格数</small><span id="area"></span></div><div><small>桌布高度</small><span id="high"></span></div><div><small>单牌宽度</small><span id="width"></span></div></div>
+<p id="advice"></p><small>叁　/　侧立面与原桌轮廓</small>
+<svg id="side" viewBox="0 0 400 110" role="img" aria-label="侧立面比例对比"></svg>
+</aside></article><footer>概念示意图，按比例展示轮廓和布局，牌局仅作摆放参考。三档均展示新纹样，旧版实机参考可查看 <a href="v080-table.png">桌体</a> 和 <a href="v080-blue.png">第一人称</a>。</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const styles=[
+['松烟青','松烟青 · 如意云头','深松绿绒面，红酸枝色桌框。四角各藏一朵如意云，内侧用细回纹收边。风位用仿旧黄铜包边，牌河保留大片素面。','#164f42','#572a20','#d7b574','#8c4c31'],
+['雨过天青','雨过天青 · 冰裂梅枝','蓝灰绒面配乌木框，角隅取折枝梅，窗棂冰裂纹只在角花后若隐若现。风位用青瓷白，留出读牌的明暗差。','#234656','#252328','#c7ddd3','#534a47'],
+['绛云红','绛云红 · 海水江崖','枣红绒面，胡桃木框。海水纹压住四角，远山收在内侧。以哑金线勾山脊，避免金色铺满桌面。','#692831','#49251b','#e3bb77','#855539']];
+let size=4,style=0,full=true;
+const repeat=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('');
+const four=fn=>repeat(4,i=>'<g transform="rotate('+90*i+')">'+fn(i)+'</g>');
+function blossom(x,y){return `<g transform="translate(${x} ${y})" fill="currentColor">${repeat(5,i=>'<ellipse rx="3.5" ry="4.7" cy="-5" transform="rotate('+i*72+')"/>')}<circle r="2.5" fill="#af785c"/></g>`}
+function corner(){
+return [
+`<path d="M-208 -129V-193H-194V-207H-128 M-201 -130V-185H-181V-200H-130 M-214 -213h13v13h-13z"/>
+<path d="M-188 -177c11 2 12 14 22 13-2-13 16-18 20-7 3 8-7 13-10 6m10-6c22 2 15 25-1 21 6 17-18 24-21 4-10-4-7-15 2-18 M-184 -180c20 6 17-23 39-8 7 5 15 6 21 2 M-177 -179c17-1 17-11 27-6m-30 10c6 16-22 21-6 40 6 7 7 13 4 18"/>
+<path d="M-164-155q12 1 10 11m-2-7q5-4 12-3 M-125-169q19 0 30-11m-73 55q0 19-11 30"/>`,
+`<path opacity=".44" d="M-210-130v-80h90l-32 37-31-6-27 28m27-28-8-31m39 37 12 20 20-4"/>
+<path stroke-width="2.3" d="M-214-112q32-28 38-55l40-17 25 6m-69 28 26-5 22 7m-54 19-15-36 5-21"/>
+${blossom(-196,-182)}${blossom(-162,-158)}${blossom(-136,-184)}${blossom(-123,-147)}`,
+`<g transform="translate(-158 -158)rotate(-45)"> <path d="M-63 -17l25 13 9-9 11 1 21-23 25 27 15-5 21 11M-16-2l18-27 12 22M-50-6l18 10m45-22 15 19"/>
+${repeat(3,r=>repeat(5-r,k=>'<path d="M'+(-64+r*13+26*k)+' '+(10+r*13)+'q13-19 26 0m-22 0q9-13 18 0m-14 0q5-7 10 0"/>'))}</g>`
+][style]}
+function scene(){
+let [,,,felt,wood,gold,grain]=styles[style];
+return `<defs>
+<radialGradient id="cloth"><stop stop-color="${felt}"/><stop offset=".69" stop-color="${felt}"/><stop offset="1" stop-color="${['#10392f','#1b3540','#4d1e25'][style]}"/></radialGradient>
+<linearGradient id="wood" x2="0" y2="1"><stop stop-color="${grain}"/><stop offset=".15" stop-color="${wood}"/><stop offset=".8" stop-color="${wood}"/><stop offset="1" stop-color="#21110d"/></linearGradient>
+<pattern id="weave" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 1h2m0 2h2" stroke="white" opacity=".041"/></pattern>
+<pattern id="grain" width="240" height="23" patternUnits="userSpaceOnUse">${repeat(8,i=>'<path stroke="'+grain+'" fill="none" opacity=".4" stroke-width=".7" d="M0 '+(3*i)+'q60 '+(3-i)+' 120 0t120 0"/>')}</pattern>
+<g id="back"><rect x="-6.4" y="-7.9" width="12.8" height="17.3" rx="1.3" fill="#0a1812" opacity=".65"/><rect x="-6.2" y="-8.4" width="12.4" height="16.8" rx="1.2" fill="${felt}" stroke="#e9dfbd" stroke-width=".6"/><path stroke="${gold}" stroke-width=".6" fill="none" d="M0-5l3 5-3 5-3-5zM0-2l1.4 2L0 2-1.4 0Z"/></g>
+</defs>
+<rect x="-248" y="-244" rx="6" width="500" height="500" opacity=".15"/>
+<rect x="-250" y="-250" width="500" height="500" rx="4" fill="url(#cloth)"/><rect x="-230" y="-230" width="460" height="460" fill="url(#weave)"/>
+${four(()=>`<path d="M-250-250H250L228-228H-228Z" fill="url(#wood)" stroke="#2b1810"/><path d="M-249-249H249L229-229H-229Z" fill="url(#grain)"/>
+<g fill="none" stroke="${gold}"><path d="M-245-245H245M-235-235H235M-222-222H222" stroke-width=".85" opacity=".78"/>
+<path opacity=".68" stroke-width=".85" d="M-110-241${'h8v4h-5v-2h2m6-2'.repeat(20)}"/>
+<g stroke-width="1.25" opacity=".56" color="${gold}">${corner()}</g>
+<path stroke-width=".85" opacity=".42" d="M-39 135v-6h6m66 0h6v6m0 55v6h-6m-66 0h-6v-6M-6 103H6"/></g>`)}
+<g fill="none" stroke="${gold}"><circle r="43" opacity=".4"/><circle r="39" opacity=".26"/>${four(()=>'<path opacity=".48" d="M-26 21q12-5 18 5l8 9 8-9q6-10 18-5M-8 26q8-13 16 0M0 30l-3-4 3-4 3 4z"/>')}</g>
+${four(i=>`<g transform="translate(0 77)"><path d="M-11-18H11L18-11V11L11 18H-11L-18 11V-11Z" stroke="${gold}" stroke-width="1.4" fill="#101b18" fill-opacity=".46"/><rect x="-15" y="-15" width="30" height="30" rx="5" fill="none" stroke="${gold}" stroke-width=".55"/><text fill="${gold}" font-family="KaiTi,SimSun,serif" font-size="23" text-anchor="middle" y="8">${'東南西北'[i]}</text></g>`)}
+${full?four(i=>repeat(17,k=>'<use href="#back" x="'+((k-8)*12.5)+'" y="117.8"/>')+repeat(13,k=>'<rect x="'+((k-6)*12.5-6)+'" y="218" width="12" height="8.6" rx=".9" fill="#f7f1dc" stroke="#978c6b" stroke-width=".55"/><rect x="'+((k-6)*12.5-6)+'" y="224" width="12" height="2.5" fill="'+felt+'"/>')+repeat(4+i,k=>`<g transform="translate(${(k%6-2.5)*13.1} ${137+17.3*Math.floor(k/6)})"><rect x="-6" y="-8" width="12" height="16" rx="1.4" fill="#fff7df"/><text fill="${k%2?'#a83724':'#164c40'}" y="3.5" text-anchor="middle" font-size="10" font-family="SimSun,serif">${'中五九北發八東'[k]}</text></g>`))+`<rect x="-112" y="208" width="17" height="17" fill="#a5301e" stroke="${gold}"/><text x="-103.5" y="221" text-anchor="middle" font-size="13" fill="#ffdfa1">庄</text>`:''}`;
+}
+function draw(){
+let [name,title,desc,felt,wood,gold,grain]=styles[style],h=size===5?.85:.96,w=size*70;
+$('top').innerHTML=`<defs><pattern width="100" height="100" id="grid" patternUnits="userSpaceOnUse" x="50" y="50"><path d="M100 0H0V100" fill="none" stroke="#cec4b0" stroke-width="1.5"/></pattern></defs><rect width="600" height="600" fill="url(#grid)"/>
+<rect x="50" y="50" width="500" height="500" fill="none" stroke="#998160" stroke-width="1.5" stroke-dasharray="6 5"/>
+<g transform="translate(300,300) scale(${size/5})">${scene()}</g>
+<path fill="none" stroke="#786845" d="M${300-size*50} 564v10m0-5h${size*100}m0-5v10"/><text x="300" y="589" text-anchor="middle" font-size="14" fill="#514939">${size}.00 格</text>`;
+$('side').innerHTML=`<path fill="none" stroke="#897f6e" stroke-dasharray="4 3" d="M25 95V32.7H375V95"/><path d="M8 95H392" stroke="#897f6e"/>
+<g transform="translate(${200-w/2},${95-(h+.04)*70})" fill="${wood}"><rect width="${w}" height="10" rx="2"/><path d="M3 7H${w-3}" stroke="${gold}"/><rect x="10" y="10" width="${w-20}" height="7"/><rect x="22" y="50" width="${w-44}" height="5"/>${[22,w-36].map(x=>`<g transform="translate(${x} 0)"><path d="M-5 16h24l-5 7v${(h+.04)*70-23}H0V23Z"/><path stroke="${grain}" stroke-width="2" d="M3 21V${(h+.04)*70-3}"/><path stroke="${gold}" d="M0 23H14M0 ${(h+.04)*70-4}h14"/></g>`).join('')}</g>`;
+$('styles').innerHTML=styles.map((s,i)=>`<button aria-pressed="${style===i}" onclick="styleChoice(${i})"><i style="background:${s[3]}"></i>${s[0]}</button>`).join('');
+$('sizes').innerHTML=[5,4,3].map(n=>`<button aria-pressed="${size===n}" onclick="sizeChoice(${n})">${n} × ${n} ${n===4?'建议':n===5?'现有':'紧凑'}</button>`).join('');
+$('toggle').textContent=full?'查看空桌':'摆上麻将';
+$('title').textContent=title;$('note').textContent=desc;
+$('area').textContent=size*size;$('high').textContent=h.toFixed(2);$('width').textContent=(size*.025).toFixed(3);
+$('advice').textContent=({5:'保留旧桌尺寸。牌面大，四周需要更多活动空间，侧面略显扁平。',4:'占地减少 36%。桌布高 0.96 格，桌沿最高 1 格。玩家向桌心靠近约 0.69 格，尽量保持原先的读牌视角。',3:'占地减少 64%。适合小房间，但牌宽只剩六成。若保留大牌，需要重排牌河与副露，并调整手臂动作。'})[size];
+}
+function styleChoice(i){style=i;draw()}function sizeChoice(n){size=n;draw()}draw();
+</script></html>

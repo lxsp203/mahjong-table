@@ -28,7 +28,7 @@ import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 
 /**
- * D1 的常驻 HUD：手牌 + 动作直接画在**物品栏上方**。
+ * 桌面点牌时只显示状态和操作提示，避免在其他人出牌时重新弹出整排手牌。
  *
  * <p>它只负责"看得见"；Minecraft 没开 Screen 时鼠标是锁住的，所以真正可点的
  * 那一层是 {@link TableInputScreen}——轮到你时自动弹出、带光标，点完自动收起。</p>
@@ -57,7 +57,7 @@ public final class TableHud {
         if (state == null) {
             return;
         }
-        ClientHands.View hand = ClientHands.get(table);
+        ClientHands.View hand = HandPicker.ENABLED ? null : ClientHands.get(table);
 
         GuiGraphics g = event.getGuiGraphics();
         Font font = mc.font;
@@ -83,9 +83,9 @@ public final class TableHud {
         int n = hand == null ? 0 : hand.kinds().length;
         int maxHandW = sw - 20;
         int tw = n == 0 ? 18 : Math.max(12, Math.min(22, maxHandW / n - gap));
-        // 和输入层同一个比例（128:176），牌底离屏幕底边 26px（物品栏上方）
-        int handH = TileButton.heightFor(tw);
-        int handY = sh - 26 - handH;
+        // 显式启用旧版按钮时沿用原有牌面比例。
+        int handH = n == 0 ? 0 : TileButton.heightFor(tw);
+        int handY = WaitDisplay.panelBottom(mc, sh) - 4 - handH;
         int handW = n * tw + Math.max(0, n - 1) * gap;
         int handX = (sw - handW) / 2;
 
@@ -105,11 +105,15 @@ public final class TableHud {
         // 牌和按钮都不压在描边上；底边只留 4px，保证不碰到物品栏。
         int panelTop = actionCount > 0 ? actionY - 20 : handY - 20;
         int panelBottom = handY + handH + 4;
-        int panelLeft = Math.min(handX, actionX) - 6;
-        int panelRight = Math.max(handX + handW, actionX + actionW) + 6;
+        String status = statusText(state);
+        boolean empty = status.isEmpty() && actionCount == 0 && n == 0;
+        WaitDisplay.draw(g, font, sw, empty ? panelBottom : panelTop, WaitDisplay.get(state), -1);
+        if (empty) return;
+        int panelWidth = Math.max(font.width(status), Math.max(actionW, handW)) + 16;
+        int panelLeft = (sw - panelWidth) / 2;
+        int panelRight = panelLeft + panelWidth;
         UiKit.panel(g, panelLeft, panelTop, panelRight - panelLeft, panelBottom - panelTop);
 
-        String status = statusText(state);
         if (!status.isEmpty()) {
             g.drawCenteredString(font, status, sw / 2, panelTop + 4, UiTheme.TEXT_GOLD);
         }
@@ -128,7 +132,7 @@ public final class TableHud {
         if (hand != null) {
             x = handX;
             for (int kind : hand.kinds()) {
-                TileButton.drawTile(g, x, handY, tw, handH, kind);
+                TileButton.drawTile(g, table, x, handY, tw, handH, kind);
                 if (!canDiscard) {
                     // 不是自己回合：牌面照样看得见，压一层暗表示"现在点不了"
                     g.fill(x, handY, x + tw, handY + handH, 0xA0000000);
@@ -157,24 +161,35 @@ public final class TableHud {
     }
 
     private static String statusText(ClientboundSeatState state) {
+        String key = ClientSetup.OPEN_TABLE.getTranslatedKeyMessage().getString();
+        String social = "";
+        if (!ClientSetup.INTERACT.isUnbound()) {
+            for (int i=0; i<4; i++) {
+                if (TableGuests.at(state.table,state.session,i) != null) {
+                    social = " · " + ClientSetup.INTERACT.getTranslatedKeyMessage().getString() + " 互动";
+                    break;
+                }
+            }
+        }
         String seconds = state.remainingTicks >= 0
                 ? " " + ((state.remainingTicks + 19) / 20) + "s" : "";
         if (state.tablePhase == Table.Phase.WAITING) {
             if (TableInputScreen.needsConfirm(state)) {
-                return "请确认下一局（M 操作）" + seconds;
+                return "请确认下一局（" + key + " 操作）" + seconds;
             }
-            return "筹备中" + seconds;
+            return "筹备中" + seconds + social;
         }
         if (state.tablePhase == Table.Phase.SETTLING) {
-            return (state.confirmed ? "已确认，等其他人" : "请确认下一局（M 操作）") + seconds;
+            return (state.confirmed ? "已确认，等其他人" : "请确认下一局（" + key + " 操作）") + seconds;
         }
         if (state.waitingSeat == state.seat) {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
-            return "轮到你（" + what + "）" + seconds + " · M 操作 · N 平面图";
+            return "轮到你（" + what + "）" + seconds + " · " + key + " 操作 · "
+                    + ClientSetup.OPEN_MAP.getTranslatedKeyMessage().getString() + " 平面图";
         }
         if (state.waitingSeat >= 0) {
             String what = state.waitingKind == Table.Waiting.RESPONSE ? "响应" : "出牌";
-            return "等 " + Seat.of(state.waitingSeat).label() + " " + what;
+            return "等 " + Seat.of(state.waitingSeat).label() + " " + what + social;
         }
         return "";
     }

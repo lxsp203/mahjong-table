@@ -1,222 +1,223 @@
 package mahjong.mc.mob;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.Iterator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.npc.Villager;
 import net.minecraftforge.network.PacketDistributor;
-
 import mahjong.core.Seat;
-import mahjong.game.Action;
-import mahjong.game.GameState;
+import mahjong.game.GameEvent;
 import mahjong.game.Table;
+import mahjong.mc.anim.SeatMotion.Cue;
 import mahjong.mc.net.ClientboundMobBubble;
+import mahjong.mc.net.ClientboundMobBubble.Actor;
 import mahjong.mc.net.ModNetwork;
 import mahjong.mc.server.ServerTables;
+import mahjong.mc.server.ServerTables.TableRef;
 
-/**
- * 出牌时的“桌边嘴替”：女仆会关心，村民会嘴臭。
- *
- * <p>触发点只有一个：<b>真人打出一张牌</b>（{@link Action.Type#DISCARD} 且座位是 human）。
- * 服务端从 {@code game.actions()} 的增量里看到这张牌，随机挑 1~2 个已入座的女仆/村民，
- * 发一条 {@link ClientboundMobBubble} 给追踪该实体的玩家，同时让它们转头看向出牌的人。</p>
- *
- * <p><b>为什么不在聊天栏</b>：这是头顶气泡，客户端自己画；聊天栏保持 E 组的 0 条。</p>
- *
- * <p><b>为什么转头要每 tick 写一次</b>：入座后的生物是 {@code setNoAi(true)} 定格的，
- * 但 TLM / 原版仍可能在实体 tick 里把 head yaw 拉回；本类在 {@code LevelTickEvent.END}
- * 之后执行，每 tick 重设一次，直到 3.5 秒的“注视窗口”结束。</p>
- */
+/** 只消费已发生的事件。台词与演出使用独立随机数，不改变发牌、AI 或响应期限。 */
 public final class MobChat {
+    private static final Map<TableRef, Scene> SCENES = new HashMap<>();
+    private static final Map<TableRef, Set<UUID>> ARRIVALS = new HashMap<>();
+    private static final String[] MAID = {"慢慢来，我等你。","这局真热闹。","下一张轮到谁啦？","大家都好认真呀。"};
+    private static final String[] VILLAGER = {"哼，接着来。","这桌有点意思。","让我瞧瞧。","不急，再走一圈。"};
 
-    private static final Random RNG = new Random();
-    /** 一次真人出牌，只有这个概率真的冒泡（不是每张牌都说话）。 */
-    private static final float SPEAK_CHANCE = 0.70f;
-    /** 同一张桌子两次冒泡之间至少隔这么久（毫秒）。 */
-    private static final long TABLE_COOLDOWN_MS = 2400;
-    /** 同一个生物至少隔这么久才再说一句（毫秒）。 */
-    private static final long SPEAK_COOLDOWN_MS = 5000;
-    /** 转头看玩家的时长（tick）。 */
-    private static final int GLANCE_TICKS = 60;
+    private static final class Scene {
+        final long session;
+        long seq, nextSync, quiet, nextRequest, importantUntil;
+        int hand;
+        final Map<Seat, UUID> seats = new java.util.EnumMap<>(Seat.class);
+        final Set<String> said = new HashSet<>();
+        final Map<UUID, Long> nextLine = new HashMap<>();
+        Scene(Table t) { session = t.session; seq = t.animSeq(); hand = t.handNumber(); }
+    }
+    private record Act(Cue cue, int focus, int river) {
+        static final Act REST = new Act(Cue.REST, -1, -1);
+    }
+    private MobChat() {}
 
-    /** 女仆：关心、偏软。 */
-    private static final String[] MAID_LINES = {
-            "别急，慢慢想，我等你。",
-            "这张……真的要打吗？",
-            "手气不好也没关系，我在呢。",
-            "要不要先喝口水？",
-            "我相信你，下一张会更好。",
-            "对家好像听牌了，小心一点。",
-            "牌从门前过，不如摸一个？",
-            "输了也没关系，我陪你。",
-            "你认真打牌的样子，真好看。",
-            "别怕点炮，我帮你扇风。"
-    };
-
-    /** 村民：态度不好，但不至于骂人。 */
-    private static final String[] VILLAGER_LINES = {
-            "啧，这张也敢打？",
-            "你到底会不会打牌？",
-            "别磨蹭，快出牌。",
-            "就这？我闭着眼都比你强。",
-            "你是不是在喂牌？",
-            "哼，运气好而已。",
-            "这牌打得，啧啧。",
-            "先打南，不输钱——你倒好，乱打。",
-            "上家不打，下家不摸，懂不懂？",
-            "牌品见人品啊。"
-    };
-
-    private static final Map<UUID, Long> LAST_SPOKE = new HashMap<>();
-    private static final Map<ServerTables.TableRef, Long> LAST_TABLE_SPEAK = new HashMap<>();
-    private static final Map<UUID, Glance> GLANCES = new HashMap<>();
-    /** 每张桌子上次见到的 actions 数量，用来找“新打出的那张”。 */
-    private static final Map<ServerTables.TableRef, Integer> LAST_ACTIONS = new HashMap<>();
-
-    private record Glance(ServerLevel level, UUID player, long untilTick) {
+    static void arrived(TableRef key, UUID mob) {
+        ARRIVALS.computeIfAbsent(key, k -> new HashSet<>()).add(mob);
     }
 
-    private MobChat() {
-    }
-
-    /**
-     * 每张桌子 tick 一次：看 {@code game.actions()} 的新增量里有没有真人 DISCARD。
-     * 由 {@code ServerTables.onLevelTick} 在 {@code d.tick()} 之后调用。
-     */
-    public static void onTableTick(ServerLevel level, ServerTables.TableRef key,
-                                   Table table, long now) {
-        GameState game = table.game();
-        if (game == null) {
-            LAST_ACTIONS.put(key, 0);
-            return;
-        }
-        int count = game.actions().size();
-        Integer prev = LAST_ACTIONS.put(key, count);
-        if (prev == null || count <= prev) {
-            return;
-        }
-        for (int i = prev; i < count; i++) {
-            Action action = game.actions().get(i);
-            if (action.type != GameState.ActionType.DISCARD) {
-                continue;
-            }
-            Table.Player player = table.player(action.seat);
-            if (player == null || !player.human || player.uuid == null) {
-                continue;
-            }
-            ServerPlayer serverPlayer = level.getServer().getPlayerList().getPlayer(player.uuid);
-            if (serverPlayer != null) {
-                speak(level, key, serverPlayer, now);
-            }
-        }
-    }
-
-    /**
-     * 随机挑**一个**在座生物说一句，并让它看向出牌的人。
-     *
-     * <p>频率控制有三道闸：</p>
-     * <ul>
-     *   <li>每次真人出牌只有 {@link #SPEAK_CHANCE} 的概率真的冒泡；</li>
-     *   <li>同一张桌子两次冒泡至少隔 {@link #TABLE_COOLDOWN_MS}；</li>
-     *   <li>同一个生物至少隔 {@link #SPEAK_COOLDOWN_MS}。</li>
-     * </ul>
-     * <p>这样一局下来是“偶尔插一句”，不是每张牌都刷屏。</p>
-     */
-    private static void speak(ServerLevel level, ServerTables.TableRef key,
-                              ServerPlayer player, long now) {
-        long wall = System.currentTimeMillis();
-        Long lastTable = LAST_TABLE_SPEAK.get(key);
-        if (lastTable != null && wall - lastTable < TABLE_COOLDOWN_MS) {
-            return;
-        }
-        if (RNG.nextFloat() > SPEAK_CHANCE) {
-            return;
-        }
-        Map<Seat, Mob> bound = MobSeats.boundMobs(level, key);
+    public static void onTableTick(ServerLevel level, TableRef key, Table table, long now) {
+        var bound = MobSeats.boundMobs(level, key);
+        var arrived = ARRIVALS.remove(key);
         if (bound.isEmpty()) {
+            if (SCENES.containsKey(key)) forget(level, key);
             return;
         }
-        List<Mob> mobs = new ArrayList<>(bound.values());
-        Collections.shuffle(mobs, RNG);
-        for (Mob mob : mobs) {
-            long last = LAST_SPOKE.getOrDefault(mob.getUUID(), 0L);
-            if (wall - last < SPEAK_COOLDOWN_MS) {
-                continue;
+        Scene scene = SCENES.get(key);
+        if (scene == null || scene.session != table.session) {
+            scene = new Scene(table);
+            SCENES.put(key, scene);
+        }
+        boolean changed = scene.seats.size() != bound.size();
+        for (var e : bound.entrySet()) {
+            if (!e.getValue().getUUID().equals(scene.seats.get(e.getKey()))) changed = true;
+        }
+        if (changed) {
+            scene.seats.clear();
+            for (var e : bound.entrySet()) scene.seats.put(e.getKey(), e.getValue().getUUID());
+            scene.nextLine.keySet().retainAll(scene.seats.values());
+        }
+
+        long delta = table.animSeq() - scene.seq;
+        if (!changed && arrived == null && delta == 0 && now < scene.nextSync
+                && scene.hand == table.handNumber()) return;
+        if (scene.hand != table.handNumber()) {
+            scene.said.clear();
+            scene.hand = table.handNumber();
+            scene.quiet = scene.importantUntil = 0;
+        }
+        scene.nextSync = now + 50;
+        scene.seq = table.animSeq();
+        Map<Seat, Act> plan = new java.util.EnumMap<>(Seat.class);
+        int human = -1;
+        for (Seat s : Seat.values()) {
+            var p = table.player(s);
+            if (p != null && p.human) { human = s.index(); break; }
+        }
+        if (arrived != null) for (var e : bound.entrySet()) {
+            if (arrived.contains(e.getValue().getUUID())) plan.put(e.getKey(), new Act(Cue.ARRIVE, human, -1));
+        }
+
+        boolean humanPlayed = false;
+        // 漏掉整段历史时只同步当前名单，避免重连或载入存档后补播。
+        if (delta > 0 && delta <= 8) for (GameEvent event : table.recentEvents((int) delta)) {
+            int actor = event.seat == null ? -1 : event.seat.index();
+            int source = event.from == null ? -1 : event.from.index();
+            if (event.type == GameEvent.Type.DISCARD) {
+                var p = table.player(event.seat);
+                humanPlayed |= p != null && p.human;
             }
-            LAST_SPOKE.put(mob.getUUID(), wall);
-            LAST_TABLE_SPEAK.put(key, wall);
-            boolean villager = mob instanceof Villager;
-            String text = villager
-                    ? VILLAGER_LINES[RNG.nextInt(VILLAGER_LINES.length)]
-                    : MAID_LINES[RNG.nextInt(MAID_LINES.length)];
-            ModNetwork.CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> mob),
-                    new ClientboundMobBubble(mob.getId(), villager ? 1 : 0, text));
-            GLANCES.put(mob.getUUID(), new Glance(level, player.getUUID(),
-                    now + GLANCE_TICKS));
+            int river = event.type == GameEvent.Type.DISCARD && table.game() != null
+                    ? Math.max(0, table.game().river(event.seat).size()-1) : -1;
+            for (Seat s : bound.keySet()) {
+                boolean owner = s == event.seat;
+                Act a = switch (event.type) {
+                    case DRAW, DRAW_KONG -> owner ? new Act(Cue.DRAW, actor, -1) : Act.REST;
+                    case DISCARD -> new Act(owner ? Cue.PLAY : Cue.WATCH, actor, river);
+                    case PONG, KONG_EXPOSED, KONG_CONCEALED, KONG_ADDED -> owner
+                            ? new Act(event.type == GameEvent.Type.PONG ? Cue.PONG : Cue.KONG, source, -1)
+                            : new Act(Cue.WATCH, actor, -2);
+                    case WIN -> new Act(owner ? Cue.WIN : s == event.from ? Cue.LOSS : Cue.ADMIRE,
+                            owner ? source : actor, -1);
+                    case DRAW_GAME -> new Act(Cue.STALEMATE, human, -1);
+                    default -> Act.REST;
+                };
+                if (a.cue.priority >= plan.getOrDefault(s, Act.REST).cue.priority) plan.put(s, a);
+            }
+        }
+        Seat speaker = null;
+        int priority = 0;
+        boolean chatter = humanPlayed && now >= scene.quiet && ThreadLocalRandom.current().nextInt(10) == 0;
+        for (var e : plan.entrySet()) {
+            Cue c = e.getValue().cue;
+            if (c == Cue.WATCH && (!chatter || now < scene.nextLine.getOrDefault(scene.seats.get(e.getKey()),0L))) continue;
+            if (c == Cue.ARRIVE && now < scene.quiet) continue;
+            if (c == Cue.PLAY || c == Cue.DRAW || c == Cue.LOSS || c == Cue.REST) continue;
+            if (c == Cue.WATCH && speaker != null && priority == c.priority
+                    && !ThreadLocalRandom.current().nextBoolean()) continue;
+            if (c.priority > priority || c == Cue.WIN || (c == Cue.WATCH && priority == c.priority)) {
+                speaker = e.getKey();
+                priority = c.priority;
+            }
+        }
+        publish(level, key, scene, bound, plan, speaker, now);
+    }
+
+    public static void request(ServerPlayer player, ClientboundMobBubble.Request msg) {
+        var key = ServerTables.tableRefOf(player);
+        if (key == null || !key.dimension().equals(player.level().dimension()) || !player.isAlive()
+                || player.distanceToSqr(key.pos().getCenter()) > 81 || !msg.cue().social()) return;
+        Scene scene = SCENES.get(key);
+        var level = player.serverLevel();
+        long now = level.getGameTime();
+        if (scene == null || scene.session != msg.session()) return;
+        if (now < scene.nextRequest || now < scene.importantUntil) {
+            ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                    new mahjong.mc.net.ClientboundNotice(mahjong.game.NoticeKind.TOAST.ordinal(),
+                            "稍等片刻，再打个招呼吧"));
             return;
         }
+        var table = ServerTables.seatedTable(player);
+        if (table == null || table.session != msg.session() || table.phase() == Table.Phase.CLOSED) return;
+        var source = table.seatOf(player.getUUID());
+        var target = Seat.of(msg.seat());
+        var bound = MobSeats.boundMobs(level, key);
+        var mob = bound.get(target);
+        if (source == null || mob == null || !mob.getUUID().equals(msg.target())) return;
+        scene.nextRequest = now + 70;
+        publish(level, key, scene, bound, Map.of(target, new Act(msg.cue(), source.index(), -1)), target, now);
     }
 
-    /** 每 tick 把“注视窗口”内的生物头转向出牌玩家。 */
-    public static void tick(ServerLevel level, long now) {
-        if (GLANCES.isEmpty()) {
-            return;
+    private static void publish(ServerLevel level, TableRef key, Scene scene, Map<Seat,Mob> bound,
+                                Map<Seat,Act> plan, Seat speaker, long now) {
+        List<Actor> actors = new ArrayList<>(bound.size());
+        for (var e : bound.entrySet()) {
+            var mob = e.getValue();
+            boolean maid = !(mob instanceof Villager);
+            Act act = plan.getOrDefault(e.getKey(), Act.REST);
+            String line = speaker == e.getKey() ? line(scene, act.cue, maid) : "";
+            if (!line.isEmpty()) {
+                scene.quiet = now + 48;
+                if (act.cue.priority >= Cue.PONG.priority) scene.importantUntil = now + act.cue.duration;
+                scene.nextLine.put(mob.getUUID(), now + 100);
+            }
+            actors.add(new Actor(mob.getId(), mob.getUUID(), e.getKey().index(), maid,
+                    act.cue, act.focus, act.river, line));
         }
-        Iterator<Map.Entry<UUID, Glance>> it = GLANCES.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<UUID, Glance> entry = it.next();
-            Glance glance = entry.getValue();
-            if (glance.level() != level) {
-                continue;
-            }
-            Entity entity = level.getEntity(entry.getKey());
-            ServerPlayer player = level.getServer().getPlayerList().getPlayer(glance.player());
-            if (entity == null || player == null || now > glance.untilTick()) {
-                it.remove();
-                continue;
-            }
-            if (entity instanceof LivingEntity living) {
-                face(living, player);
-            }
-        }
+        send(level, key, new ClientboundMobBubble(key.pos(), scene.session, scene.hand, actors));
     }
 
-    private static void face(LivingEntity entity, ServerPlayer player) {
-        double dx = player.getX() - entity.getX();
-        double dz = player.getZ() - entity.getZ();
-        double dy = player.getEyeY() - (entity.getY() + entity.getEyeHeight());
-        double flat = Math.sqrt(dx * dx + dz * dz);
-        float yaw = (float) (Math.toDegrees(Math.atan2(dz, dx))) - 90.0f;
-        float pitch = (float) (-Math.toDegrees(Math.atan2(dy, Math.max(0.001, flat))));
-        pitch = Mth.clamp(pitch, -45.0f, 45.0f);
-        entity.setYHeadRot(yaw);
-        entity.setYBodyRot(yaw);
-        entity.setYRot(yaw);
-        entity.setXRot(pitch);
+    private static String line(Scene scene, Cue cue, boolean maid) {
+        String text = switch (cue) {
+            case PONG -> maid ? "碰！等到啦。" : "碰！这张归我。";
+            case KONG -> maid ? "杠！再摸一张。" : "杠！嘿嘿。";
+            case WIN -> maid ? "胡啦！这局我赢了！" : "胡了！服气吧？";
+            case STALEMATE -> maid ? "流局啦，再来一局？" : "啧，差一点。";
+            case ADMIRE -> maid ? "这手真漂亮！" : "哼，好牌！";
+            case ARRIVE -> maid ? "给我留了位置呀。" : "哼，算我一个。";
+            case GREET -> maid ? "你好呀，请多指教！" : "嗯哼，坐稳了！";
+            case PRAISE -> maid ? "谢谢夸奖！" : "嘿，有眼光。";
+            case TEASE -> maid ? "下局可别小看我哦。" : "别得意得太早。";
+            case AGAIN -> maid ? "好呀，我还坐这儿。" : "奉陪到底！";
+            case WATCH -> {
+                String[] lines = maid ? MAID : VILLAGER;
+                int first = ThreadLocalRandom.current().nextInt(lines.length);
+                for (int i=0; i<lines.length; i++) {
+                    String l = lines[(first+i)%lines.length];
+                    if (scene.said.add(l)) yield l;
+                }
+                yield "";
+            }
+            default -> "";
+        };
+        if (cue == Cue.ARRIVE && !scene.said.add(text)) return "";
+        return text;
     }
 
-    /** 拆桌时清掉这张桌子的增量计数（绑定由 MobSeats 释放）。 */
-    public static void forget(ServerTables.TableRef key) {
-        LAST_ACTIONS.remove(key);
-        LAST_TABLE_SPEAK.remove(key);
+    private static void send(ServerLevel level, TableRef key, ClientboundMobBubble packet) {
+        var p = key.pos();
+        ModNetwork.CHANNEL.send(PacketDistributor.NEAR.with(() -> new PacketDistributor.TargetPoint(
+                p.getX()+2, p.getY()+1, p.getZ()+2, 48, level.dimension())), packet);
     }
 
-    public static void clear() {
-        LAST_SPOKE.clear();
-        LAST_TABLE_SPEAK.clear();
-        GLANCES.clear();
-        LAST_ACTIONS.clear();
+    public static void forget(ServerLevel level, TableRef key) {
+        Scene old = SCENES.remove(key);
+        ARRIVALS.remove(key);
+        if (old != null) send(level, key, new ClientboundMobBubble(key.pos(), old.session, old.hand, List.of()));
     }
+
+    public static void clear() { SCENES.clear(); ARRIVALS.clear(); }
 }

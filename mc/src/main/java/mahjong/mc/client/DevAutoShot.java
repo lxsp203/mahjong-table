@@ -1,7 +1,14 @@
 package mahjong.mc.client;
 
+import mahjong.mc.layout.TableSize;
 import java.nio.file.Files;
 import java.nio.file.Path;
+
+import org.joml.Matrix3f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+import com.mojang.blaze3d.vertex.PoseStack;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -26,9 +33,13 @@ import mahjong.core.Seat;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
+import mahjong.mc.anim.ArmRig.Point;
+import mahjong.mc.anim.ArmRig.Side;
+import mahjong.mc.anim.HandPose;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
 import mahjong.mc.item.WalletItem;
+import mahjong.mc.layout.TableStyle;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.registry.ModBlocks;
@@ -46,7 +57,7 @@ import mahjong.mc.server.ServerTables;
  *   gradlew runClient --args="--quickPlaySingleplayer shotworld"
  * </pre>
  *
- * <p>摆的场景在 (0, 100)：13×13 石台 + 5×5 牌桌，玩家站在东家位置（离桌心 3.473、俯角 31.6°）。</p>
+ * <p>摆的场景在 (0, 100)：13×13 石台 + 4×4 牌桌，玩家站在东家位置（离桌心 2.78、俯角 18°）。</p>
  */
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class DevAutoShot {
@@ -78,9 +89,101 @@ public final class DevAutoShot {
     private static boolean vtestSat;
     /** P2.3：悬停截图只拍一次；{@code hoverAt} 让手先走完平滑再拍。 */
     private static boolean hoverShot;
+    static final boolean GUEST_SCAN = Files.exists(FLAG) && Files.exists(Path.of(".guest-scan"));
+    static final boolean PICK_SCAN = Files.exists(FLAG) && Files.exists(Path.of(".pick-scan"));
+    static int picked;
+    static boolean pickFailed;
+    static void capturePick(Minecraft mc) {
+        if (picked < 3) shot(mc, "pick-" + picked);
+    }
+    private static final boolean SCAN = Files.exists(Path.of(".arm-scan"));
+    private static int captured = 0;
+    private static final boolean STYLE_SCAN = Files.exists(Path.of(".style-scan"));
+    private static final boolean STYLE_RELOAD = Files.exists(Path.of(".style-reload"));
+    private static final boolean FINISH_SCAN = Files.exists(Path.of(".finish-scan"));
+    private static int savedFov;
+    private static TableSkins.Finish savedTable, savedTiles;
+
+    /** 仅在隔离的单机截图世界中依次验收桌体、材质切换及牌面。 */
+    private static void finishes(Minecraft mc, MinecraftServer server) {
+        switch (tick) {
+            case 42 -> {
+                mc.options.hideGui = true;
+                savedFov = mc.options.fov().get();
+                savedTable = TableSkins.table;
+                savedTiles = TableSkins.tiles;
+                mc.options.fov().set(52);
+                moveCamera(server, 4.45, 100, -2.25, 63, 11);
+            }
+            case 52 -> shot(mc, "furniture");
+            case 53 -> {
+                mc.options.fov().set(savedFov);
+                moveCamera(server, 2.7784, 100, 0, 90, 18);
+            }
+            case 155 -> skin("ebony", "blue");
+            case 168 -> shot(mc, "blue");
+            case 169 -> skin("walnut", "amber");
+            case 183 -> shot(mc, "amber");
+            case 184 -> skin(savedTable.tableId, savedTiles.tileId);
+            case 245 -> {
+                mc.options.fov().set(30);
+                mc.player.setXRot(29);
+            }
+            case 258 -> shot(mc, "detail");
+            case 259 -> {
+                mc.options.fov().set(savedFov);
+                mc.player.setXRot(TableSize.STANDARD.seatedPitch());
+            }
+            default -> { }
+        }
+    }
+
+    private static void skin(String table, String tile) {
+        net.minecraftforge.client.ClientCommandHandler.runCommand("mahjongskin table " + table);
+        net.minecraftforge.client.ClientCommandHandler.runCommand("mahjongskin tile " + tile);
+        MahjongMod.LOG.info("[mahjong] skin {} / {}", TableSkins.table.tableId, TableSkins.tiles.tileId);
+    }
+
+
+    static boolean elbowView() {
+        return SCAN && captured == 3 && !hoverShot && tick <= 1200;
+    }
+
+    private static Vector3f vec(Point p) {
+        return new Vector3f((float) p.x(), (float) p.y(), (float) p.z());
+    }
+
+    /** 仅开发截图。把中间选牌动作转到侧面放大，检查肘部内外侧及袖层。 */
+    static void poseElbow(PoseStack pose, int seat, Side side, HandPose hand) {
+        var bones = hand.solve(seat, side);
+        Point middle = bones.shoulder().plus(bones.wrist()).times(.5);
+        Point origin = HandPose.local(seat, 0, .08, -1.15);
+        var x = vec(bones.wrist().minus(bones.shoulder())).normalize();
+        var y = vec(middle.minus(bones.elbow())).normalize();
+        var z = x.cross(y, new Vector3f()).normalize();
+        var tx = vec(HandPose.local(seat, side.sign(), 0, 0));
+        var ty = vec(HandPose.local(seat, 0, 1, -.28)).normalize();
+        var tz = tx.cross(ty, new Vector3f());
+        var rotation = new Matrix3f(tx, ty, tz).mul(new Matrix3f(x, y, z).transpose());
+        pose.translate(origin.x(), origin.y(), origin.z());
+        pose.mulPose(new Quaternionf().setFromNormalized(rotation));
+        pose.scale(1.48f, 1.48f, 1.48f);
+        pose.translate(-middle.x(), -middle.y(), -middle.z());
+    }
+
+    static int scanSlot() {
+        if (!SCAN || tick < 0 || hoverShot || tick > 1200) return -1;
+        return switch (captured) {
+            case 0 -> 0;
+            case 1 -> 13;
+            default -> 6;
+        };
+    }
+
     private static int hoverAt = -1;
     /** P2.4b：和牌推倒的中间帧（结算面板延迟 1.5s，正好拍得到）。 */
     private static boolean pushShot;
+    private static boolean flightShot, throwShot, rollShot, catchShot, returnShot;
     /** reconnect 场景的状态机。 */
     private static int reconnectPhase;
     private static int reconnectAt;
@@ -140,6 +243,51 @@ public final class DevAutoShot {
             return;
         }
 
+        if (STYLE_SCAN || STYLE_RELOAD) {
+            styleScan(mc, server);
+            return;
+        }
+        if (GUEST_SCAN) guestScan(mc, server);
+        if (FINISH_SCAN && tick <= 259) finishes(mc, server);
+        if (Files.exists(IDLE_FLAG) && tick > 400) {
+            float deal = TableBlockEntity.lastDealTicks;
+            if (!rollShot && deal > -36 && deal < -25) {
+                rollShot = true;
+                shot(mc, "rolling");
+            }
+            if (!flightShot && deal > 24 && deal < 40) {
+                flightShot = true;
+                shot(mc, "flight");
+            }
+            if (!catchShot && mc.level.getBlockEntity(new BlockPos(-2, 100, -2)) instanceof TableBlockEntity desk) {
+                var frame = desk.frame();
+                for (var m : frame.motions()) {
+                    if (desk.viewerSeat() >= 0 && m.source().zone() == mahjong.mc.layout.PlacedTile.Zone.WALL
+                            && m.target().face() == mahjong.mc.layout.Layout.outward(desk.viewerSeat())
+                            && m.progress(frame.ms()) > .72 && m.progress(frame.ms()) < .99) {
+                        catchShot = true;
+                        shot(mc, "catch");
+                        break;
+                    }
+                }
+            }
+            if ((!throwShot || (SCAN && !returnShot)) && ClientEvents.devClicks() > 0
+                    && mc.level.getBlockEntity(new BlockPos(-2, 100, -2)) instanceof TableBlockEntity be
+                    && be.animation() != null && be.animation().release() != null) {
+                var motion = be.animation().release();
+                long now = TableBlockEntity.nowMs();
+                double progress = motion.progress(now);
+                if (!throwShot && progress > 0.26 && progress < 0.8) {
+                    throwShot = true;
+                    shot(mc, "throw");
+                }
+                long elapsed = now - motion.startMs();
+                if (SCAN && !returnShot && elapsed >= 290 && elapsed < 370) {
+                    returnShot = true;
+                    shot(mc, "return");
+                }
+            }
+        }
         if (tick == 40) {
             buildScene(server);
         } else if (tick == 45 && "late".equals(vtest)) {
@@ -188,7 +336,7 @@ public final class DevAutoShot {
         } else if (tick == 200) {
             shot(mc, "arm");
         } else if (tick == 205) {
-            mc.player.setXRot(17f);
+            mc.player.setXRot(TableSize.STANDARD.seatedPitch());
         } else if (tick == 215) {
             // 牌局刚走了几步
             shot(mc, "seat");
@@ -201,17 +349,48 @@ public final class DevAutoShot {
         } else if (tick == 330) {
             // 同一机位，十几秒之后 —— 牌河应该明显长了
             shot(mc, "seat-later");
-        } else if (!hoverShot && tick > 500 && Files.exists(ARM_HOVER_FLAG)
-                && mc.screen instanceof TableInputScreen) {
-            // P2.3：输入层弹出来了；等 10 tick 让手臂平滑到位再拍
+        } else if (!hoverShot && tick > 500 && (SCAN || Files.exists(ARM_HOVER_FLAG))
+                && mc.screen instanceof TableInputScreen screen && screen.handCount() >= 1) {
+            // 扫描模式额外等摸牌和手臂过渡结束。
             if (hoverAt < 0) {
-                hoverAt = tick + 10;
+                hoverAt = tick + (SCAN ? 13 : 4);
             } else if (tick >= hoverAt) {
-                hoverShot = true;
-                shot(mc, "hover");
+                shot(mc, switch (captured) {
+                    case 0 -> "hover";
+                    case 1 -> "right";
+                    case 2 -> "middle";
+                    case 3 -> "elbow";
+                    case 4 -> "engraving";
+                    case 5 -> "blue-play";
+                    default -> "amber-play";
+                });
+                captured++;
+                if (FINISH_SCAN && SCAN) {
+                    switch (captured) {
+                        case 4 -> {
+                            mc.options.fov().set(30);
+                            mc.player.setXRot(29);
+                        }
+                        case 5 -> {
+                            mc.options.fov().set(savedFov);
+                            mc.player.setXRot(23);
+                            TableSkins.table = TableSkins.tiles = TableSkins.Finish.BLUE;
+                        }
+                        case 6 -> TableSkins.table = TableSkins.tiles = TableSkins.Finish.AMBER;
+                        case 7 -> {
+                            TableSkins.table = savedTable;
+                            TableSkins.tiles = savedTiles;
+                            mc.player.setXRot(TableSize.STANDARD.seatedPitch());
+                        }
+                        default -> { }
+                    }
+                }
+                hoverShot = !SCAN || captured >= (FINISH_SCAN ? 7 : 4);
+                hoverAt = -1;
                 MahjongMod.LOG.info("[mahjong] shot(hover) at tick {}", tick);
             }
         } else if (tick > 330 && vtest.isEmpty()) {
+            hoverAt = -1;
             // D4：结算面板一出现就排一张 —— 它比"一局结束"晚几拍，而且点一下确认就关。
             // 屏幕 set 上之后的这一帧还没画 GUI，所以隔 3 tick 再截。
             if (endShot >= 0 && !settlementShot && mc.screen instanceof TableSettlementScreen) {
@@ -229,7 +408,7 @@ public final class DevAutoShot {
                 if (view != null && view.phase() == GameState.Phase.ENDED) {
                     endShot = tick;
                     MahjongMod.LOG.info("[mahjong] 拍到一局结束：第 {} 局，庄家 {}", view.handNumber(), view.dealer());
-                } else if (tick > 1600) {
+                } else if (tick > 2300) {
                     MahjongMod.LOG.info("[mahjong] 等不到本局结束，直接停（tick {}）", tick);
                     finish(mc, "等不到本局结束");
                 }
@@ -239,6 +418,11 @@ public final class DevAutoShot {
                 shot(mc, "push");
             } else if (tick == endShot + 20) {
                 shot(mc, "hand-over");
+                if (GUEST_SCAN) server.execute(() -> {
+                    var world = server.overworld();
+                    var pos = new BlockPos(-2,100,-2);
+                    mahjong.mc.mob.MobSeats.releaseTable(world, ServerTables.ref(world,pos));
+                });
             } else if (tick == endShot + 60) {
                 MahjongMod.LOG.info("[mahjong] dev auto-shot done, stopping");
                 finish(mc, "一局打完");
@@ -249,7 +433,8 @@ public final class DevAutoShot {
     /**
      * 收尾：如果这次是"自动点击"验收（{@code .click}），写一份报告再退出。
      *
-     * <p>判据只有两条：<b>真的点到了按钮</b>（≥ 5 次），以及<b>这一局真的打完了</b>。
+     * <p>常规判据有两条：<b>真的点到了按钮</b>（≥ 5 次），以及<b>这一局真的打完了</b>。
+     * .pick-scan 还要求成功点击 3D 手牌至少三次且没有误点。
      * 光看到界面弹出不算 —— 那可能只是画出来了、点下去没反应。</p>
      */
     private static void finish(Minecraft mc, String why) {
@@ -258,9 +443,15 @@ public final class DevAutoShot {
             return;
         }
         int clicks = ClientEvents.devClicks();
-        boolean ok = clicks >= 5 && endShot >= 0;
+        boolean ok = clicks >= 5 && endShot >= 0 && (!PICK_SCAN || picked >= 3 && !pickFailed);
+        if (GUEST_SCAN) ok &= guestGreet && guestSelf && guestTease && guestEnd && guestReleased && !guestFailed
+                && (!guestMaid || TableGuests.maidArmsSeen);
         String text = "mahjong 客户端自动验收（.click）\n\n"
                 + "为什么停：" + why + "\n"
+                + (PICK_SCAN ? "3D 点牌次数：" + picked + "，异常：" + pickFailed + "\n" : "")
+                + (GUEST_SCAN ? "guest-test greet=" + guestGreet + " self=" + guestSelf + " tease=" + guestTease
+                + " end=" + guestEnd + " release=" + guestReleased + " maid=" + guestMaid
+                + " arms=" + TableGuests.maidArmsSeen + " failed=" + guestFailed + "\n" : "")
                 + "输入层点击次数：" + clicks + "\n"
                 + "看到一局结束：" + (endShot >= 0) + "\n"
                 + "RESULT: " + (ok ? "PASS" : "FAIL") + "\n";
@@ -527,6 +718,264 @@ public final class DevAutoShot {
         p.teleportTo(server.overworld(), x, y, z, yaw, pitch);
     }
 
+    /** .shot + .style-scan 用真实命令和按钮检查两张桌子。重启同一存档时用 .style-reload。 */
+    private static void styleScan(Minecraft mc, MinecraftServer server) {
+        BlockPos a = new BlockPos(-2, 100, -2);
+        BlockPos b = new BlockPos(-2, 100, 4);
+        TableStyle mixed = new TableStyle("ebony", "amber");
+        if (STYLE_RELOAD) {
+            if (tick == 100) {
+                checkStyles(a, b, mixed, "reload");
+                mc.stop();
+            }
+            return;
+        }
+        switch (tick) {
+            case 40 -> server.execute(() -> {
+                buildScene(server);
+                ServerTables.devPlaceTable(server.overworld(), b);
+                server.getPlayerList().getPlayers().get(0).setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND,
+                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BRUSH));
+            });
+            case 75 -> {
+                var hit = mc.player.pick(4.5, 1, false);
+                if (hit instanceof net.minecraft.world.phys.BlockHitResult block && mc.gameMode != null) {
+                    mc.gameMode.useItemOn(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND, block);
+                }
+            }
+            case 140, 175, 220 -> mc.player.connection.sendCommand("mahjong style");
+            case 93, 234 -> {
+                clickStyle(mc, "雨过天青");
+                clickStyle(mc, "琥珀");
+            }
+            case 100 -> shot(mc, "style-panel");
+            case 105, 241 -> clickStyle(mc, "保存本桌外观");
+            case 130 -> checkStyles(a, b, mixed, "save");
+            case 155 -> {
+                clickStyle(mc, "绛云红");
+                clickStyle(mc, "取消");
+            }
+            case 170 -> checkStyles(a, b, mixed, "cancel");
+            case 190 -> {
+                clickStyle(mc, "跟随玩家个人偏好");
+                clickStyle(mc, "保存本桌外观");
+            }
+            case 212 -> checkStyles(a, b, TableStyle.LOCAL, "reset");
+            case 255 -> {
+                checkStyles(a, b, mixed, "mixed");
+                mc.options.hideGui = true;
+                mc.options.fov().set(60);
+                server.execute(() -> {
+                    var p = server.getPlayerList().getPlayers().get(0);
+                    p.setGameMode(GameType.SPECTATOR);
+                    moveCamera(server, 6.2, 105, 3.25, 90, 44);
+                });
+            }
+            case 276 -> shot(mc, "style-pair");
+            case 281 -> {
+                savedTable = TableSkins.table;
+                savedTiles = TableSkins.tiles;
+                TableSkins.table = TableSkins.tiles = TableSkins.Finish.JADE;
+                server.execute(() -> moveCamera(server, 0, 103.00, 6, 90, 90));
+            }
+            case 300 -> shot(mc, "top-jade");
+            case 303 -> TableSkins.table = TableSkins.tiles = TableSkins.Finish.BLUE;
+            case 312 -> shot(mc, "top-blue");
+            case 315 -> TableSkins.table = TableSkins.tiles = TableSkins.Finish.AMBER;
+            case 324 -> shot(mc, "top-amber");
+            case 330 -> {
+                TableSkins.table = savedTable;
+                TableSkins.tiles = savedTiles;
+                mc.stop();
+            }
+        }
+    }
+
+    private static void checkStyles(BlockPos a, BlockPos b, TableStyle expected, String phase) {
+        var level = Minecraft.getInstance().level;
+        boolean pass = level.getBlockEntity(a) instanceof TableBlockEntity
+                && level.getBlockEntity(b) instanceof TableBlockEntity
+                && expected.equals(TableSkins.styleAt(a)) && TableSkins.styleAt(b).equals(TableStyle.LOCAL);
+        if (pass) {
+            TableSize size = TableBlock.size(level.getBlockState(a));
+            for (BlockPos master : new BlockPos[]{a,b}) {
+                for (int x=0; x<size.side; x++) for (int z=0; z<size.side; z++) {
+                    pass &= level.getBlockEntity(master.offset(x,0,z)) instanceof TableBlockEntity part
+                            && part.size() == size && part.masterPos().equals(master);
+                }
+            }
+            MahjongMod.LOG.info("[mahjong] table-size {}", size);
+        }
+        MahjongMod.LOG.info("[mahjong] style-test {} {} A={} B={}", phase, pass ? "PASS" : "FAIL",
+                TableSkins.styleAt(a), TableSkins.styleAt(b));
+    }
+
+    private static void clickStyle(Minecraft mc, String text) {
+        if (mc.screen instanceof TableStyleScreen screen) {
+            for (var child : screen.children()) {
+                if (child instanceof net.minecraft.client.gui.components.Button button
+                        && button.active && button.getMessage().getString().equals(text)) {
+                    button.onPress();
+                    return;
+                }
+            }
+        }
+        MahjongMod.LOG.error("[mahjong] style-test button FAIL {}", text);
+    }
+
+    /** 仅测试世界启用。让村民和装有打麻将任务的女仆正常寻路、入座。 */
+    private static boolean guestFailed, guestGreet, guestTease, guestEnd, guestMaid, guestReleased;
+    private static int greetTick = -1;
+    private static boolean guestSelf, sentSelf;
+    private static volatile String guestSkin;
+
+    static boolean testGreeting(TableInputScreen input) {
+        if (greetTick >= 0) return tick - greetTick < 34;
+        greetTick = tick;
+        // 先用真实按钮进入并取消，再使用当前绑定发送。
+        var mc = Minecraft.getInstance();
+        clickGuest(mc,"互动");
+        if (mc.screen instanceof GuestScreen menu) menu.onClose();
+        guestFailed |= !(mc.screen instanceof TableInputScreen back
+                && back.keyPressed(ClientSetup.INTERACT.getKey().getValue(),0,0) && mc.screen instanceof GuestScreen);
+        return true;
+    }
+
+    static void checkGuests(mahjong.mc.net.ClientboundMobBubble msg) {
+        if (!msg.table().equals(new BlockPos(-2,100,-2))) return;
+        int speakers = 0;
+        for (var a : msg.actors()) {
+            if (!a.text().isEmpty()) speakers++;
+            guestMaid |= a.maid();
+            switch (a.cue()) {
+                case GREET -> {
+                    guestFailed |= a.seat()!=2 || (sentSelf ? guestSelf : guestGreet);
+                    if (sentSelf) guestSelf = true;
+                    else guestGreet = true;
+                }
+                case TEASE -> { guestFailed |= guestTease || a.seat()!=1; guestTease = true; }
+                case PRAISE -> guestFailed = true; // 冷却期间发出的重复请求
+                case WIN, ADMIRE, STALEMATE -> guestEnd = true;
+                default -> { }
+            }
+        }
+        guestFailed |= speakers > 1;
+        if (guestEnd && msg.actors().isEmpty()) guestReleased = true;
+    }
+
+    private static void guestScan(Minecraft mc, MinecraftServer server) {
+        BlockPos pos = new BlockPos(-2,100,-2);
+        if (greetTick >= 0) switch (tick - greetTick) {
+            case 4 -> clickGuest(mc,"西 ");
+            case 7 -> shot(mc,"guests-self");
+            case 10 -> {
+                if (Files.exists(Path.of(".guest-skin"))) {
+                    var state = mahjong.mc.net.ClientSeatStates.get(pos);
+                    var actor = state == null ? null : TableGuests.at(pos,state.session,2);
+                    var entity = actor == null ? null : mc.level.getEntity(actor.id());
+                    try {
+                        guestFailed |= entity == null || guestSkin == null ||
+                                !guestSkin.equals(entity.getClass().getMethod("getModelId").invoke(entity));
+                    } catch (ReflectiveOperationException ex) { guestFailed = true; }
+                }
+                TableGuests.maidArmsSeen = false;
+                sentSelf = true;
+                clickGuest(mc,"打招呼");
+                guestFailed |= !(mc.screen instanceof TableInputScreen);
+            }
+            case 20 -> shot(mc,"guests-after");
+            case 21 -> { mc.options.fov().set(40); mc.player.setXRot(9); }
+            case 26 -> {
+                shot(mc,"guests-skin");
+                guestFailed |= !guestSelf || (guestMaid && !TableGuests.maidArmsSeen);
+            }
+            case 30 -> { mc.options.fov().set(savedFov); mc.player.setXRot(16); }
+        }
+        switch (tick) {
+            case 215 -> server.execute(() -> {
+                var level = server.overworld();
+                var registry = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES;
+                var maid = net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("touhou_little_maid","maid");
+                for (int i=1; i<4; i++) {
+                    boolean isMaid = i==2 && registry.containsKey(maid);
+                    var type = isMaid ? registry.getValue(maid) : net.minecraft.world.entity.EntityType.VILLAGER;
+                    if (type != null && type.create(level) instanceof net.minecraft.world.entity.Mob mob) {
+                        double[] a = TableSize.STANDARD.seat(i);
+                        mob.setHealth(mob.getMaxHealth());
+                        mob.moveTo(a[0]*1.4,100,a[1]*1.4,0,0);
+                        mob.setPersistenceRequired();
+                        level.addFreshEntity(mob);
+                        if (isMaid) mahjong.mc.mob.MaidTaskBridge.get().setMahjongTask(mob);
+                    }
+                }
+            });
+            case 263 -> { mc.options.hideGui = false; mc.player.setXRot(15); }
+            case 316 -> shot(mc, "guests-arrived");
+            case 340 -> mc.setScreen(new TableScreen(pos));
+            case 346 -> clickGuest(mc, "互动");
+            case 350 -> clickGuest(mc, "西 ");
+            case 354 -> shot(mc, "guests-menu");
+            case 358 -> clickGuest(mc, "打招呼");
+            case 384 -> {
+                var state = mahjong.mc.net.ClientSeatStates.get(pos);
+                var a = state == null ? null : TableGuests.at(pos,state.session,2);
+                if (a != null) mahjong.mc.net.ModNetwork.CHANNEL.sendToServer(
+                        new mahjong.mc.net.ClientboundMobBubble.Request(state.session,2,a.uuid(),
+                                mahjong.mc.anim.SeatMotion.Cue.PRAISE));
+                else guestFailed = true;
+            }
+            case 366 -> { savedFov = mc.options.fov().get(); mc.options.fov().set(40); mc.player.setXRot(9); }
+            case 370 -> shot(mc, "guests-greet");
+            case 377 -> shot(mc, "guests-wave");
+            case 381 -> { mc.options.fov().set(savedFov); mc.player.setXRot(15); }
+            case 395 -> mc.setScreen(new GuestScreen(pos));
+            case 398,402,406 -> clickGuest(mc, "本机显示");
+            case 399 -> guestFailed |= TableGuests.mode != TableGuests.Mode.MOTION;
+            case 403 -> guestFailed |= TableGuests.mode != TableGuests.Mode.OFF;
+            case 409 -> {
+                guestFailed |= TableGuests.mode != TableGuests.Mode.FULL;
+                mc.setScreen(null);
+            }
+            case 415 -> {
+                if (Files.exists(Path.of(".guest-skin"))) server.execute(() -> {
+                    var level = server.overworld();
+                    var mob = mahjong.mc.mob.MobSeats.boundMobs(level,ServerTables.ref(level,pos)).get(mahjong.core.Seat.WEST);
+                    if (mob == null) return;
+                    try {
+                        var before = mob.getClass().getMethod("getModelId").invoke(mob);
+                        var next = Files.readString(Path.of(".guest-skin")).trim();
+                        if (next.equals(before)) return;
+                        mob.getClass().getMethod("setModelId",String.class).invoke(mob,next);
+                        guestSkin = next;
+                        MahjongMod.LOG.info("[mahjong] guest-test skin {} -> {}",before,next);
+                    } catch (ReflectiveOperationException | java.io.IOException ex) {
+                        MahjongMod.LOG.error("[mahjong] guest-test skin",ex);
+                    }
+                });
+            }
+            case 436 -> {
+                mc.player.setYRot(48);
+                net.minecraft.client.KeyMapping.click(ClientSetup.INTERACT.getKey());
+            }
+            case 441 -> clickGuest(mc, "开个玩笑");
+            case 453 -> shot(mc, "guests-tease");
+            case 459 -> { mc.player.setYRot(90); mc.player.setXRot(16); }
+            case 625 -> shot(mc, "guests-play");
+        }
+    }
+
+    private static void clickGuest(Minecraft mc, String label) {
+        if (mc.screen != null) for (var child : mc.screen.children()) {
+            if (child instanceof net.minecraft.client.gui.components.Button b && b.active
+                    && b.getMessage().getString().contains(label)) {
+                b.onPress();
+                return;
+            }
+        }
+        guestFailed = true;
+        MahjongMod.LOG.error("[mahjong] guest-test button FAIL {}", label);
+    }
+
     private static void shot(Minecraft mc, String name) {
         Screenshot.grab(mc.gameDirectory, "mahjong-" + name + ".png", mc.getMainRenderTarget(),
                 c -> MahjongMod.LOG.info("[mahjong] screenshot {}: {}", name, c.getString()));
@@ -543,7 +992,7 @@ public final class DevAutoShot {
         int oy = 100;
 
         for (int x = -8; x <= 8; x++) {
-            for (int z = -8; z <= 8; z++) {
+            for (int z = -8; z <= (STYLE_SCAN ? 14 : 8); z++) {
                 level.setBlockAndUpdate(new BlockPos(x, oy - 1, z),
                         Blocks.SMOOTH_STONE.defaultBlockState());
                 for (int dy = 0; dy <= 4; dy++) {
@@ -553,17 +1002,17 @@ public final class DevAutoShot {
             }
         }
         // 俯视机位站的小柱子
-        for (int dy = 0; dy <= 1; dy++) {
+        for (int dy = 0; !STYLE_SCAN && dy <= 1; dy++) {
             level.setBlockAndUpdate(new BlockPos(4, oy + dy, 4),
                     Blocks.SMOOTH_STONE.defaultBlockState());
         }
 
-        // 桌子 25 块：主块在 (-2, oy, -2)，所以桌心在 (0.5, oy, 0.5)
-        for (int dx = 0; dx < 5; dx++) {
-            for (int dz = 0; dz < 5; dz++) {
+        // 桌子 16 块，主块在 (-2, oy, -2)，桌心在 (0, oy, 0)
+        for (int dx = 0; dx < TableSize.STANDARD.side; dx++) {
+            for (int dz = 0; dz < TableSize.STANDARD.side; dz++) {
                 level.setBlockAndUpdate(new BlockPos(-2 + dx, oy, -2 + dz),
                         ModBlocks.TABLE.get().defaultBlockState()
-                                .setValue(TableBlock.PART, dx + 5 * dz));
+                                .setValue(TableBlock.PART, TableSize.STANDARD.part(dx, dz)));
             }
         }
 
@@ -571,7 +1020,7 @@ public final class DevAutoShot {
         level.setWeatherParameters(6000, 0, false, false);
 
         ServerPlayer p = server.getPlayerList().getPlayers().get(0);
-        p.teleportTo(level, 0.5 + 3.473, oy, 0.5, 90f, 17f);
+        p.teleportTo(level, TableSize.STANDARD.seat(0)[0], oy, 0, 90f, 18f);
         MahjongMod.LOG.info("[mahjong] dev scene built, player at {}", p.position());
     }
 }

@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-import mahjong.core.Seat;
 import mahjong.game.GameEvent;
 import mahjong.mc.layout.Layout;
 import mahjong.mc.layout.PlacedTile;
@@ -48,13 +47,58 @@ public final class Animator {
     private int snaps;
     /** 建过的动画条数（调试用）。 */
     private int built;
+    private final List<Motion> slides = new ArrayList<>();
+    private final List<Impact> sounds = new ArrayList<>();
+    private PlacedTile clicked;
+    private long grabbedAt;
+    private double picked;
+    private Motion release;
+
+    private record Impact(long at, SoundCue cue) {}
+
+    public void grab(PlacedTile tile, long now) {
+        grab(tile, now, 0);
+    }
+
+    public void grab(PlacedTile tile, long now, double hover) {
+        picked = hover;
+        clicked = tile;
+        grabbedAt = now + AnimTuning.THROW_GRAB_MS;
+        release = null;
+    }
+
+    public Motion release() { return release; }
+
+    public List<SoundCue> impacts(long now) {
+        if (sounds.isEmpty()) return List.of();
+        List<SoundCue> due = new ArrayList<>();
+        sounds.removeIf(s -> {
+            if (now < s.at) return false;
+            if (now - s.at < 180) due.add(s.cue);
+            return true;
+        });
+        return due;
+    }
+
+    public List<Motion> slides(long now) {
+        slides.removeIf(m -> m.done(now));
+        return slides;
+    }
+
+    private void clearMotion() {
+        active.clear();
+        pushes.clear();
+        slides.clear();
+        sounds.clear();
+        clicked = null;
+        release = null;
+    }
 
     /** 换世界 / 断线时清空。 */
     public void reset() {
         tiles = List.of();
         baseline = List.of();
-        active.clear();
-        pushes.clear();
+        clearMotion();
         lastSeq = Long.MIN_VALUE;
         snaps = 0;
         built = 0;
@@ -76,8 +120,7 @@ public final class Animator {
         }
         tiles = next;
         baseline = next;
-        active.clear();
-        pushes.clear();
+        clearMotion();
         lastSeq = seq;
     }
 
@@ -99,37 +142,38 @@ public final class Animator {
             // 首包（刚进世界 / 刚换维度）：只记基线，一条都不播 —— 否则会把环里的旧事件全放一遍
             lastSeq = seq;
             baseline = tiles;
-            active.clear();
-            pushes.clear();
+            clearMotion();
             return;
         }
         long fresh = seq - lastSeq;
         if (fresh <= 0) {
+            if (fresh == 0 && sameHandCounts(baseline, tiles) && !baseline.equals(tiles)) {
+                sortRemaining(baseline, tiles, nowMs);
+                baseline = tiles;
+            }
             return;                                  // 没有新事件：基准不动，等另一半包到齐再算
         }
         lastSeq = seq;
         if (fresh > n) {
             snaps++;                                 // 环里没有那么多条 = 中间漏了
             baseline = tiles;
-            active.clear();
-            pushes.clear();
+            clearMotion();
             return;
         }
         if (fresh > AnimTuning.MAX_NEW_EVENTS) {
             snaps++;                                 // 一次来太多条 = 已经积压，直接追上
             baseline = tiles;
-            active.clear();
-            pushes.clear();
+            clearMotion();
             return;
         }
         List<PlacedTile> prev = baseline;
         baseline = tiles;
         if (prev.isEmpty() || tiles.isEmpty()) {
-            active.clear();
-            pushes.clear();
+            clearMotion();
             return;
         }
 
+        active.removeIf(m -> !tiles.contains(m.target()));
         List<PlacedTile> gone = difference(prev, tiles);
         List<PlacedTile> born = difference(tiles, prev);
         int from = n - (int) fresh;
@@ -141,15 +185,67 @@ public final class Animator {
             if (e.type() == GameEvent.Type.HAND_START) {
                 // 新的一局：把上一局的残余丢掉。注意是 continue 不是 return —— 同一条视图里
                 // 事件可能既带 HAND_START 又带"开局第一打"，return 会把后者一起吞掉。
-                active.clear();
-                pushes.clear();
+                clearMotion();
                 continue;
             }
             int beforeMotions = active.size();
             int beforePushes = pushes.size();
-            plan(gone, born, e, nowMs);
+            plan(prev, gone, born, e, nowMs);
+            SoundCue cue = SoundCue.forEvent(e.type());
+            if (cue != null) {
+                long hit = nowMs;
+                for (int j = beforeMotions; j < active.size(); j++) {
+                    Motion m = active.get(j);
+                    hit = Math.max(hit, m.startMs() + m.durMs());
+                }
+                if (pushes.size() > beforePushes) hit += AnimTuning.PUSH_MS;
+                sounds.add(new Impact(hit, cue));
+            }
             built += (active.size() - beforeMotions) + (pushes.size() - beforePushes);
         }
+        if (pushes.isEmpty()) sortRemaining(prev, tiles, nowMs);
+        else slides.clear();
+    }
+
+    private static boolean sameHandCounts(List<PlacedTile> a, List<PlacedTile> b) {
+        for (int seat = 0; seat < 4; seat++) {
+            if (hand(a, seat).size() != hand(b, seat).size()) return false;
+        }
+        return true;
+    }
+
+    /** 每张旧手牌只匹配一次。先取走抓出的牌、飞入的牌，再按同种牌原次序收拢。 */
+    private void sortRemaining(List<PlacedTile> prev, List<PlacedTile> next, long now) {
+        slides.clear();
+        for (int seat = 0; seat < 4; seat++) {
+            List<PlacedTile> old = hand(prev, seat);
+            List<PlacedTile> dest = hand(next, seat);
+            for (Motion m : active) {
+                old.remove(m.source());
+                dest.remove(m.target());
+            }
+            for (PlacedTile to : dest) {
+                for (int i = 0; i < old.size(); i++) {
+                    PlacedTile src = old.get(i);
+                    if (src.kind() != to.kind()) continue;
+                    old.remove(i);
+                    if (!src.equals(to)) {
+                        double dist = Math.hypot(src.cx() - to.cx(), src.cz() - to.cz());
+                        double lift = dist > 0.2 ? 0.19 : 0.008;
+                        slides.add(new Motion(src, to, now, AnimTuning.SORT_MS, lift));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    private static List<PlacedTile> hand(List<PlacedTile> all, int seat) {
+        List<PlacedTile> out = new ArrayList<>();
+        for (PlacedTile t : all) {
+            if (t.zone() == PlacedTile.Zone.HAND && t.face() == Layout.outward(seat)) out.add(t);
+        }
+        return out;
     }
 
     /** 正在飞的牌（渲染器每帧问一次）。 */
@@ -209,10 +305,11 @@ public final class Animator {
     public Set<PlacedTile> hidden(long nowMs) {
         List<Motion> moving = motions(nowMs);
         List<PushMotion> pushing = pushes(nowMs);
-        if (moving.isEmpty() && pushing.isEmpty()) {
+        if (moving.isEmpty() && pushing.isEmpty() && slides(nowMs).isEmpty()) {
             return Set.of();
         }
         Set<PlacedTile> out = new HashSet<>();
+        for (Motion m : slides(nowMs)) out.add(m.target());
         for (PlacedTile t : tiles) {
             for (Motion m : moving) {
                 if (m.endsAt(t)) {
@@ -246,52 +343,67 @@ public final class Animator {
     // 逐事件造动画
     // ------------------------------------------------------------------
 
-    private void plan(List<PlacedTile> gone, List<PlacedTile> born, AnimEvent e, long now) {
+    private void plan(List<PlacedTile> prev, List<PlacedTile> gone, List<PlacedTile> born,
+                      AnimEvent e, long now) {
+        int seat = e.seat();
+        if (seat < 0 || seat > 3) return;
         switch (e.type()) {
-            case DRAW -> draw(gone, born, e.kind(), AnimTuning.DRAW_MS, AnimTuning.LIFT_DRAW, now);
-            case DRAW_KONG -> drawKong(gone, born, e.kind(), AnimTuning.DRAW_KONG_MS,
-                    AnimTuning.LIFT_DRAW_KONG, now);
-            case DISCARD -> discard(gone, born, e.kind(), now);
-            case PONG -> meld(gone, born, e.kind(), 2, AnimTuning.MELD_MS, AnimTuning.LIFT_MELD, now);
-            case KONG_CONCEALED -> meld(gone, born, e.kind(), 4, AnimTuning.MELD_MS,
-                    AnimTuning.LIFT_MELD, now);
-            case KONG_EXPOSED -> meld(gone, born, e.kind(), 3, AnimTuning.KONG_MS,
-                    AnimTuning.LIFT_MELD, now);
-            case KONG_ADDED -> meld(gone, born, e.kind(), 1, AnimTuning.MELD_MS,
-                    AnimTuning.LIFT_MELD, now);
-            case WIN -> win(gone, born, e.seat(), e.kind(), now);
-            default -> {
-                // DRAW_GAME / ABORT：没有"赢家整手推倒"，保持静态
+            case DRAW, DRAW_KONG -> {
+                // 公开摸牌不携带牌种。只认摸牌人的最右格，不能从整桌差集任选一张。
+                boolean tail = e.type() == GameEvent.Type.DRAW_KONG;
+                PlacedTile src = tail ? last(gone, PlacedTile.Zone.WALL) : first(gone, PlacedTile.Zone.WALL);
+                List<PlacedTile> dest = hand(tiles, seat);
+                if (src != null && !dest.isEmpty()) {
+                    active.add(motion(src, dest.get(0), tail ? AnimTuning.DRAW_KONG_MS : AnimTuning.DRAW_MS,
+                            tail ? AnimTuning.LIFT_DRAW_KONG : AnimTuning.LIFT_DRAW, now + (tail ? 65 : 0)));
+                }
             }
+            case DISCARD -> {
+                PlacedTile dst = last(born, PlacedTile.Zone.RIVER);
+                List<PlacedTile> origin = hand(prev, seat);
+                if (dst == null || origin.isEmpty()) return;
+                boolean local = clicked != null && clicked.kind() == e.kind() && origin.contains(clicked)
+                        && now - grabbedAt + AnimTuning.THROW_GRAB_MS < AnimTuning.GRAB_TIMEOUT_MS;
+                PlacedTile src = local ? clicked : take(origin, e.kind());
+                Motion flight = motion(src, dst, AnimTuning.DISCARD_MS, AnimTuning.LIFT_DISCARD,
+                        local ? Math.max(now, grabbedAt) : now);
+                if (local) {
+                    flight = new Motion(src, dst, flight.startMs(), flight.durMs(), flight.lift(), picked);
+                }
+                active.add(flight);
+                if (local) {
+                    release = flight;
+                    clicked = null;
+                }
+            }
+            case PONG, KONG_CONCEALED, KONG_ADDED, KONG_EXPOSED -> meld(prev, gone, e, now);
+            case WIN -> win(gone, born, seat, e.kind(), now);
+            default -> { }
         }
     }
 
-    /** 摸牌：牌墙那一张 → 手里多出来的那一张。 */
-    private void draw(List<PlacedTile> gone, List<PlacedTile> born, int kind,
-                      int durMs, double lift, long now) {
-        PlacedTile src = first(gone, PlacedTile.Zone.WALL);
-        // 手牌从右往左是"副露 → 摸牌位 → 手牌"；摸牌位在列表里是**第一张**手牌
-        PlacedTile dst = firstByKind(born, kind, PlacedTile.Zone.HAND);
-        if (src == null || dst == null) {
-            return;
-        }
-        active.add(motion(src, dst, durMs, lift, now));
+    private static List<PlacedTile> melds(List<PlacedTile> layout, int seat) {
+        List<PlacedTile> out = byZone(layout, PlacedTile.Zone.MELD);
+        out.removeIf(t -> t.faceDir() != ((seat + 2) & 3));
+        return out;
     }
 
-    /**
-     * 杠后补牌：从牌墙的**另一端**（尾端）飞过来（C2）。
-     *
-     * <p>{@link Layout} 现在把尾端的缺口画在 base 前面那一端，所以板面上最后一张墙牌
-     * 就是这一张；不能再用 {@link #first(List, PlacedTile.Zone)} —— 那是正常摸牌的那一端。</p>
-     */
-    private void drawKong(List<PlacedTile> gone, List<PlacedTile> born, int kind,
-                          int durMs, double lift, long now) {
-        PlacedTile src = last(gone, PlacedTile.Zone.WALL);
-        PlacedTile dst = firstByKind(born, kind, PlacedTile.Zone.HAND);
-        if (src == null || dst == null) {
-            return;
+    private void meld(List<PlacedTile> prev, List<PlacedTile> gone, AnimEvent e, long now) {
+        List<PlacedTile> destinations = melds(tiles, e.seat());
+        // 新副露会令已有各组整体平移，先把旧组配回原牌。
+        for (PlacedTile src : melds(prev, e.seat())) {
+            PlacedTile dst = take(destinations, src.kind());
+            if (dst != null && !src.equals(dst)) active.add(new Motion(src, dst, now, 140, 0.01));
         }
-        active.add(motion(src, dst, durMs, lift, now));
+        List<PlacedTile> old = hand(prev, e.seat());
+        PlacedTile river = first(gone, PlacedTile.Zone.RIVER);
+        for (int i = 0; i < destinations.size(); i++) {
+            PlacedTile dst = destinations.get(i);
+            PlacedTile src = i == destinations.size() - 1 && river != null ? river : take(old, dst.kind());
+            if (src == null) continue;
+            int duration = e.type() == GameEvent.Type.KONG_EXPOSED ? AnimTuning.KONG_MS : AnimTuning.MELD_MS;
+            active.add(motion(src, dst, duration, AnimTuning.LIFT_MELD, now + i * AnimTuning.MELD_STAGGER_MS));
+        }
     }
 
     /**
@@ -326,9 +438,10 @@ public final class Animator {
             return;
         }
         // 从最左往最右倒（+along = 玩家左手边）；和牌张挪到最后，单独强调。
+        old.sort((a, b) -> Double.compare(along(seatIndex, b), along(seatIndex, a)));
         flat.sort((a, b) -> Double.compare(along(seatIndex, b), along(seatIndex, a)));
         for (int i = 0; i < flat.size(); i++) {
-            if (flat.get(i).kind() == winKind && i != flat.size() - 1) {
+            if (flat.get(i).kind() == winKind && flat.get(i).cy() > flat.get(flat.size()-1).cy()) {
                 flat.add(flat.remove(i));
                 break;
             }
@@ -352,6 +465,7 @@ public final class Animator {
                     dst.cx(), dst.cy(), dst.cz(),
                     src.sx(), src.sy(), src.sz(),
                     dst.sx(), dst.sy(), dst.sz(),
+                    src.faceDir(), dst.faceDir(),
                     now + (long) i * AnimTuning.PUSH_STAGGER_MS, AnimTuning.PUSH_MS));
         }
     }
@@ -394,58 +508,10 @@ public final class Animator {
         return ArmRig.alongOf(seat, new ArmRig.Point(t.cx(), 0.0, t.cz()));
     }
 
-    /** 打牌：手里那张 → 牌河新格。 */
-    private void discard(List<PlacedTile> gone, List<PlacedTile> born, int kind, long now) {
-        PlacedTile dst = first(born, PlacedTile.Zone.RIVER);
-        PlacedTile src = firstByKind(gone, kind, PlacedTile.Zone.HAND);
-        if (src == null || dst == null) {
-            return;
-        }
-        active.add(motion(src, dst, AnimTuning.DISCARD_MS, AnimTuning.LIFT_DISCARD, now));
-    }
-
-    /**
-     * 碰 / 杠：手里的（+ 别人牌河里那张）→ 副露带。
-     *
-     * @param fromHand 从手里走几张（碰 2 / 明杠 3 / 暗杠 4 / 补杠 1）
-     */
-    private void meld(List<PlacedTile> gone, List<PlacedTile> born, int kind, int fromHand,
-                      int durMs, double lift, long now) {
-        List<PlacedTile> dsts = byZone(born, PlacedTile.Zone.MELD);
-        if (dsts.isEmpty()) {
-            return;
-        }
-        List<PlacedTile> srcs = new ArrayList<>(4);
-        List<PlacedTile> hand = byKind(gone, kind, PlacedTile.Zone.HAND);
-        for (int i = 0; i < Math.min(fromHand, hand.size()); i++) {
-            srcs.add(hand.get(i));
-        }
-        // 明杠还吃走牌河里那张（碰 / 暗杠 / 补杠没有）
-        List<PlacedTile> river = byKind(gone, kind, PlacedTile.Zone.RIVER);
-        if (!river.isEmpty() && srcs.size() < dsts.size()) {
-            srcs.add(river.get(0));
-        }
-        if (srcs.isEmpty()) {
-            return;
-        }
-        int count = Math.min(srcs.size(), dsts.size());
-        for (int i = 0; i < count; i++) {
-            active.add(motion(srcs.get(i), dsts.get(i), durMs, lift, now));
-        }
-    }
-
     private static Motion motion(PlacedTile src, PlacedTile dst, int preferredMs, double lift, long now) {
-        Motion m = new Motion(dst.kind(), dst.face(),
-                src.cx(), src.cy(), src.cz(),
-                dst.cx(), dst.cy(), dst.cz(),
-                dst.sx(), dst.sy(), dst.sz(),
-                now, preferredMs, lift);
-        int dur = AnimTuning.duration(m.distance(), preferredMs);
-        return dur == preferredMs ? m : new Motion(dst.kind(), dst.face(),
-                src.cx(), src.cy(), src.cz(),
-                dst.cx(), dst.cy(), dst.cz(),
-                dst.sx(), dst.sy(), dst.sz(),
-                now, dur, lift);
+        Motion m = new Motion(src, dst, now, preferredMs, lift);
+        int duration = AnimTuning.duration(m.distance(), preferredMs);
+        return duration == preferredMs ? m : new Motion(src, dst, now, duration, lift);
     }
 
     // ------------------------------------------------------------------
@@ -474,16 +540,6 @@ public final class Animator {
         return out;
     }
 
-    static List<PlacedTile> byKind(List<PlacedTile> list, int kind, PlacedTile.Zone zone) {
-        List<PlacedTile> out = new ArrayList<>(4);
-        for (PlacedTile t : list) {
-            if (t.zone() == zone && (kind < 0 || t.kind() == kind)) {
-                out.add(t);
-            }
-        }
-        return out;
-    }
-
     static PlacedTile first(List<PlacedTile> list, PlacedTile.Zone zone) {
         for (PlacedTile t : list) {
             if (t.zone() == zone) {
@@ -506,21 +562,4 @@ public final class Animator {
         }
         return null;
     }
-
-    static PlacedTile firstByKind(List<PlacedTile> list, int kind, PlacedTile.Zone zone) {
-        PlacedTile loose = null;
-        for (PlacedTile t : list) {
-            if (t.zone() != zone) {
-                continue;
-            }
-            if (kind < 0 || t.kind() == kind) {
-                return t;
-            }
-            if (loose == null) {
-                loose = t;                       // 牌种对不上（暗杠对别人是 -1）就退而求其次
-            }
-        }
-        return loose;
-    }
-
 }

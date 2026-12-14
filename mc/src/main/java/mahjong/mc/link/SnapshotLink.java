@@ -33,6 +33,13 @@ import mahjong.mc.layout.TableSnapshot;
  */
 public final class SnapshotLink {
 
+    public static int publicKind(mahjong.game.GameEvent event) {
+        return switch (event.type) {
+            case DRAW, DRAW_KONG, KONG_CONCEALED -> -1;
+            default -> event.kind;
+        };
+    }
+
     private SnapshotLink() {
     }
 
@@ -49,7 +56,7 @@ public final class SnapshotLink {
             seats[s.index()] = new TableSnapshot.SeatState(
                     h.concealedTiles(),
                     melds(h, s == viewer),
-                    kinds(g.river(s)));
+                    kinds(g.river(s)), g.drawnFor(s) >= 0);
         }
         int winner = g.winner() == null ? -1 : g.winner().index();
         return new TableSnapshot(seats, g.wall().remaining(), viewer.index(), kinds(g.hand(viewer)),

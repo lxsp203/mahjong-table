@@ -32,7 +32,7 @@ import mahjong.mc.server.ServerTables;
  * G 的开发验收钩子：工作目录放 {@code .mob-test}，专用服务端会自己：
  *
  * <ol>
- *   <li>在 y=100 铺一块平台、放一张 5×5 牌桌；</li>
+ *   <li>在 y=100 铺一块平台、放一张 4×4 牌桌；</li>
  *   <li>补 1 个假座位（AI 真人）让桌子在 20 秒后开局；</li>
  *   <li>在桌边生成 3 个村民；如果装了 Touhou Little Maid，再生成 1 个女仆；</li>
  *   <li>等到第 30 秒，检查 {@code MobSeats} 的绑定 / 到座数量，写 {@code mob-report.txt} 并停服。</li>
@@ -122,15 +122,15 @@ public final class DevMobSeats {
         // 专门验"这一侧被真人占了，女仆绕桌去补另外三个座"这条兜底路径。
         if (Files.exists(CROSS_FLAG)) {
             spawnVillager(MASTER.getX() + 7.0, MASTER.getZ() + 1.5);
-            spawnVillager(MASTER.getX() + 7.0, MASTER.getZ() + 2.5);
+            spawnVillager(MASTER.getX() + 7.0, MASTER.getZ() + 2.0);
             spawnVillager(MASTER.getX() + 7.0, MASTER.getZ() + 3.5);
         } else {
             // 装了 TLM 时，西侧放女仆、南/北放村民；没装时三只都是村民。
-            boolean maid = spawnMaidIfLoaded(MASTER.getX() - 3.0, MASTER.getZ() + 2.5); // 西
-            spawnVillager(MASTER.getX() + 2.5, MASTER.getZ() + 7.0);                     // 南
-            spawnVillager(MASTER.getX() + 2.5, MASTER.getZ() - 3.0);                     // 北
+            boolean maid = spawnMaidIfLoaded(MASTER.getX() - 3.0, MASTER.getZ() + 2.0); // 西
+            spawnVillager(MASTER.getX() + 2.0, MASTER.getZ() + 7.0);                     // 南
+            spawnVillager(MASTER.getX() + 2.0, MASTER.getZ() - 3.0);                     // 北
             if (!maid) {
-                spawnVillager(MASTER.getX() - 3.0, MASTER.getZ() + 2.5);                 // 西（无 TLM 时）
+                spawnVillager(MASTER.getX() - 3.0, MASTER.getZ() + 2.0);                 // 西（无 TLM 时）
             }
         }
         for (UUID id : spawned) {

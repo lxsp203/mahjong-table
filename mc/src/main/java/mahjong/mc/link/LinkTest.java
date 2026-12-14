@@ -11,6 +11,7 @@ import mahjong.core.Meld;
 import mahjong.core.Scorer;
 import mahjong.core.Seat;
 import mahjong.core.Tile;
+import mahjong.core.WinChecker;
 import mahjong.game.GameState;
 import mahjong.game.GameState.Option;
 import mahjong.game.SeatView;
@@ -63,6 +64,7 @@ public final class LinkTest {
     public static void main(String[] args) {
         System.out.println("[L1] 一整局：每一步都把真状态翻成快照并验 8 条不变量");
 
+        checkWaitHints();
         int totalSteps = 0;
         for (int i = 0; i < HANDS; i++) {
             long seed = 700001L + i * 7919L;
@@ -311,12 +313,68 @@ public final class LinkTest {
         TableSnapshot[] snaps = new TableSnapshot[4];
         for (Seat v : Seat.values()) {
             snaps[v.index()] = SnapshotLink.of(g, v);
+            if (g.phase() != GameState.Phase.ENDED) checkWaitView(g, v, snaps[v.index()]);
             String bad = verifyOne(g, snaps[v.index()], v);
             if (bad != null) {
                 return "viewer=" + v + "：" + bad;
             }
         }
         return verifySamePublic(g, snaps);
+    }
+
+    /** 逐座位用实际手牌和独立的公开计数对照客户端快照。 */
+    private static void checkWaitView(GameState game, Seat seat, TableSnapshot snapshot) {
+        var hints = new WaitHints(snapshot);
+        var view = AiView.of(game, seat);
+        var hand = view.hand();
+        boolean discard = hand.concealedTiles() % 3 == 2;
+        boolean ready = false;
+        for (int d = -1; d < Tile.KIND_COUNT; d++) {
+            if (discard ? d < 0 || hand.count(d) == 0 : d >= 0) continue;
+            if (discard) hand.remove(d);
+            var result = discard ? hints.afterDiscard(d) : hints.current();
+            var expected = WinChecker.waitingTiles(hand);
+            int total = 0;
+            boolean match = true;
+            for (var out : result.outs()) {
+                int k = out.kind();
+                int left = 4 - view.visibleCount(k) - hand.count(k) - (k == d ? 1 : 0);
+                match &= expected.get(k) && left == out.unseen();
+                total += left;
+                expected.clear(k);
+            }
+            ready |= total > 0;
+            report(match && expected.isEmpty() && result.unseen() == total ? null : "听口或未见数不符",
+                    seat + " 舍牌 " + d);
+            if (discard) hand.add(d);
+        }
+        if (discard) report(ready == hints.canReady() ? null : "可听状态不符", seat + " 预览");
+    }
+
+    private static void checkWaitHints() {
+        var seats = TableSnapshot.initial(0).seats();
+        int[] pairs = {0,0, 3,3, 7,7, 10,10, 16,16, 22,22, 30,30};
+        var hints = new WaitHints(new TableSnapshot(seats, 83, 0, pairs));
+        report(hints.afterDiscard(30).outs().equals(List.of(new WaitHints.Out(30, 2))) ? null
+                : "舍牌也算已知", "七对");
+        report(hints.afterDiscard(31) == WaitHints.NONE && hints.afterDiscard(-1) == WaitHints.NONE
+                ? null : "错误牌位仍有提示", "无效牌位");
+        seats[0] = TableSnapshot.SeatState.plain(13);
+        seats[1] = new TableSnapshot.SeatState(10, List.of(new int[]{-1,-1,-1,-1}), new int[]{30});
+        var waiting = Arrays.copyOf(pairs, 13);
+        hints = new WaitHints(new TableSnapshot(seats, 63, 0, waiting));
+        report(hints.current().unseen() == 2 ? null : "隐蔽副露不能扣减", "暗杠");
+        seats[1] = new TableSnapshot.SeatState(10, List.of(new int[]{30,30,30}), new int[0]);
+        hints = new WaitHints(new TableSnapshot(seats, 60, 0, waiting));
+        report(!hints.current().ready() && hints.current().outs().size() == 1
+                && hints.current().unseen() == 0 ? null : "已出尽的听口", "死听");
+        seats[0] = new TableSnapshot.SeatState(10, List.of(new int[]{2,2,2,2}), new int[0]);
+        var kong = new int[]{0,1, 9,10,11, 18,19,20, 29,29};
+        hints = new WaitHints(new TableSnapshot(seats, 50, 0, kong));
+        report(hints.current().outs().equals(List.of(new WaitHints.Out(2, 0))) ? null
+                : "自己的杠应扣足四张", "杠后听牌");
+        hints = new WaitHints(new TableSnapshot(seats, 50, -1, null));
+        report(!hints.canReady() && hints.current().outs().isEmpty() ? null : "旁观拿到听牌", "旁观");
     }
 
     private static String verifyOne(GameState g, TableSnapshot s, Seat viewer) {

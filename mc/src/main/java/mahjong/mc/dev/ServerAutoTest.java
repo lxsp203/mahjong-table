@@ -1,5 +1,6 @@
 package mahjong.mc.dev;
 
+import mahjong.mc.layout.TableSize;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -217,23 +218,40 @@ public final class ServerAutoTest {
         if (ServerTables.table(level, TABLE_POS) != null) {
             ServerTables.unregister(level, TABLE_POS);
         }
-        for (int dx = 0; dx < 5; dx++) {
-            for (int dz = 0; dz < 5; dz++) {
+        for (int dx = 0; dx < TableSize.STANDARD.side; dx++) {
+            for (int dz = 0; dz < TableSize.STANDARD.side; dz++) {
                 level.setBlockAndUpdate(TABLE_POS.offset(dx, 0, dz),
                         ModBlocks.TABLE.get().defaultBlockState()
-                                .setValue(TableBlock.PART, dx + 5 * dz));
+                                .setValue(TableBlock.PART, TableSize.STANDARD.part(dx, dz)));
             }
         }
         // 别用 setBlock 的返回值：同一个存档重跑时"状态没变"也会返回 false，那不是失败
         boolean ok = true;
-        for (int dx = 0; dx < 5; dx++) {
-            for (int dz = 0; dz < 5; dz++) {
+        for (int dx = 0; dx < TableSize.STANDARD.side; dx++) {
+            for (int dz = 0; dz < TableSize.STANDARD.side; dz++) {
                 var state = level.getBlockState(TABLE_POS.offset(dx, 0, dz));
                 ok &= state.is(ModBlocks.TABLE.get())
-                        && state.getValue(TableBlock.PART) == dx + 5 * dz;
+                        && state.getValue(TableBlock.PART) == TableSize.STANDARD.part(dx, dz);
             }
         }
-        check(ok, "25 块牌桌都放下去了");
+        check(ok, "16 块牌桌都放下去了");
+        // 新旧桌紧挨着放。先拆旧桌远角，再从新桌子块拆除并恢复，防止按错进位数串桌。
+        var block = ModBlocks.TABLE.get();
+        BlockPos old = TABLE_POS.offset(4, 0, 0);
+        for (int x=0; x<5; x++) for (int z=0; z<5; z++) {
+            level.setBlockAndUpdate(old.offset(x,0,z), block.defaultBlockState()
+                    .setValue(TableBlock.PART, TableSize.LEGACY.part(x,z)));
+        }
+        var corner = old.offset(4,0,4);
+        check(TableBlock.masterPos(corner, level.getBlockState(corner)).equals(old), "旧桌角回推主块");
+        level.removeBlock(corner, false);
+        check(level.isEmptyBlock(old) && level.getBlockState(TABLE_POS.offset(3,0,3)).is(block), "拆旧桌不动新桌");
+        level.removeBlock(TABLE_POS.offset(3,0,3), false);
+        check(level.isEmptyBlock(TABLE_POS) && level.isEmptyBlock(TABLE_POS.offset(0,0,3)), "从新桌角拆除整桌");
+        level.setBlockAndUpdate(TABLE_POS, block.defaultBlockState());
+        block.setPlacedBy(level, TABLE_POS, block.defaultBlockState(), null, net.minecraft.world.item.ItemStack.EMPTY);
+        check(level.getBlockState(TABLE_POS.offset(3,0,3)).is(block)
+                && level.isEmptyBlock(old), "新桌实际放置只占 4×4");
         driver = ServerTables.driver(level, TABLE_POS);
         table = driver.table();
         check(table != null, "方块实体登记出了桌子");
@@ -472,7 +490,7 @@ public final class ServerAutoTest {
         for (int i = 0; i < 4 && seats; i++) {
             TableSnapshot.SeatState a = before.seats()[i];
             TableSnapshot.SeatState b = after.seats()[i];
-            seats = a.handCount() == b.handCount()
+            seats = a.handCount() == b.handCount() && a.hasDraw() == b.hasDraw()
                     && a.river().length == b.river().length
                     && a.melds().size() == b.melds().size();
         }
@@ -480,14 +498,26 @@ public final class ServerAutoTest {
         check(after.winnerSeat() == before.winnerSeat() && after.winTile() == before.winTile(),
                 "线格式：胜负字段");
 
-        ClientboundSeatState state = new ClientboundSeatState(TABLE_POS, 7, 2, Table.Phase.RUNNING,
+        for (Seat seat : Seat.values()) {
+            var own = mahjong.mc.net.ClientboundHand.forSeat(TABLE_POS, table, seat);
+            FriendlyByteBuf handBuf = new FriendlyByteBuf(Unpooled.buffer());
+            mahjong.mc.net.ClientboundHand.encode(own, handBuf);
+            var decoded = mahjong.mc.net.ClientboundHand.decode(handBuf);
+            handBuf.release();
+            check(decoded.session == table.session && decoded.seq == after.animSeq()
+                    && decoded.handNumber == table.handNumber() && decoded.seat == seat.index()
+                    && decoded.hasDraw == (seat == table.dealer())
+                    && java.util.Arrays.equals(decoded.kinds, own.kinds)
+                    && java.util.Arrays.deepEquals(decoded.melds, own.melds), "手牌包往返 " + seat);
+        }
+        ClientboundSeatState state = new ClientboundSeatState(TABLE_POS, 42L, 8L, 13, 7, 2, Table.Phase.RUNNING,
                 false, GameState.Phase.SELF_ACTION, Table.Mode.MONEY, false, 123, 1,
                 Table.Waiting.RESPONSE, 45, true, false, false, 66,
                 List.of(new GameState.Option(GameState.ActionType.DISCARD, 5)));
         FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
         ClientboundSeatState.encode(state, buf);
         ClientboundSeatState copy = ClientboundSeatState.decode(buf);
-        check(copy.table.equals(state.table) && copy.handNumber == state.handNumber
+        check(copy.seq == state.seq && copy.action == state.action && copy.session == state.session && copy.table.equals(state.table) && copy.handNumber == state.handNumber
                         && copy.seat == state.seat && copy.escrow == state.escrow
                         && copy.remainingTicks == state.remainingTicks
                         && copy.waitingSeat == state.waitingSeat

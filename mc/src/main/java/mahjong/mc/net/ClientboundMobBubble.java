@@ -1,50 +1,62 @@
 package mahjong.mc.net;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
 import java.util.function.Supplier;
-
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkEvent;
+import mahjong.mc.anim.SeatMotion.Cue;
+import mahjong.mc.client.TableGuests;
+import mahjong.mc.mob.MobChat;
 
-import mahjong.mc.client.ClientBubbles;
+/** 按桌同步入座名单和动作。只传公开座位和河位，无手牌、候选动作或牌种。 */
+public record ClientboundMobBubble(BlockPos table, long session, int hand, List<Actor> actors) {
+    public record Actor(int id, UUID uuid, int seat, boolean maid, Cue cue, int focus, int river, String text) {}
 
-/**
- * S2C：女仆 / 村民头顶的一句聊天气泡（不是聊天栏）。
- *
- * <p>只在“真人出牌”时由服务端触发；客户端自己画气泡，所以不会进聊天栏，
- * 也不会被 E 的静音规则影响。{@code style} 只是配色：0 = 女仆（关心），
- * 1 = 村民（嘴臭）。</p>
- */
-public final class ClientboundMobBubble {
-
-    /** 一句话最多多长，防畸形包。 */
-    private static final int MAX_LEN = 96;
-
-    public final int entityId;
-    public final int style;
-    public final String text;
-
-    public ClientboundMobBubble(int entityId, int style, String text) {
-        this.entityId = entityId;
-        this.style = style;
-        this.text = text == null ? "" : text;
-    }
-
-    public static void encode(ClientboundMobBubble m, FriendlyByteBuf buf) {
-        buf.writeVarInt(m.entityId);
-        buf.writeVarInt(m.style);
-        buf.writeUtf(m.text, MAX_LEN);
+    public void encode(FriendlyByteBuf buf) {
+        buf.writeBlockPos(table).writeLong(session);
+        buf.writeVarInt(hand).writeByte(actors.size());
+        for (var a : actors) {
+            buf.writeVarInt(a.id).writeUUID(a.uuid).writeByte(a.seat).writeBoolean(a.maid);
+            buf.writeEnum(a.cue).writeByte(a.focus).writeByte(a.river);
+            buf.writeUtf(a.text, 64);
+        }
     }
 
     public static ClientboundMobBubble decode(FriendlyByteBuf buf) {
-        return new ClientboundMobBubble(buf.readVarInt(), buf.readVarInt(),
-                buf.readUtf(MAX_LEN));
+        var pos = buf.readBlockPos();
+        long session = buf.readLong();
+        int hand = buf.readVarInt(), count = buf.readUnsignedByte();
+        if (count > 4) throw new IllegalArgumentException("座位超过四个");
+        List<Actor> cast = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) cast.add(new Actor(buf.readVarInt(), buf.readUUID(),
+                buf.readUnsignedByte(), buf.readBoolean(), buf.readEnum(Cue.class),
+                buf.readByte(), buf.readByte(), buf.readUtf(64)));
+        return new ClientboundMobBubble(pos, session, hand, cast);
     }
 
-    public static void handle(ClientboundMobBubble m, Supplier<NetworkEvent.Context> ctx) {
-        ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                () -> () -> ClientBubbles.push(m.entityId, m.style, m.text)));
+    public void handle(Supplier<NetworkEvent.Context> ctx) {
+        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> TableGuests.receive(this));
         ctx.get().setPacketHandled(true);
+    }
+
+    /** 客户端只能选择预置短语与目标。 */
+    public record Request(long session, int seat, UUID target, Cue cue) {
+        public void encode(FriendlyByteBuf buf) {
+            buf.writeLong(session).writeByte(seat);
+            buf.writeUUID(target).writeEnum(cue);
+        }
+        public static Request decode(FriendlyByteBuf buf) {
+            return new Request(buf.readLong(), buf.readUnsignedByte(), buf.readUUID(), buf.readEnum(Cue.class));
+        }
+        public void handle(Supplier<NetworkEvent.Context> ctx) {
+            var sender = ctx.get().getSender();
+            if (sender != null && seat < 4 && cue.social()) MobChat.request(sender, this);
+            ctx.get().setPacketHandled(true);
+        }
     }
 }

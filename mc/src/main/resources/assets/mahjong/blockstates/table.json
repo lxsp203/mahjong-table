@@ -1,29 +1,5 @@
 {
   "variants": {
-    "part=0": { "model": "mahjong:block/table" },
-    "part=1": { "model": "mahjong:block/table" },
-    "part=2": { "model": "mahjong:block/table" },
-    "part=3": { "model": "mahjong:block/table" },
-    "part=4": { "model": "mahjong:block/table" },
-    "part=5": { "model": "mahjong:block/table" },
-    "part=6": { "model": "mahjong:block/table" },
-    "part=7": { "model": "mahjong:block/table" },
-    "part=8": { "model": "mahjong:block/table" },
-    "part=9": { "model": "mahjong:block/table" },
-    "part=10": { "model": "mahjong:block/table" },
-    "part=11": { "model": "mahjong:block/table" },
-    "part=12": { "model": "mahjong:block/table" },
-    "part=13": { "model": "mahjong:block/table" },
-    "part=14": { "model": "mahjong:block/table" },
-    "part=15": { "model": "mahjong:block/table" },
-    "part=16": { "model": "mahjong:block/table" },
-    "part=17": { "model": "mahjong:block/table" },
-    "part=18": { "model": "mahjong:block/table" },
-    "part=19": { "model": "mahjong:block/table" },
-    "part=20": { "model": "mahjong:block/table" },
-    "part=21": { "model": "mahjong:block/table" },
-    "part=22": { "model": "mahjong:block/table" },
-    "part=23": { "model": "mahjong:block/table" },
-    "part=24": { "model": "mahjong:block/table" }
+    "": { "model": "mahjong:block/table" }
   }
 }

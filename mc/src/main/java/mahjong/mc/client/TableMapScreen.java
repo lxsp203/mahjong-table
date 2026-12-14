@@ -5,7 +5,6 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 
 import mahjong.core.Seat;
@@ -46,9 +45,6 @@ import mahjong.mc.wire.PublicTable;
  * 所有牌一律**正着画**（不跟着四边旋转）—— 俯视图是给人读的，转着读更累。
  */
 public final class TableMapScreen extends Screen {
-
-    private static final ResourceLocation ATLAS =
-            new ResourceLocation(MahjongMod.MODID, "textures/block/table_atlas.png");
 
     /** 手牌：基准尺寸（按 side=360 设计，其余窗口按比例缩）。 */
     private static final int HAND_W = 12;
@@ -299,7 +295,7 @@ public final class TableMapScreen extends Screen {
      * 这一行正好压在物品栏上（截图里能看到）。现在和标题同一行：标题在卡片左上角外，
      * 页脚右对齐到窗口右边 —— 两段都在卡片上方，永远不会碰到物品栏。</p>
      *
-     * <p>文案也缩短了：模式（真钱/只记分）已经在 M / J 里，这里只留"Esc + 托管"，
+     * <p>文案也缩短了：模式（真钱/只记分）已经在 牌桌详情 / 座位面板 里，这里只留"Esc + 托管"，
      * 免得 320 逻辑宽时和中间的方位字撞上。</p>
      */
     private void drawFooter(GuiGraphics g, ClientboundSeatState state) {
@@ -374,7 +370,7 @@ public final class TableMapScreen extends Screen {
     private void drawTile(GuiGraphics g, int rel, int along, int depth, int w, int h, int kind) {
         int[] p = place(rel, along, depth, w, h);
         int[] r = TileAtlas.rect(TileAtlas.slot(kind));
-        g.blit(ATLAS, p[0], p[1], w, h, r[0], r[1], TileAtlas.FACE_W, TileAtlas.FACE_H,
+        g.blit(TableSkins.tileAtlas(table), p[0], p[1], w, h, r[0], r[1], TileAtlas.FACE_W, TileAtlas.FACE_H,
                 TileAtlas.SIZE, TileAtlas.SIZE);
     }
 
@@ -382,7 +378,7 @@ public final class TableMapScreen extends Screen {
     private void drawSprite(GuiGraphics g, int x, int y, int w, int h, int[] rect) {
         int rw = rect[2] - rect[0];
         int rh = rect[3] - rect[1];
-        g.blit(ATLAS, x, y, w, h, rect[0], rect[1], rw, rh, TileAtlas.SIZE, TileAtlas.SIZE);
+        g.blit(TableSkins.tableFor(TableSkins.styleAt(table)).atlas, x, y, w, h, rect[0], rect[1], rw, rh, TileAtlas.SIZE, TileAtlas.SIZE);
     }
 
     private static void outline(GuiGraphics g, int x0, int y0, int x1, int y1, int color) {

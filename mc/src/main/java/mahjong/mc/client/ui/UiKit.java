@@ -7,6 +7,9 @@ import net.minecraft.resources.ResourceLocation;
 
 import mahjong.mc.MahjongMod;
 import mahjong.mc.layout.UiAtlas;
+import mahjong.mc.layout.TileAtlas;
+import mahjong.mc.client.TableSkins;
+import net.minecraft.core.BlockPos;
 import mahjong.mc.layout.UiTheme;
 
 /**
@@ -104,9 +107,10 @@ public final class UiKit {
      *
      * @param kind 牌种；{@code < 0} 画牌背
      */
-    public static void tileIcon(GuiGraphics g, int x, int y, int w, int h, int kind) {
-        int[] r = UiAtlas.mini(UiAtlas.miniSlot(kind));
-        blit(g, x, y, w, h, r[0], r[1], r[2], r[3]);
+    public static void tileIcon(GuiGraphics g, BlockPos table, int x, int y, int w, int h, int kind) {
+        int[] r = TileAtlas.rect(TileAtlas.slot(kind));
+        g.blit(TableSkins.tileAtlas(table), x, y, w, h, r[0], r[1], TileAtlas.FACE_W, TileAtlas.FACE_H,
+                TileAtlas.SIZE, TileAtlas.SIZE);
     }
 
     /** 手牌槽位的推荐高度（按 128:176 的牌面比例）。 */

@@ -394,9 +394,8 @@ public final class RenderTable {
     private static List<Quad> buildQuads(TableSnapshot snap) {
         List<Quad> out = new ArrayList<>(2400);
         String only = System.getProperty("scene", "all");
-        boolean table = only.equals("all") || only.startsWith("table") || only.equals("felt");
+        boolean table = only.equals("all") || only.startsWith("table") || only.equals("felt") || only.equals("winds");
         boolean tiles = only.equals("all") || only.equals("tiles") || only.equals("table-tiles");
-        boolean winds = only.equals("all") || only.equals("winds");
         boolean dice = only.equals("all") || only.equals("dice");
         if (table) {
             addTable(out);
@@ -406,9 +405,6 @@ public final class RenderTable {
         }
         if (dice) {
             addDice(out);
-        }
-        if (winds) {
-            addWinds(out);
         }
         return out;
     }
@@ -554,7 +550,7 @@ public final class RenderTable {
             q.nx = nx;
             q.ny = ny;
             q.nz = nz;
-            q.lit = faceLight(nx, ny, nz);
+            q.lit = Math.min(1f, faceLight(nx, ny, nz) * TileAtlas.materialLight(slot));
             setV(q, 0, x0, y0, z0);
             setV(q, 1, x1, y1, z1);
             setV(q, 2, x2, y2, z2);
@@ -571,6 +567,7 @@ public final class RenderTable {
         for (PlacedTile t : Layout.layout(snap)) {
             TileGeo.emit(t, (float) FELT_Y, sink);
         }
+        TileGeo.emitDealer(TileGeo.dealer(Integer.getInteger("dealer", 0) & 3), (float) FELT_Y, sink);
     }
     // ---- 骰子 ----
 
@@ -624,73 +621,6 @@ public final class RenderTable {
         if (Boolean.getBoolean("debug")) {
             out.get(out.size() - 1).flat = 0xFFFF8000;
         }
-    }
-
-    // ---- 东南西北 ----
-
-    private static final String[] WINDS = {"東", "南", "西", "北"};
-    private static final double WIND_R = 0.90;
-    private static final double WIND_CARD = 0.30;
-
-    private static void addWinds(List<Quad> out) {
-        for (int seat = 0; seat < 4; seat++) {
-            double dx = seat == 0 ? 1 : (seat == 2 ? -1 : 0);
-            double dz = seat == 1 ? 1 : (seat == 3 ? -1 : 0);
-            double px = dx * WIND_R;
-            double pz = dz * WIND_R;
-            double midY = FELT_Y + 0.19;
-            // 牌面"向右"：从自己那一侧看过去是正的
-            double rx = dz;
-            double rz = -dx;
-            double hw = WIND_CARD / 2;
-
-            Quad q = newQuad(out);
-            q.tex = windCard(WINDS[seat]);
-            q.rx = 0;
-            q.ry = 0;
-            q.rw = q.tex.w;
-            q.rh = q.tex.h;
-            q.cutout = true;
-            // 只画正对自己那一侧的那一面：背面是镜像字，画出来像渲染 bug
-            q.unlit = true;
-            q.twoSided = false;
-            if (Boolean.getBoolean("debug")) {
-                q.flat = 0xFF00FF00;
-            }
-            q.nx = dx;
-            q.ny = 0;
-            q.nz = dz;
-            set(q,
-                    px - rx * hw, midY - hw, pz - rz * hw,
-                    px + rx * hw, midY - hw, pz + rz * hw,
-                    px + rx * hw, midY + hw, pz + rz * hw,
-                    px - rx * hw, midY + hw, pz - rz * hw);
-            q.u[0] = 0;
-            q.u[1] = q.tex.w;
-            q.u[2] = q.tex.w;
-            q.u[3] = 0;
-            q.v[0] = q.tex.h;
-            q.v[1] = q.tex.h;
-            q.v[2] = 0;
-            q.v[3] = 0;
-        }
-    }
-
-    private static Tex windCard(String ch) {
-        BufferedImage img = new BufferedImage(128, 128, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-                RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-        g.setFont(new Font("Microsoft YaHei", Font.BOLD, 104));
-        Shape s = g.getFont().createGlyphVector(g.getFontRenderContext(), ch).getOutline();
-        java.awt.geom.Rectangle2D b = s.getBounds2D();
-        g.translate(64 - b.getCenterX(), 64 - b.getCenterY());
-        g.setPaint(new GradientPaint(0, -46, new Color(0xFF, 0xE3, 0xA3),
-                0, 46, new Color(0x3F, 0xA4, 0x6E)));
-        g.fill(s);
-        g.dispose();
-        return new Tex(img);
     }
 
     // ================================================================

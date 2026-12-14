@@ -316,6 +316,11 @@ public final class GameState {
         return lastDrawnKind;
     }
 
+    public int drawnFor(Seat seat) {
+        if (phase == Phase.ENDED) return seat == winner ? winTile : -1;
+        return phase == Phase.SELF_ACTION && turn == seat && !mustDiscardOnly ? lastDrawnKind : -1;
+    }
+
     public Seat lastDiscardSeat() {
         return lastDiscardSeat;
     }

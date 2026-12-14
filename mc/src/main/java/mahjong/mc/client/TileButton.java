@@ -1,6 +1,7 @@
 package mahjong.mc.client;
 
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.BlockPos;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
@@ -33,16 +34,18 @@ public final class TileButton extends Button {
      * 这个按钮代表哪一张牌；{@code < 0} 会画成牌背（{@link TileAtlas#slot} 兜底）。
      */
     private final int kind;
+    private final BlockPos table;
 
-    private TileButton(int x, int y, int w, int h, int kind, OnPress onPress) {
+    private TileButton(BlockPos table, int x, int y, int w, int h, int kind, OnPress onPress) {
         super(x, y, w, h, Component.literal(kind < 0 ? "?" : Tile.name(kind)), onPress,
                 DEFAULT_NARRATION);
         this.kind = kind;
+        this.table = table;
     }
 
     /** 造一张牌面按钮。 */
-    public static TileButton of(int x, int y, int w, int h, int kind, OnPress onPress) {
-        return new TileButton(x, y, w, h, kind, onPress);
+    public static TileButton of(BlockPos table, int x, int y, int w, int h, int kind, OnPress onPress) {
+        return new TileButton(table, x, y, w, h, kind, onPress);
     }
 
     /** 宽度固定时，按牌面比例算出来的高度。 */
@@ -57,7 +60,7 @@ public final class TileButton extends Button {
         int w = getWidth();
         int h = getHeight();
 
-        drawTile(g, x, y, w, h, kind);
+        drawTile(g, table, x, y, w, h, kind);
 
         if (!this.active) {
             // 不能打的牌（响应窗口里点不了）：压一层暗，仍看得清是哪张
@@ -82,12 +85,12 @@ public final class TileButton extends Button {
     /**
      * 把一张牌面画进任意矩形（HUD 也用这个，所以单独暴露成静态方法）。
      *
-     * <p>读的是 {@code ui.png} 里的 <b>128×176 全尺寸</b>牌面（GUI 图集，无 mipmap），
+     * <p>读的是当前皮肤图集 里的 <b>128×176 全尺寸</b>牌面（GUI 图集，无 mipmap），
      * 按目标矩形缩小。以前是 32×44，GUI scale 2 下会被放大，糊。</p>
      *
      * @param kind 牌种；{@code < 0} 画牌背
      */
-    public static void drawTile(GuiGraphics g, int x, int y, int w, int h, int kind) {
-        UiKit.tileIcon(g, x, y, w, h, kind);
+    public static void drawTile(GuiGraphics g, BlockPos table, int x, int y, int w, int h, int kind) {
+        UiKit.tileIcon(g, table, x, y, w, h, kind);
     }
 }

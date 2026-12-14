@@ -1,5 +1,7 @@
 package mahjong.mc.server;
 
+import mahjong.mc.layout.TableSize;
+import mahjong.mc.block.TableBlock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -39,7 +41,6 @@ import mahjong.mc.item.WalletItem;
 import mahjong.mc.layout.DealPlan;
 import mahjong.mc.layout.TableGeom;
 import mahjong.mc.layout.ViewSeat;
-import mahjong.mc.link.SnapshotLink;
 import mahjong.mc.mob.MobChat;
 import mahjong.mc.mob.MobSeats;
 import mahjong.mc.net.ClientboundHand;
@@ -208,7 +209,7 @@ public final class ServerTables {
     /** 放 {@code .v2-stop}：服务器每 20 tick 看一次，看到就停服（给自动验收收尾用）。 */
     private static final java.nio.file.Path V2_STOP_FLAG = java.nio.file.Path.of(".v2-stop");
     /**
-     * 放 {@code .v2-table}：开服时在 (16,100,16) 放一张 5×5 牌桌（V2 的专用服务器没有"摆桌"的客户端）。
+     * 放 {@code .v2-table}：开服时在 (16,100,16) 放一张 4×4 牌桌（V2 的专用服务器没有"摆桌"的客户端）。
      */
     private static final java.nio.file.Path V2_TABLE_FLAG = java.nio.file.Path.of(".v2-table");
     private static int mockSeq;
@@ -337,10 +338,10 @@ public final class ServerTables {
         }
 
         TableStore.get(level).remove(master);
-        force(level, master, false);
+        if (Boolean.TRUE.equals(FORCED.remove(key))) force(level, master, false);
         SETTLED.remove(key);
         LAST_VERSION.remove(key);
-        MobChat.forget(key);
+        MobChat.forget(level, key);
     }
 
     /** 玩家坐的桌子（没有就 null）。<b>不看玩家当前在哪个维度</b>。 */
@@ -402,6 +403,7 @@ public final class ServerTables {
                     notice(player, m.kind(), m.text());
                 }
             } else if (event instanceof TableDriver.Event.Seated s) {
+                for (TableDriver other : DRIVERS.values()) other.cancelQueue(s.player());
                 SEATED.put(s.player(), key);
                 ServerPlayer player = server.getPlayerList().getPlayer(s.player());
                 if (player != null) {
@@ -414,7 +416,13 @@ public final class ServerTables {
                         name(server, s.player()), s.seat(), s.amount(),
                         DRIVERS.containsKey(key) ? DRIVERS.get(key).table().humanCount() : 0);
             } else if (event instanceof TableDriver.Event.Freed f) {
-                SEATED.remove(f.player());
+                if (!SEATED.remove(f.player(), key)) {
+                    MahjongMod.LOG.warn("[mahjong] 跳过已处理或其他桌的退款 {} {}", key, f.player());
+                    continue;
+                }
+                ServerPlayer leaving = server.getPlayerList().getPlayer(f.player());
+                if (leaving != null) ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> leaving),
+                        ClientboundHand.clear(key.pos()));
                 SEATED_PLAYERS.remove(f.player());
                 refund(level, key, f.player(), f.amount(), f.reason());
             } else if (event instanceof TableDriver.Event.HandStarted h) {
@@ -440,9 +448,7 @@ public final class ServerTables {
         }
         ServerPlayer player = server.getPlayerList().getPlayer(uuid);
         if (player == null) {
-            if (amount > 0) {
-                pending.set(uuid, amount);
-            }
+            pending.set(uuid, amount);
             return;
         }
         if (amount > 0) {
@@ -475,6 +481,11 @@ public final class ServerTables {
 
         ServerPlayers(MinecraftServer server) {
             this.server = server;
+        }
+
+        @Override
+        public boolean available(UUID uuid) {
+            return !SEATED.containsKey(uuid);
         }
 
         @Override
@@ -588,10 +599,16 @@ public final class ServerTables {
             return;
         }
         TableDriver d = driver(level, master);
+        double half = TableBlock.sizeAt(level, master).half;
         Seat seat = Seat.of(ViewSeat.of(
-                player.getX() - (master.getX() + 2.5),
-                player.getZ() - (master.getZ() + 2.5)));
+                player.getX() - (master.getX() + half),
+                player.getZ() - (master.getZ() + half)));
         d.sit(seat, player.getUUID(), level.getGameTime());
+        if (d.queuePosition(player.getUUID()) > 0) {
+            for (TableDriver other : DRIVERS.values()) {
+                if (other != d) other.cancelQueue(player.getUUID());
+            }
+        }
         dispatch(level, ref(level, master), d.drainEvents());
     }
 
@@ -625,6 +642,12 @@ public final class ServerTables {
     private static void leave(ServerPlayer player) {
         TableRef key = SEATED.get(player.getUUID());
         if (key == null) {
+            for (TableDriver other : DRIVERS.values()) {
+                if (other.cancelQueue(player.getUUID())) {
+                    toast(player, "已取消排队");
+                    return;
+                }
+            }
             chat(player, "你没坐在麻将桌上");
             return;
         }
@@ -855,6 +878,10 @@ public final class ServerTables {
      */
     public static void devReload(ServerLevel level) {
         CompoundTag nbt = TableNbt.save(TableStore.get(level).all());
+        FORCED.forEach((key, active) -> {
+            ServerLevel owner = level.getServer().getLevel(key.dimension());
+            if (active && owner != null) force(owner, key.pos(), false);
+        });
         DRIVERS.clear();
         SEATED.clear();
         SEATED_PLAYERS.clear();
@@ -881,7 +908,7 @@ public final class ServerTables {
     }
 
     /**
-     * 开发自测用（V2）：在服务器世界里摆一张 5×5 牌桌。
+     * 开发自测用（V2）：在服务器世界里摆一张 4×4 牌桌。
      *
      * <p>专用服务器没有"客户端摆桌"这条路，而 V2 要验的是"坐下 → 被踢 → 重连"，
      * 所以脚本用 {@code .v2-table} 让服务端自己放一张。</p>
@@ -890,11 +917,11 @@ public final class ServerTables {
         if (TableStore.get(level).get(master) != null) {
             unregister(level, master);
         }
-        for (int dx = 0; dx < 5; dx++) {
-            for (int dz = 0; dz < 5; dz++) {
+        for (int dx = 0; dx < TableSize.STANDARD.side; dx++) {
+            for (int dz = 0; dz < TableSize.STANDARD.side; dz++) {
                 level.setBlockAndUpdate(master.offset(dx, 0, dz),
                         mahjong.mc.registry.ModBlocks.TABLE.get().defaultBlockState()
-                                .setValue(mahjong.mc.block.TableBlock.PART, dx + 5 * dz));
+                                .setValue(mahjong.mc.block.TableBlock.PART, TableSize.STANDARD.part(dx, dz)));
             }
         }
         register(level, master);
@@ -1100,7 +1127,17 @@ public final class ServerTables {
      * <p>平时这两样都是"版本变了才发"，而重连时版本可能早就停在原处（比如局间），
      * 所以必须在登录那一刻主动推一次，否则他要等到下一次状态变化才看得见牌。</p>
      */
+    @SubscribeEvent
+    public static void onDimensionChange(PlayerEvent.PlayerChangedDimensionEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        TableRef key = SEATED.get(player.getUUID());
+        if (key != null && key.dimension().equals(player.level().dimension())) {
+            pushView(player.serverLevel(), key.pos(), player);
+        }
+    }
+
     private static void pushView(ServerLevel level, BlockPos pos, ServerPlayer player) {
+        if (player.level() != level) return;
         if (level.getBlockEntity(pos) instanceof TableBlockEntity be) {
             player.connection.send(ClientboundBlockEntityDataPacket.create(be));
         }
@@ -1112,10 +1149,8 @@ public final class ServerTables {
         if (seat == null) {
             return;
         }
-        GameState game = table.game();
-        int[] kinds = SnapshotLink.handForDisplay(game.hand(seat), game.lastDrawnKind());
         ModNetwork.CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
-                new ClientboundHand(pos, seat.index(), kinds, SnapshotLink.melds(game.hand(seat), true)));
+                ClientboundHand.forSeat(pos, table, seat));
     }
 
     // ==================================================================
@@ -1138,14 +1173,13 @@ public final class ServerTables {
         }
         autoSeatAll(level);
         maybeAutoMock(level, now);
-        // 女仆 / 村民：把“注视出牌玩家”的窗口推进一 tick。
-        MobChat.tick(level, now);
         for (Map.Entry<BlockPos, Table> entry : TableStore.get(level).all().entrySet()) {
             TableRef key = ref(level, entry.getKey());
             Table table = entry.getValue();
             TableDriver d = driver(level, entry.getKey());
 
             // 1) 驱动层：掉线 / 开局 / 换局 / 超时 / 推进 / 提示
+            int beforeTick = table.version();
             d.tick(now);
             dispatch(level, key, d.drainEvents());
 
@@ -1154,7 +1188,7 @@ public final class ServerTables {
             // 也必须在实体 tick 之后（本事件就是 LevelTickEvent.END），导航才不会被 AI 覆盖。
             MobSeats.tick(level, key, table, d, now);
 
-            // 1.25) 真人出牌 → 女仆/村民头顶气泡 + 转头看人（不是聊天栏）。
+            // 1.25) 只在确认落座后消费牌局公开事件。
             MobChat.onTableTick(level, key, table, now);
 
             // 1.3) E1：Table 状态变了就标脏 —— SavedData 只在 dirty 时写盘。
@@ -1173,13 +1207,13 @@ public final class ServerTables {
             // 3) 区块：局中强制加载，局间释放（B1.2，Q21）
             boolean want = table.phase() == Table.Phase.RUNNING;
             Boolean had = FORCED.get(key);
-            if (had == null || had != want) {
+            if (Boolean.TRUE.equals(had) != want) {
                 force(level, key.pos(), want);
                 FORCED.put(key, want);
             }
 
             // 4) D0/D1：每 0.5 秒给坐在这张桌上的每个人推一份"自己的 UI 状态"
-            if (now % 10 == 0) {
+            if (now % 10 == 0 || storedVersion == null || storedVersion != tableVersion || beforeTick != tableVersion) {
                 pushSeatStates(level, key, d);
             }
         }
@@ -1214,9 +1248,10 @@ public final class ServerTables {
             if (seat == null || p.level() != level || p.isPassenger()) {
                 continue;                                  // 没座位 / 在别的维度 / 坐着载具：都不动他
             }
-            double[] a = TableGeom.seatAnchor(seat.index());
-            double ax = master.getX() + 2.5 + a[0];
-            double az = master.getZ() + 2.5 + a[1];
+            var size = TableBlock.sizeAt(level, master);
+            double[] a = size.seat(seat.index());
+            double ax = master.getX() + size.half + a[0];
+            double az = master.getZ() + size.half + a[1];
             double ay = master.getY();
             if (p.position().distanceToSqr(ax, ay, az) <= LOCK_SLOP * LOCK_SLOP) {
                 continue;
@@ -1259,7 +1294,8 @@ public final class ServerTables {
                 ? List.of() : SeatView.optionsFor(seat.index(), game);
         boolean canStart = player.hasPermissions(2)
                 && (table.phase() == Table.Phase.WAITING || table.phase() == Table.Phase.SETTLING);
-        return new ClientboundSeatState(key.pos(), table.handNumber(), seat.index(), table.phase(),
+        return new ClientboundSeatState(key.pos(), table.session, table.animSeq(),
+                game == null ? 0 : game.actions().size(), table.handNumber(), seat.index(), table.phase(),
                 presenting, game == null ? GameState.Phase.ENDED : game.phase(),
                 table.mode(), table.isScoreLocked(),
                 table.player(seat).wallet, waitSeat == null ? -1 : waitSeat.index(), waiting,
@@ -1460,7 +1496,7 @@ public final class ServerTables {
         }
         // 2) 全满了才发新钱包；连背包都塞不进去就掉在脚下
         int made = 0;
-        while (left > 0 && made < 64) {
+        while (left > 0) {
             ItemStack wallet = new ItemStack(ModItems.WALLET.get());
             left = WalletItem.fill(wallet, left);
             if (!player.getInventory().add(wallet)) {
@@ -1566,19 +1602,17 @@ public final class ServerTables {
         MahjongMod.LOG.info("[mahjong] 服务器停止：托管已记入待领表，运行时状态已清空");
     }
 
-    /**
-     * 对桌子占用的区块下 / 撤强制加载。
-     *
-     * <p>5×5 的桌子从角上放，最多跨 <b>2×2 = 4 个区块</b>（B1.2 的注意点）。</p>
-     */
+    // 临时区块票由主块坐标区分所有者。相邻桌、原版强加载和其他模组互不撤票。
+    private static final net.minecraft.server.level.TicketType<BlockPos> TABLE_TICKET =
+            net.minecraft.server.level.TicketType.create("mahjong:playing", BlockPos::compareTo);
+
     private static void force(ServerLevel level, BlockPos master, boolean forced) {
-        int x0 = master.getX() >> 4;
-        int z0 = master.getZ() >> 4;
-        int x1 = (master.getX() + 4) >> 4;
-        int z1 = (master.getZ() + 4) >> 4;
-        for (int cx = x0; cx <= x1; cx++) {
-            for (int cz = z0; cz <= z1; cz++) {
-                level.setChunkForced(cx, cz, forced);
+        var chunks = level.getChunkSource();
+        for (int x = master.getX() >> 4; x <= (master.getX() + 4) >> 4; x++) {
+            for (int z = master.getZ() >> 4; z <= (master.getZ() + 4) >> 4; z++) {
+                var chunk = new net.minecraft.world.level.ChunkPos(x, z);
+                if (forced) chunks.addRegionTicket(TABLE_TICKET, chunk, 2, master);
+                else chunks.removeRegionTicket(TABLE_TICKET, chunk, 2, master);
             }
         }
     }

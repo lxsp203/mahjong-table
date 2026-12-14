@@ -17,6 +17,7 @@ public final class ClientSeatStates {
     }
 
     public static void put(ClientboundSeatState state) {
+        if (!state.table.equals(last)) clear();
         ClientboundSeatState old = STATES.put(state.table, state);
         UPDATED.put(state.table, System.currentTimeMillis());
         last = state.table;
@@ -46,6 +47,7 @@ public final class ClientSeatStates {
     }
 
     public static void clear() {
+        version++;
         STATES.clear();
         UPDATED.clear();
         last = null;

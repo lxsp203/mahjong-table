@@ -21,6 +21,9 @@ import mahjong.game.Table;
 public final class ClientboundSeatState {
 
     public final BlockPos table;
+    public final long session;
+    public final long seq;
+    public final int action;
     public final int handNumber;
     public final int seat;
     public final Table.Phase tablePhase;
@@ -40,13 +43,16 @@ public final class ClientboundSeatState {
     public final int wall;
     public final List<GameState.Option> options;
 
-    public ClientboundSeatState(BlockPos table, int handNumber, int seat, Table.Phase tablePhase,
+    public ClientboundSeatState(BlockPos table, long session, long seq, int action, int handNumber, int seat, Table.Phase tablePhase,
                                 boolean presenting, GameState.Phase gamePhase, Table.Mode mode,
                                 boolean scoreLocked, int escrow, int waitingSeat,
                                 Table.Waiting waitingKind, int remainingTicks, boolean confirmed,
                                 boolean allConfirmed, boolean canStart, int wall,
                                 List<GameState.Option> options) {
         this.table = table;
+        this.session = session;
+        this.seq = seq;
+        this.action = action;
         this.handNumber = handNumber;
         this.seat = seat;
         this.tablePhase = tablePhase;
@@ -76,7 +82,7 @@ public final class ClientboundSeatState {
 
     /** 影响按钮布局/可用性的字段有没有变（倒计时不算）。 */
     public boolean controlsDiffer(ClientboundSeatState o) {
-        return o.handNumber != handNumber
+        return o.session != session || o.action != action || o.seq != seq || o.handNumber != handNumber
                 || o.seat != seat
                 || o.tablePhase != tablePhase
                 || o.presenting != presenting
@@ -91,6 +97,9 @@ public final class ClientboundSeatState {
 
     public static void encode(ClientboundSeatState m, FriendlyByteBuf buf) {
         buf.writeBlockPos(m.table);
+        buf.writeLong(m.session);
+        buf.writeVarLong(m.seq);
+        buf.writeVarInt(m.action);
         buf.writeVarInt(m.handNumber);
         buf.writeVarInt(m.seat);
         buf.writeVarInt(m.tablePhase.ordinal());
@@ -115,6 +124,9 @@ public final class ClientboundSeatState {
 
     public static ClientboundSeatState decode(FriendlyByteBuf buf) {
         BlockPos table = buf.readBlockPos();
+        long session = buf.readLong();
+        long seq = buf.readVarLong();
+        int action = buf.readVarInt();
         int handNumber = buf.readVarInt();
         int seat = buf.readVarInt();
         Table.Phase[] tablePhases = Table.Phase.values();
@@ -141,7 +153,7 @@ public final class ClientboundSeatState {
             GameState.ActionType type = types[Math.floorMod(buf.readVarInt(), types.length)];
             options.add(new GameState.Option(type, buf.readVarInt()));
         }
-        return new ClientboundSeatState(table, handNumber, seat, tablePhase, presenting, gamePhase,
+        return new ClientboundSeatState(table, session, seq, action, handNumber, seat, tablePhase, presenting, gamePhase,
                 mode, scoreLocked, escrow, waitingSeat, waitingKind, remaining, confirmed,
                 allConfirmed, canStart, wall, options);
     }

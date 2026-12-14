@@ -105,6 +105,9 @@ public final class TableDriver {
      * 钱的口子只有 {@link #drain} / {@link #refund} 两个，其余一行不认识 Minecraft。</p>
      */
     public interface Players {
+        /** 入座和排队转正都须在提取钱包之前核对全服座位。 */
+        default boolean available(UUID uuid) { return true; }
+
 
         /** 在线吗。<b>假座位算在线</b>（它们没有连接，但对牌局而言在场）。 */
         boolean online(UUID uuid);
@@ -267,7 +270,7 @@ public final class TableDriver {
         if (uuid == null) {
             return false;
         }
-        if (isSeated(uuid)) {
+        if (isSeated(uuid) || !players.available(uuid)) {
             message(uuid, NoticeKind.CHAT, "你已经在这张桌子上了");
             return false;
         }
@@ -356,6 +359,10 @@ public final class TableDriver {
                 + "；这一局结束后自动入座");
     }
 
+    public boolean cancelQueue(UUID uuid) {
+        return queue.remove(uuid);
+    }
+
     public int queuePosition(UUID uuid) {
         return queue.contains(uuid) ? position(uuid) : 0;
     }
@@ -423,6 +430,9 @@ public final class TableDriver {
         }
         try {
             table.act(seat, type, actual);
+            // 玩家动作也占用一个播放节拍，避免下一家 AI 在同 tick 连续出牌。
+            nextStepAt = now + cfg.stepTicks();
+            turn = null;
         } catch (IllegalStateException | IllegalArgumentException ex) {
             message(uuid, NoticeKind.CHAT, ex.getMessage() == null ? "这个动作现在不合法" : ex.getMessage());
             return false;
@@ -562,7 +572,7 @@ public final class TableDriver {
             table.leave(p.uuid);
             clearSeatState(s, p.uuid);
             out.add(new Event.Freed(p.uuid, amount,
-                    "掉线超过 " + cfg.seconds(cfg.offlineTicks()) + " 秒，判离桌"));
+                    "掉线超过 " + cfg.seconds((int) offlineGrace(p.uuid)) + " 秒，判离桌"));
         }
     }
 
@@ -719,6 +729,10 @@ public final class TableDriver {
         Iterator<UUID> it = queue.iterator();
         while (it.hasNext()) {
             UUID uuid = it.next();
+            if (isSeated(uuid) || !players.available(uuid)) {
+                it.remove();
+                continue;
+            }
             Seat free = freeSeat();
             if (free == null) {
                 it.remove();

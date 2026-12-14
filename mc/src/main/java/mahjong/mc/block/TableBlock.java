@@ -14,6 +14,8 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import mahjong.mc.net.TableStyleMessages;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
@@ -35,32 +37,26 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import mahjong.game.Table;
 import mahjong.mc.server.ServerTables;
 
-/**
- * 麻将桌：一个 <b>5 × 5 = 25 块</b>的多块结构。
- *
- * <p>为什么必须多块：桌面 5 格见方，而 Minecraft 会把一个方块的碰撞箱裁在它自己那一格里。
- * 二十五块拼成一个 5.0 × 0.89 × 5.0 的整桌，碰撞箱天然正确，不需要自定义形状
- * （高度见 {@link mahjong.mc.layout.TableParts#totalHeight()}）。</p>
- *
- * <p>{@link #PART} 是 <b>0..24</b>：{@code part = dx + 5 * dz}，
- * {@code dx / dz ∈ 0..4} 是相对主块的偏移。主块是 {@code part = 0}（最小 x / 最小 z 那个角）。</p>
- *
- * <p>桌子是正方形、四边对称，所以<b>不需要朝向属性</b>。</p>
- */
+import mahjong.mc.layout.TableSize;
+
+/** 新桌为 4×4。part 0..24 保留给旧桌，25..40 表示新桌，从西北主块向东、南展开。 */
 public class TableBlock extends BaseEntityBlock {
+    private static final TableSize NEW = TableSize.STANDARD;
+    public static final IntegerProperty PART = IntegerProperty.create("part", 0, NEW.first + NEW.side * NEW.side - 1);
+    private static final VoxelShape OLD_SHAPE = Block.box(0, 0, 0, 16, 14.24, 16);
 
-    /** 25 块里的第几块：{@code dx + 5 * dz}。 */
-    public static final IntegerProperty PART = IntegerProperty.create("part", 0, 24);
+    public static TableSize size(BlockState state) {
+        return TableSize.of(state.getValue(PART));
+    }
 
-    /** 桌子一边的块数（5×5）。{@code part} 的进位数就是它。 */
-    private static final int SIDE = 5;
-
-    /** 单块碰撞箱：1 × 1 见方、0.89 格高（台面 0.85 + 凸边 0.04）。 */
-    private static final VoxelShape SHAPE = Block.box(0.0, 0.0, 0.0, 16.0, 14.24, 16.0);
+    public static TableSize sizeAt(BlockGetter level, BlockPos master) {
+        BlockState state = level.getBlockState(master);
+        return state.hasProperty(PART) ? size(state) : NEW;
+    }
 
     public TableBlock(Properties properties) {
         super(properties);
-        registerDefaultState(stateDefinition.any().setValue(PART, 0));
+        registerDefaultState(stateDefinition.any().setValue(PART, NEW.first));
     }
 
     @Override
@@ -77,7 +73,7 @@ public class TableBlock extends BaseEntityBlock {
     /**
      * 牌桌对寻路是**整块障碍**。
      *
-     * <p>桌子的碰撞箱只有 0.89 格高、又是自定义方块，原版 {@code WalkNodeEvaluator}
+     * <p>牌桌有自定义碰撞箱，原版 {@code WalkNodeEvaluator}
      * 会把它当成可走的 OPEN 节点；女仆/村民寻路到桌子对面时会直接往桌面上走，
      * 然后卡在桌角。这里显式返回 {@link BlockPathTypes#BLOCKED}，pathfinder 才会绕桌走。</p>
      */
@@ -117,7 +113,7 @@ public class TableBlock extends BaseEntityBlock {
      * <p>不用 {@code BlockEntity.setRemoved()}：那个在<b>区块卸载</b>时也会调用，
      * 会把还在打的牌局误删。{@code onRemove} 只在方块被替换时触发。</p>
      *
-     * <p><b>任意一块被移除都拆整桌</b>（S4）：以前只有玩家拆会清掉其余 24 格，爆炸或
+     * <p><b>任意一块被移除都拆整桌</b>（S4）：以前只有玩家拆会清掉其余子块，爆炸或
      * {@code /setblock} 只毁掉被点名的这一块 —— 桌面上留下 24 个孤儿块（每个还带渲染器），
      * 世界里出现"半张桌子"。现在无论哪一块先没，都走同一条 {@link #teardown}；
      * 牌局中是例外（放回去）。</p>
@@ -133,7 +129,7 @@ public class TableBlock extends BaseEntityBlock {
             }
             BlockPos master = masterPos(pos, state);
             if (!TEARING_DOWN.contains(master)) {
-                teardown(level, master);
+                teardownExcept(level, master, null, size(state));
             }
         }
         super.onRemove(state, level, pos, newState, isMoving);
@@ -143,28 +139,20 @@ public class TableBlock extends BaseEntityBlock {
     private static final Set<BlockPos> TEARING_DOWN = new HashSet<>();
 
     /**
-     * 拆整桌：清掉世界里还剩下的块 + 注销桌子（钱由 {@code ServerTables.unregister} 退）。
-     *
-     * <p>由 {@link #onRemove} / {@link #playerWillDestroy} 共用。重入保护用的是
-     * {@link #TEARING_DOWN} —— 清块本身也会触发 {@code onRemove}，没有它就会递归。</p>
-     */
-    private void teardown(Level level, BlockPos master) {
-        teardownExcept(level, master, null);
-    }
-
-    /**
      * 拆整桌，但可以留一块不主动清（{@code keep}）。
      *
      * <p>玩家拆桌时要留<b>被点的那一块</b>给原版去毁 —— 战利品表要走正常的掉落路径，
      * 自己 {@code setBlock(AIR)} 掉的话桌子就不掉物品了。</p>
      */
-    private void teardownExcept(Level level, BlockPos master, @Nullable BlockPos keep) {
+    private void teardownExcept(Level level, BlockPos master, @Nullable BlockPos keep, TableSize size) {
         TEARING_DOWN.add(master);
         try {
-            for (int dx = 0; dx < SIDE; dx++) {
-                for (int dz = 0; dz < SIDE; dz++) {
+            for (int dx = 0; dx < size.side; dx++) {
+                for (int dz = 0; dz < size.side; dz++) {
                     BlockPos p = master.offset(dx, 0, dz);
-                    if (!p.equals(keep) && level.getBlockState(p).is(this)) {
+                    BlockState sibling = level.getBlockState(p);
+                    if (!p.equals(keep) && sibling.is(this) && size(sibling) == size
+                            && masterPos(p, sibling).equals(master)) {
                         level.setBlock(p, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
                     }
                 }
@@ -179,7 +167,7 @@ public class TableBlock extends BaseEntityBlock {
 
     @Override
     public VoxelShape getShape(BlockState state, BlockGetter level, BlockPos pos, CollisionContext context) {
-        return SHAPE;
+        return size(state) == NEW ? net.minecraft.world.phys.shapes.Shapes.block() : OLD_SHAPE;
     }
 
     /**
@@ -232,6 +220,11 @@ public class TableBlock extends BaseEntityBlock {
                 || !(level instanceof ServerLevel serverLevel)) {
             return InteractionResult.SUCCESS;
         }
+        if (hand == InteractionHand.MAIN_HAND && !player.isShiftKeyDown()
+                && player.getItemInHand(hand).is(Items.BRUSH) && TableStyleMessages.allowed(serverPlayer)) {
+            TableStyleMessages.open(serverPlayer, masterPos(pos, state));
+            return InteractionResult.SUCCESS;
+        }
         return ServerTables.interact(serverPlayer, serverLevel, masterPos(pos, state));
     }
 
@@ -239,20 +232,20 @@ public class TableBlock extends BaseEntityBlock {
     // 放置
     // ================================================================
 
-    /** 主块放在点击位置，其余 24 块朝 +X / +Z 铺开。25 格必须都能替换。 */
+    /** 主块放在点击位置，其余 15 块朝 +X / +Z 铺开。16 格必须都能替换。 */
     @Nullable
     @Override
     public BlockState getStateForPlacement(BlockPlaceContext context) {
         Level level = context.getLevel();
         BlockPos pos = context.getClickedPos();
-        for (int dx = 0; dx < SIDE; dx++) {
-            for (int dz = 0; dz < SIDE; dz++) {
+        for (int dx = 0; dx < NEW.side; dx++) {
+            for (int dz = 0; dz < NEW.side; dz++) {
                 if (!level.getBlockState(pos.offset(dx, 0, dz)).canBeReplaced(context)) {
                     return null;
                 }
             }
         }
-        return defaultBlockState().setValue(PART, 0);
+        return defaultBlockState().setValue(PART, NEW.first);
     }
 
     @Override
@@ -261,13 +254,13 @@ public class TableBlock extends BaseEntityBlock {
         if (level.isClientSide) {
             return;
         }
-        for (int dx = 0; dx < SIDE; dx++) {
-            for (int dz = 0; dz < SIDE; dz++) {
+        for (int dx = 0; dx < NEW.side; dx++) {
+            for (int dz = 0; dz < NEW.side; dz++) {
                 if (dx == 0 && dz == 0) {
                     continue;
                 }
                 level.setBlock(pos.offset(dx, 0, dz),
-                        defaultBlockState().setValue(PART, dx + SIDE * dz), Block.UPDATE_ALL);
+                        defaultBlockState().setValue(PART, NEW.part(dx, dz)), Block.UPDATE_ALL);
             }
         }
         // 新桌子先自己打一局给人看（开发用；服务器工作目录放 .demo 才开）。
@@ -295,7 +288,7 @@ public class TableBlock extends BaseEntityBlock {
             }
             // 留 pos 给原版去毁：它走正常掉落（只掉一个桌子），并且会再触发一次 onRemove
             // （那时全场已经清空，teardown 是幂等的）。
-            teardownExcept(level, masterPos(pos, state), pos);
+            teardownExcept(level, masterPos(pos, state), pos, size(state));
         }
         super.playerWillDestroy(level, pos, state, player);
     }
@@ -307,7 +300,8 @@ public class TableBlock extends BaseEntityBlock {
     /** 由任意一块反推主块位置。 */
     public static BlockPos masterPos(BlockPos pos, BlockState state) {
         int part = state.getValue(PART);
-        return pos.offset(-(part % SIDE), 0, -(part / SIDE));
+        TableSize size = size(state);
+        return pos.offset(-size.dx(part), 0, -size.dz(part));
     }
 
     @Nullable

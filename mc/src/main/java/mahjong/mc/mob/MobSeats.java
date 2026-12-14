@@ -1,5 +1,6 @@
 package mahjong.mc.mob;
 
+import mahjong.mc.block.TableBlock;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -172,12 +173,13 @@ public final class MobSeats {
      * 调用方不需要自己查 BOUND。</p>
      */
     public static Map<Seat, Mob> boundMobs(ServerLevel level, ServerTables.TableRef key) {
-        Map<Seat, Mob> out = new HashMap<>();
         Map<Seat, Binding> bySeat = BOUND.get(key);
         if (bySeat == null || bySeat.isEmpty()) {
-            return out;
+            return Map.of();
         }
+        Map<Seat, Mob> out = new java.util.EnumMap<>(Seat.class);
         for (Map.Entry<Seat, Binding> entry : bySeat.entrySet()) {
+            if (!entry.getValue().arrived) continue;
             Entity entity = level.getEntity(entry.getValue().uuid);
             if (entity instanceof Mob mob && !mob.isRemoved() && !mob.isDeadOrDying()) {
                 out.put(entry.getKey(), mob);
@@ -221,8 +223,9 @@ public final class MobSeats {
         // 先按"自己这一侧"配对，再退到最近空座；不是按 Seat 枚举顺序硬塞。
         // 牌桌已在 TableBlock 里声明为 BLOCKED，跨侧时 pathfinder 会绕桌走。
         Set<Seat> taken = new java.util.HashSet<>();
-        double cx = key.pos().getX() + 2.5;
-        double cz = key.pos().getZ() + 2.5;
+        double half = TableBlock.sizeAt(level, key.pos()).half;
+        double cx = key.pos().getX() + half;
+        double cz = key.pos().getZ() + half;
         for (LivingEntity candidate : candidates) {
             // 先补"自己这一侧"的空座；这一侧被真人占了（比如玩家坐在东家、女仆
             // 也都跟在他东边），再退到最近的空座。牌桌本身已声明为 BLOCKED 寻路，
@@ -237,7 +240,7 @@ public final class MobSeats {
                     if (taken.contains(seat)) {
                         continue;
                     }
-                    double[] anchor = anchor(key, seat);
+                    double[] anchor = anchor(level, key, seat);
                     double d = candidate.distanceToSqr(anchor[0], anchor[1], anchor[2]);
                     if (d < bestD) {
                         best = seat;
@@ -252,9 +255,10 @@ public final class MobSeats {
     }
 
     private static List<LivingEntity> findCandidates(ServerLevel level, ServerTables.TableRef key) {
-        double cx = key.pos().getX() + 2.5;
+        double half = TableBlock.sizeAt(level, key.pos()).half;
+        double cx = key.pos().getX() + half;
         double cy = key.pos().getY();
-        double cz = key.pos().getZ() + 2.5;
+        double cz = key.pos().getZ() + half;
         AABB box = new AABB(cx - RADIUS, cy - 8.0, cz - RADIUS,
                 cx + RADIUS, cy + 8.0, cz + RADIUS);
         List<LivingEntity> list = new ArrayList<>(level.getEntitiesOfClass(LivingEntity.class, box));
@@ -329,7 +333,7 @@ public final class MobSeats {
         mob.getNavigation().stop();
         mob.setDeltaMovement(0, 0, 0);
 
-        double[] anchor = anchor(key, seat);
+        double[] anchor = anchor(level, key, seat);
         Binding binding = new Binding(key, seat, mob.getUUID(), origNoAi, origInvulnerable,
                 anchor[0], anchor[1], anchor[2], now);
         BOUND.computeIfAbsent(key, k -> new HashMap<>()).put(seat, binding);
@@ -460,6 +464,7 @@ public final class MobSeats {
             tamable.setInSittingPose(false);
         }
         writeMarker(mob, binding, true);
+        MobChat.arrived(binding.table, mob.getUUID());
         MahjongMod.LOG.info("[mahjong] {} 已到 {} 桌 {} 座",
                 nameOf(mob), binding.table.pos().toShortString(), binding.seat);
     }
@@ -666,7 +671,7 @@ public final class MobSeats {
             if (BY_UUID.containsKey(living.getUUID())) {
                 continue;
             }
-            double[] anchor = anchor(key, pending.seat);
+            double[] anchor = anchor(level, key, pending.seat);
             Binding binding = new Binding(key, pending.seat, living.getUUID(),
                     pending.origNoAi, pending.origInvulnerable,
                     anchor[0], anchor[1], anchor[2], now);
@@ -727,23 +732,24 @@ public final class MobSeats {
 
     /**
      * 座位锚点（世界坐标，脚底高度）。和玩家坐下时 {@code lockSeats} 用的是同一套
-     * {@link TableGeom#seatAnchor(int)} / 桌心 {@code +2.5}。
+     * {@link TableGeom#seatAnchor(int)} / 桌子对应的中心偏移。
      */
-    private static double[] anchor(ServerTables.TableRef key, Seat seat) {
-        double[] a = TableGeom.seatAnchor(seat.index());
-        double cx = key.pos().getX() + 2.5;
-        double cz = key.pos().getZ() + 2.5;
+    private static double[] anchor(ServerLevel level, ServerTables.TableRef key, Seat seat) {
+        var size = TableBlock.sizeAt(level, key.pos());
+        double[] a = size.seat(seat.index());
+        double cx = key.pos().getX() + size.half;
+        double cz = key.pos().getZ() + size.half;
         return new double[]{cx + a[0], key.pos().getY(), cz + a[1]};
     }
 
     /**
      * 这个座位前有没有站人的地方：脚和头是空的、脚下有碰撞、不是水。
-     * 桌子本身在半径 2.5 以内，座位锚点在 3.473，所以正常情况下不会和桌子重叠。
      */
     private static boolean canStand(ServerLevel level, ServerTables.TableRef key, Seat seat) {
-        double[] a = TableGeom.seatAnchor(seat.index());
-        BlockPos foot = BlockPos.containing(key.pos().getX() + 2.5 + a[0],
-                key.pos().getY(), key.pos().getZ() + 2.5 + a[1]);
+        var size = TableBlock.sizeAt(level, key.pos());
+        double[] a = size.seat(seat.index());
+        BlockPos foot = BlockPos.containing(key.pos().getX() + size.half + a[0],
+                key.pos().getY(), key.pos().getZ() + size.half + a[1]);
         if (!level.getFluidState(foot).isEmpty() || !level.getFluidState(foot.above()).isEmpty()) {
             return false;
         }

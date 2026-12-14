@@ -15,10 +15,10 @@ import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
 
 /**
- * D1 的详细信息面板（M 键）—— <b>A3 之后换成了国风卡片</b>。
+ * D1 的详细信息面板（默认 O 键）—— <b>A3 之后换成了国风卡片</b>。
  *
  * <p>以前是"左上角一行行左对齐堆文字"，六个界面里最不像界面的一个。现在是一张
- * 居中卡片：标题 + 三行信息 + <b>手牌直接画成牌面</b> + 底部三颗按钮。</p>
+ * 居中卡片：标题 + 三行信息 + <b>手牌直接画成牌面</b> + 底部四颗按钮。</p>
  *
  * <p>手牌从文字改成牌面不只是好看：14 张写成"2万 2万 5万…"大约 50 个字符，
  * 在 854×480 下会顶到面板外面；画成 16×22 的牌面正好一行放下，而且和桌面上、
@@ -45,10 +45,10 @@ public final class TableScreen extends Screen {
         cardLeft = (this.width - CARD_W) / 2;
         cardTop = (this.height - CARD_H) / 2;
 
-        // 三颗大小一致的按钮排在卡片底部
+        // 理牌留出模式名称，其余三个入口等宽。
         int bw = 92;
         int gap = 4;
-        int x = cardLeft + (CARD_W - (bw * 3 + gap * 2)) / 2;
+        int x = cardLeft + 8;
         int y = cardTop + CARD_H - 26;
 
         // 理牌（D6）：不靠 R 键 —— Screen 打开时按键不会触发 KeyMapping
@@ -60,6 +60,7 @@ public final class TableScreen extends Screen {
         addRenderableWidget(sort);
 
         x += bw + gap;
+        bw = 60;
         addRenderableWidget(UiButton.of(x, y, bw, 18, Component.literal("平面图"), b -> {
             if (this.minecraft != null) {
                 this.minecraft.setScreen(new TableMapScreen(this.table));
@@ -72,6 +73,8 @@ public final class TableScreen extends Screen {
                 this.minecraft.setScreen(new TableSeatScreen(this.table));
             }
         }));
+        addRenderableWidget(UiButton.of(x+bw+gap, y, bw, 18, Component.literal("互动"),
+                b -> minecraft.setScreen(new GuestScreen(table))));
     }
 
     @Override
@@ -115,7 +118,7 @@ public final class TableScreen extends Screen {
             int th = UiKit.tileHeight(tw);
             int startX = cardLeft + (CARD_W - (tw * hand.kinds().length + gap * (hand.kinds().length - 1))) / 2;
             for (int i = 0; i < hand.kinds().length; i++) {
-                UiKit.tileIcon(g, startX + i * (tw + gap), y, tw, th, hand.kinds()[i]);
+                UiKit.tileIcon(g, table, startX + i * (tw + gap), y, tw, th, hand.kinds()[i]);
             }
         }
 

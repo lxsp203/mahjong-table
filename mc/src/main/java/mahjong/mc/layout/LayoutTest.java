@@ -39,6 +39,61 @@ public final class LayoutTest {
     }
 
     public static void main(String[] args) {
+        section("新旧桌尺寸与几何");
+        for (TableSize size : TableSize.values()) {
+            for (int x=0; x<size.side; x++) for (int z=0; z<size.side; z++) {
+                int id = size.part(x,z);
+                check(size + " 主块定位 " + id, TableSize.of(id)==size && size.dx(id)==x && size.dz(id)==z);
+            }
+            double min = Double.POSITIVE_INFINITY;
+            double max = Double.NEGATIVE_INFINITY;
+            boolean fits = true;
+            boolean visible = true;
+            for (var f : TableParts.faces(size)) {
+                if (f.kind == TableParts.Kind.SHADOW) continue;
+                for (int i=0; i<f.n; i++) {
+                    double y = size.lift + size.scale*f.y[i];
+                    double edge = Math.max(Math.abs(f.x[i]), Math.abs(f.z[i]));
+                    if (size == TableSize.STANDARD && edge > BAND_OUT && y > size.top) {
+                        double sight = size.top + (edge - BAND_OUT) * (TableGeom.EYE_Y-size.top)
+                                / (TableGeom.SEAT_R-BAND_OUT);
+                        visible &= y <= sight;
+                    }
+                    min = Math.min(min,y);
+                    max = Math.max(max,y);
+                    fits &= size.scale * Math.max(Math.abs(f.x[i]),Math.abs(f.z[i])) <= size.half + 1e-6;
+                }
+            }
+            if (size == TableSize.STANDARD) check("站姿视线越过内沿到达手牌底边", visible);
+            check(size + " 桌体不越过占地", fits);
+            checkNear(size + " 桌脚落地", min, 0, 1e-6);
+            checkNear(size + " 桌沿高度", max, size == TableSize.STANDARD ? 1 : .89, 1e-6);
+            checkNear(size + " 视角落在手牌带",
+                    Math.tan(Math.toRadians(size.seatedPitch())) * size.scale * TableGeom.eyeToHandHorizontal(),
+                    TableGeom.EYE_Y - size.top, 1e-6);
+            checkNear(size + " 桌布高度", size.lift + TableGeom.TABLE_TOP_Y * size.scale, size.top, 1e-6);
+            for (int seat = 0; seat < 4; seat++) {
+                double[] anchor = size.seat(seat);
+                double r = Math.hypot(anchor[0],anchor[1]);
+                check(size + " 座位不穿桌 " + seat, r > size.half + .3);
+                checkNear(size + " 手牌视角 " + seat, 2*Math.toDegrees(Math.atan(
+                        size.scale * TableGeom.HAND_SPAN / (2*(r-size.scale*TableGeom.bandCenter())))),
+                        TableGeom.handSpanDegrees(), 1e-5);
+            }
+        }
+
+        section("单桌外观");
+        check("跟随个人偏好", TableStyle.LOCAL.valid());
+        for (String wood : List.of("rosewood", "ebony", "walnut")) {
+            for (String tile : List.of("jade", "blue", "amber")) {
+                check(wood + " / " + tile, new TableStyle(wood, tile).valid());
+            }
+        }
+        check("未知桌面", !new TableStyle("unknown", "blue").valid());
+        check("未知牌背", !new TableStyle("ebony", "unknown").valid());
+        check("不接受半套本地设置", !new TableStyle("local", "jade").valid());
+        check("旧桌空值不作为指定材质", !new TableStyle("", "").valid());
+
         section("几何常量");
         geometry();
 
@@ -62,6 +117,8 @@ public final class LayoutTest {
 
         section("平放牌几何");
         flatGeometry();
+        section("双层牌、凹刻与庄位");
+        carvedTiles();
 
         section("极端局面");
         extremes();
@@ -708,6 +765,57 @@ public final class LayoutTest {
         checkNear(what + " z 深", b[5] - b[4], sz, 1e-4);
     }
 
+    private static void carvedTiles() {
+        for (int kind = 0; kind < TileAtlas.KINDS; kind++) {
+            int[] shell = TileAtlas.rect(TileAtlas.SHELL + kind);
+            check("色层、表层左右分区且槽壁轮廓重合 " + kind,
+                    shell[0] >= TileAtlas.SIZE / 2 && shell[2] <= TileAtlas.SIZE && shell[3] <= TileAtlas.SIZE
+                    && Arrays.equals(shell, TileAtlas.rect(TileAtlas.GROOVE_RIM + kind))
+                    && Arrays.equals(shell, TileAtlas.rect(TileAtlas.GROOVE_WALL + kind)));
+            PlacedTile t = new PlacedTile(kind, 0, 0, 0, TILE_W, TILE_H, TILE_T,
+                    PlacedTile.Face.SOUTH, PlacedTile.Zone.HAND, 0);
+            float[] depth = new float[TileAtlas.SLOT_COUNT];
+            int[] faces = new int[TileAtlas.SLOT_COUNT];
+            TileGeo.emit(t, 0, (slot, x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, nx,ny,nz) -> {
+                depth[slot] = z0;
+                faces[slot]++;
+            });
+            check("牌面有两层内壁且色槽深度正确 " + kind,
+                    faces[kind] == 1 && faces[TileAtlas.SHELL + kind] == 1
+                    && depth[kind] < depth[TileAtlas.GROOVE_WALL + kind]
+                    && depth[TileAtlas.GROOVE_WALL + kind] < depth[TileAtlas.GROOVE_RIM + kind]
+                    && depth[TileAtlas.GROOVE_RIM + kind] < depth[TileAtlas.SHELL + kind]
+                    && Math.abs(depth[TileAtlas.SHELL + kind] - depth[kind] - TileGeo.ENGRAVING) < 1e-6);
+            check("牌身两层贯穿四角 " + kind, faces[TileAtlas.BACK_EDGE] == 16
+                    && faces[TileAtlas.SIDE_SLOT] == 8 && faces[TileAtlas.FACE_EDGE] == 8);
+        }
+        for (var face : PlacedTile.Face.values()) {
+            boolean flat = !face.isHorizontal();
+            var hidden = new PlacedTile(face == PlacedTile.Face.DOWN ? 7 : -1, 0,0,0,
+                    TILE_W, flat ? TILE_T : TILE_H, flat ? TILE_H : TILE_T, face, PlacedTile.Zone.WALL, 3);
+            int[] leaks = {0};
+            TileGeo.emit(hidden, 0, (slot, x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3, nx,ny,nz) -> {
+                if (slot < TileAtlas.KINDS || slot >= TileAtlas.SHELL) leaks[0]++;
+            });
+            check("未公开的牌不显示字色和凹槽 " + face, leaks[0] == 0);
+        }
+        for (int seat = 0; seat < 4; seat++) {
+            PlacedTile marker = TileGeo.dealer(seat);
+            check("庄牌在本座位左侧、避开手牌 " + seat, marker.face() == Layout.outward(seat)
+                    && Math.min(Math.abs(marker.cx()), Math.abs(marker.cz())) - .082 > TableGeom.HAND_SPAN/2
+                    && Math.max(Math.abs(marker.cx()), Math.abs(marker.cz())) + .046 < BAND_OUT
+                    && Math.abs(marker.cy() - marker.sy()/2) < 1e-6);
+        }
+        boolean valid = true;
+        for (var f : TableParts.faces()) {
+            for (int i = 0; i < f.n; i++) {
+                valid &= f.u[i] >= 0 && f.u[i] <= 1 && f.v[i] >= 0 && f.v[i] <= 1
+                        && f.y[i] >= 0 && f.y[i] <= TableParts.totalHeight() + 1e-5;
+            }
+        }
+        check("桌体、牙板和横撑顶点在高度及图集范围内", valid);
+    }
+
     private static void include(float[] b, float x, float y, float z) {
         b[0] = Math.min(b[0], x);
         b[1] = Math.max(b[1], x);
@@ -736,6 +844,9 @@ public final class LayoutTest {
         int[] hand = {0, 0, 9, 9, 9, 18, 20, 22, 27, 27, 31, 33, 5};
         int drawn = hand[hand.length - 1];
 
+        check("碰后全手理牌", Arrays.equals(new int[]{1,2,3,4,5},
+                HandOrder.apply(new int[]{2,3,4,5,1}, HandOrder.Mode.SUIT, false)));
+        check("真实摸牌独立", HandOrder.apply(new int[]{2,3,4,5,1}, HandOrder.Mode.SUIT, true)[4] == 1);
         int[] suit = HandOrder.apply(hand, HandOrder.Mode.SUIT);
         check("按牌种：长度不变", suit.length == hand.length);
         check("按牌种：摸牌位还在最后", suit[suit.length - 1] == drawn);

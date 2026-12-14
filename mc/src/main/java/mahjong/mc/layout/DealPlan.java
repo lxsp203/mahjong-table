@@ -29,7 +29,7 @@ public final class DealPlan {
     public static final int PRESENT_TICKS = ROLL_TICKS + TOTAL_TICKS;
 
     /** 一张被发的牌：从 (sx, sy, sz) 飞到 (tx, ty, tz)，尺寸/朝向用手牌的。 */
-    public record Flight(int kind, PlacedTile.Face face,
+    public record Flight(int kind, PlacedTile.Face face, int wallDir,
                          double sx, double sy, double sz,
                          double tx, double ty, double tz) {
     }
@@ -120,7 +120,7 @@ public final class DealPlan {
             double along = (wK - (TableGeom.WALL_STACKS_PER_SIDE - 1) / 2.0) * TableGeom.TILE_W;
             double y = TableGeom.TILE_T / 2 + (1 - i % 2) * TableGeom.TILE_T;
 
-            out.add(new Flight(target.kind(), target.face(),
+            out.add(new Flight(target.kind(), target.face(), (wSeat + 2) & 3,
                     Layout.wx(wSeat, along, TableGeom.WALL_R), y,
                     Layout.wz(wSeat, along, TableGeom.WALL_R),
                     target.cx(), target.cy(), target.cz()));

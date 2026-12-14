@@ -16,7 +16,7 @@ import mahjong.mc.net.ClientboundSeatState;
 import mahjong.mc.net.ServerboundAction;
 
 /**
- * D3：座位面板（{@code J} 键，或 {@code M} 详情里的「座位」按钮）—— <b>A3 之后换成了国风卡片</b>。
+ * D3：座位面板（{@code J} 键，或 牌桌详情里的「座位」按钮）—— <b>A3 之后换成了国风卡片</b>。
  *
  * <p>补的是"入座 / 离桌"这两件事在界面上的入口：</p>
  * <ul>

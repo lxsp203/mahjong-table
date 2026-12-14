@@ -14,14 +14,14 @@ import mahjong.mc.layout.PlacedTile;
  * @param pending 和牌推倒里**还没到开始时刻**的那些牌：它们已经从静态层扣掉了（终点是平牌），
  *                但这一帧还得画成原来的立牌，等 {@link PushMotion#started} 之后交给推倒动画。
  */
-public record Frame(long ms, List<Motion> motions, List<PushMotion> pushes,
+public record Frame(long ms, List<Motion> motions, List<Motion> slides, List<PushMotion> pushes,
                     List<PlacedTile> pending, Set<PlacedTile> hidden) {
 
     public static Frame empty(long ms) {
-        return new Frame(ms, List.of(), List.of(), List.of(), Set.of());
+        return new Frame(ms, List.of(), List.of(), List.of(), List.of(), Set.of());
     }
 
     public boolean idle() {
-        return motions.isEmpty() && pushes.isEmpty() && pending.isEmpty();
+        return motions.isEmpty() && slides.isEmpty() && pushes.isEmpty() && pending.isEmpty();
     }
 }

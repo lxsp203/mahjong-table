@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -36,7 +37,7 @@ import mahjong.mc.MahjongMod;
 public final class ClientBubbles {
 
     /** 一条气泡活多久（毫秒）。 */
-    private static final long LIFE_MS = 3600;
+    private static final long LIFE_MS = 2400;
     private static final long FADE_IN_MS = 160;
     private static final long FADE_OUT_MS = 360;
     /** 最多同时保留几条（防止狂刷）。 */
@@ -46,7 +47,7 @@ public final class ClientBubbles {
     /** 一句话最多占多宽（GUI 像素）。 */
     private static final int MAX_TEXT_W = 190;
 
-    private record Bubble(int style, String text, long bornMs) {
+    private record Bubble(BlockPos table, int style, String text, long bornMs) {
 
         float alpha(long now) {
             long age = now - bornMs;
@@ -79,11 +80,12 @@ public final class ClientBubbles {
     }
 
     /** 由 {@code ClientboundMobBubble} 在主线程调用。 */
-    public static void push(int entityId, int style, String text) {
+    public static void push(BlockPos table, int entityId, int style, String text) {
         if (text == null || text.isEmpty()) {
             return;
         }
-        BUBBLES.put(entityId, new Bubble(style, text, nowMs()));
+        BUBBLES.values().removeIf(b -> b.table.equals(table));
+        BUBBLES.put(entityId, new Bubble(table, style, text, nowMs()));
         if (BUBBLES.size() > MAX_BUBBLES) {
             Iterator<Integer> it = BUBBLES.keySet().iterator();
             if (it.hasNext()) {
@@ -93,6 +95,8 @@ public final class ClientBubbles {
         }
     }
 
+    static void remove(int id) { BUBBLES.remove(id); }
+
     public static void clear() {
         BUBBLES.clear();
     }
@@ -100,7 +104,7 @@ public final class ClientBubbles {
     @SubscribeEvent
     public static void onRender(RenderGuiEvent.Post event) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.level == null || mc.options.hideGui || mc.screen != null) {
+        if (mc.player == null || mc.level == null || mc.options.hideGui || (mc.screen != null && !(mc.screen instanceof TableInputScreen))) {
             return;
         }
         if (BUBBLES.isEmpty()) {
@@ -136,14 +140,13 @@ public final class ClientBubbles {
             Bubble bubble = entry.getValue();
             float alpha = bubble.alpha(now);
             if (alpha <= 0f) {
-                dead.add(entry.getKey());
                 continue;
             }
 
             double ex = Mth.lerp(partial, entity.xOld, entity.getX());
             double ey = Mth.lerp(partial, entity.yOld, entity.getY());
             double ez = Mth.lerp(partial, entity.zOld, entity.getZ());
-            Vec3 head = new Vec3(ex, ey + entity.getBbHeight() + 0.52, ez);
+            Vec3 head = new Vec3(ex, ey + Math.max(entity.getBbHeight(), bubble.style == 0 ? 2.13 : 1.9) + 0.12, ez);
             Vec3 rel = head.subtract(camPos);
             double depth = rel.dot(look);
             if (depth < 0.35 || depth > MAX_DIST) {
@@ -151,7 +154,7 @@ public final class ClientBubbles {
             }
             double sx = sw / 2.0 - rel.dot(left) * focal / depth;
             double sy = sh / 2.0 - rel.dot(up) * focal / depth;
-            if (sx < -80 || sx > sw + 80 || sy < -40 || sy > sh + 40) {
+            if (sx < -80 || sx > sw + 80 || sy < -sh * .35 || sy > sh + 40) {
                 continue;
             }
 

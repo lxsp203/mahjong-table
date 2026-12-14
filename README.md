@@ -1,12 +1,12 @@
 <div align="center">
 
-<img src="mc/docs/ingame-2026-12-08.png" alt="麻将桌 · 游戏内实机" width="860">
+<img src="mc/docs/v080-table.png" alt="麻将桌 · 中式牌桌" width="860">
 
 # 麻将桌 · Mahjong Table
 
-**一张真的能打四人麻将的牌桌。136 张牌、一套真规则引擎、能吃能碰能杠能胡。**
+**一张真的能打四人麻将的牌桌。136 张牌、一套真规则引擎，能吃能碰能杠能胡。**
 
-Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
+Minecraft **1.20.1** · Forge **47.4.20+** · Java **17** · 当前版本 **0.9.3.1**
 
 [![Release](https://img.shields.io/github/v/release/lxsp203/mahjong-table?label=release)](https://github.com/lxsp203/mahjong-table/releases)
 [![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)](LICENSE)
@@ -27,7 +27,7 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 | **CurseForge** | [curseforge.com/minecraft/mc-mods/mahjong-table](https://www.curseforge.com/minecraft/mc-mods/mahjong-table) | 国际站 |
 | **MCMod** | [mcmod.cn](https://www.mcmod.cn/) 搜索「麻将桌」 | 中文百科词条 |
 
-> 只从以上渠道下载。jar 文件名 `mahjong-0.6.0.jar`，约 3.5 MB。
+> 只从以上渠道下载。jar 文件名 `mahjong-0.9.3.1.jar`，约 20 MB（含三套 2048² 桌面贴图与 11 个合成音效）。
 
 ## 安装
 
@@ -38,15 +38,14 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 | Java | **17** | 1.20.1 要求 |
 | 前置模组 | **无** | 可选：[车万女仆 Touhou Little Maid](https://www.curseforge.com/minecraft/mc-mods/touhou-little-maid) 1.5.0+ |
 
-把 `mahjong-0.6.0.jar` 放进 `.minecraft/mods/` 即可。**客户端和服务端都要装**（协议版本必须一致）。
-
-> 服务端同样放进 `mods/`；纯服务端也能跑，但玩家没有牌桌界面，所以实际上要两边都装。
+把 `mahjong-0.9.3.1.jar` 放进 `mods/`，**每个 mods 目录只留一份麻将模组**。
+**客户端和服务端都要装同一版本**（协议 12，版本不一致会被拒绝连接）。
 
 ## 怎么玩
 
 1. **买骰子**：找石匠（Mason）用 **2 个绿宝石**买「骰子」。
 2. **做牌桌**：**1 个骰子 + 4 块木板** → 「麻将桌」。
-3. **摆桌子**：找一块 **5×5 的平地**放下。局中拆不掉，也推不动。
+3. **摆桌子**：中式牌桌占地 **4×4**（旧版 5×5 牌桌仍然保留），需要平地。局中拆不掉。
 4. **入座**：右键牌桌坐下（潜行 + 右键打开座位面板）。
 5. **开局**：4 个座位坐满（或补人机）后自动筹备、掷骰、发牌。
 
@@ -54,10 +53,29 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 
 | 键 | 作用 |
 |---|---|
-| `M` | 打开牌桌界面（选牌 / 出牌 / 吃碰杠胡） |
-| `N` | 平面图（看四家牌河与牌墙剩余） |
-| `R` | 理牌（切换手牌排序） |
+| `O` | 打开牌桌界面（原来的 `M` 不再使用） |
+| `K` | 桌边互动（和女仆 / 村民说话） |
+| `N` | 平面图（四家牌河与牌墙剩余） |
+| `R` | 理牌（切换手牌顺序） |
 | `J` | 座位面板（入座 / 离桌） |
+
+> 键位都可以在「选项 → 控制」里自己改。
+
+### 第一人称点牌
+
+轮到你出牌时，把鼠标移到桌上自己面前的立牌，牌会抬起并显示牌名，**左键直接打出**；
+底部的选牌栏依然保留，两种操作随时可换。第三人称或界面挡住时请用底栏。
+不想用可以加客户端参数 `-Dmahjong.pick=off`。
+
+### 听牌提示
+
+轮到你且能听牌时，鼠标移到牌上就会显示「打出这张能胡哪些牌」；出牌后提示会保留并随公开牌更新。
+红色 `×0` 表示这种牌已经全部可见。只做预览，不会自动出牌。
+
+### 桌边互动
+
+入座后按 `K`，或在自己回合点右上角「互动」，可以和桌边的**村民**或**女仆**说话；
+装了车万女仆时，先把女仆的工作模式设为「打麻将」。互动时出牌计时照常走。
 
 ### 钱包与筹码
 
@@ -76,10 +94,23 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 /mahjong add              补杠
 /mahjong win              胡
 /mahjong confirm          确认下一局
-/mahjong start            开始（房主/管理员）
+/mahjong start            开始
 /mahjong leave            离桌
 /mahjong info             牌局信息
+/mahjong style            设置本桌外观（房主 / OP）
+/mahjongskin table <配色>  个人桌面：rosewood / ebony / walnut
+/mahjongskin tile <牌面>   个人牌面：jade / blue / amber
 ```
+
+## 牌桌外观
+
+三套桌面 × 三套牌面，可全局偏好，也可按单桌指定（房主或 OP 拿刷子右键桌块 / `/mahjong style`）：
+
+| 主题 | 桌面细节 |
+|---|---|
+| 松烟青 · 红木框、松绿绒面、如意云头 | `/mahjongskin table rosewood` |
+| 雨过天青 · 乌木框、蓝灰绒面、冰裂纹折枝梅 | `/mahjongskin table ebony` |
+| 绛云红 · 胡桃木框、枣红绒面、海水江崖 | `/mahjongskin table walnut` |
 
 ## 规则
 
@@ -89,30 +120,31 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 - 番种：**清一色 / 字一色 / 碰碰胡 / 地胡**（判定口径含副露与杠里的牌）
 - 杠款：明杠 / 补杠由放杠者付，暗杠三家付；计分模式下杠成立即计分
 - 流局：牌墙摸空即本局作废，托管筹码原路退回
-- 抢杠胡：**未启用**（规则表 12c 的决定）
+- 抢杠胡：**未启用**
 
-完整的 72 条规则、每条对应的实现与自检项：[`规则总表-v2.md`](规则总表-v2.md)、
-决策记录：[`规则确认记录.md`](规则确认记录.md)、逻辑层拆分：[`逻辑层说明.md`](逻辑层说明.md)。
+完整的 72 条规则：[`规则总表-v2.md`](规则总表-v2.md)；决策记录：[`规则确认记录.md`](规则确认记录.md)。
 
 ## 特色
 
-- **真 3D 牌桌**：5×5 格、168 个带倒角的面，紫檀台面 + 深胡桃底座，逐顶点 AO 与地面软阴影；
-  136 张牌全部是实体几何，17 墩牌墙、四面牌河、中央玉璧。
-- **动画**：摸牌 / 打牌 / 碰 / 杠 / 和牌推倒，全是服务端事件驱动；第一人称手臂只在选牌和出牌时出现。
-- **服务端权威**：牌局住在 `SavedData` 里，断线重连回原座位，牌局还在；协议带版本号，客户端服务端必须同版本。
+- **真规则**：72 条规则表 + 吃碰杠胡 + 番种 + 结算，不是小游戏化的简化版。
+- **中式牌桌**：4×4 占地、红木框 + 铜条 + 牙板 + 收分桌腿；三套 2048² 桌面贴图。
+- **第一人称沉浸**：弯腰手臂（连续肘部网格）、悬停抬牌、点桌出牌、摸牌/打牌/碰/杠/和牌推倒动画。
+- **听牌提示**：实时计算听口与未见张数，服务端判定，客户端只做展示。
+- **服务端权威**：牌局在 `SavedData`，断线重连回原座位；协议 12，两端必须同版本。
 - **人机**：AI 只吃 `AiView`（自己手牌 + 公开信息），结构上偷看不到别人的牌。
-- **女仆与村民**：装了车万女仆时，女仆会走到空座、有「打麻将」工作模式；每打一张牌，
-  桌边的女仆 / 村民有概率冒一句头顶气泡。
-- **离线自检**：规则、AI、多局、钱包、驱动、布局、接缝、动画共 **4302 项**，不启动游戏就能跑。
+- **声音**：7 类事件共 11 个原创合成音效（`-Dmahjong.sound=off` 可关）。
+- **桌边互动**：村民 / 女仆会回应你，女仆可设「打麻将」工作模式。
 
 ## 截图
 
 | | |
 |---|---|
-| ![实机](mc/docs/ingame-2026-12-08.png) | ![坐姿](mc/docs/table-render-seat.png) |
-| 实机：台面、牌墙、手牌 | 离线渲染：坐姿视角 |
-| ![手牌](mc/docs/ui-v0523-1080-hud.png) | ![女仆](mc/docs/bubble-maid-2026-12-06.png) |
-| HUD 手牌带与操作条 | 女仆头顶气泡 |
+| ![中式牌桌](mc/docs/v080-table.png) | ![第一人称](mc/docs/v081-release-middle.png) |
+| 中式牌桌：红木框、铜条、收分桌腿 | 第一人称：立牌、庄牌、手臂 |
+| ![点牌](mc/docs/v090-pick.png) | ![听牌](mc/docs/v091-preview.png) |
+| 桌面直接点牌出牌 | 听牌提示与未见张数 |
+| ![女仆](mc/docs/v093-wave.png) | ![牌面](mc/docs/v080-engraving.png) |
+| 桌边女仆互动 | 牌面凹刻近景 |
 
 更多截图在 [`mc/docs/`](mc/docs)。
 
@@ -121,20 +153,19 @@ Minecraft **1.20.1** · Forge **47.4.20+** · Java **17**
 ```bash
 cd mc
 ./gradlew build          # Windows: gradlew.bat build
-# 产物：mc/build/libs/mahjong-0.6.0.jar
+# 产物：mc/build/libs/mahjong-0.9.3.1.jar
 ```
 
-需要 **JDK 17**（Gradle 8.x 不支持 JDK 21/25 跑 ForgeGradle）。
-`mc/libs/touhoulittlemaid-1.5.3.jar` 是可选的编译期依赖：放了才会编译 `src/tlm/java`
-（女仆工作模式），不放也能构建，只是没有这个模式。
+需要 **JDK 17**。`mc/libs/touhoulittlemaid-1.5.3.jar` 是可选的编译期依赖：
+放了才会编译 `src/tlm/java`（女仆工作模式），不放也能构建。
 
 ### 离线自检
 
 ```bash
 cd mc
-test-logic.bat       # 规则内核 906 项
-test-driver.bat      # 驱动层 191 项
-test-link.bat        # 布局 223 + 接缝 3038 + 动画 135 项
+test-logic.bat       # 规则内核
+test-driver.bat      # 驱动层
+test-link.bat        # 布局 + 接缝 + 动画
 autotest-server.bat  # 专用服务端自动打三局（约 3 分钟）
 ```
 
@@ -147,46 +178,43 @@ mc/
 │   ├── ai/      人机决策（只吃 AiView）
 │   ├── game/    单局状态机 + 多局层 + 驱动层
 │   ├── test/    五套自检
-│   └── mc/      Minecraft 接入层（block/item/net/wire/link/layout/client）
+│   └── mc/      Minecraft 接入层（block/item/net/wire/link/layout/client/mob）
 ├── src/tlm/     车万女仆可选兼容
 ├── docs/        开发日志、实机截图、验收报告
-└── tools/       牌面 / 界面 / 离线渲染工具
+└── tools/       牌面 / 桌面 / 离线渲染 / 音效生成工具
 ```
 
 ## 已知限制
 
-- **界面目前是中文**。物品名、按键名、女仆任务名有中英双语，但牌桌界面、提示、结算面板
-  的中文是写死的；英文界面在做。
-- 暂时**没有音效**（P3 未做）。
+- **界面目前是中文**。物品名、按键名、女仆任务名有中英双语，但牌桌界面、提示、结算面板的中文是写死的；英文界面在做。
 - 只支持 **1.20.1 Forge**；Fabric / NeoForge 不在计划内。
+- 新桌（4×4）与旧桌（5×5）存档兼容，但旧桌不会自动缩小，需要散桌后拆掉重放。
 
 ## 反馈
 
 - Bug / 建议：走 [Issues](https://github.com/lxsp203/mahjong-table/issues)，请带上 `logs/latest.log`、
-  游戏版本、Forge 版本、是否装车万女仆。
+  游戏版本、Forge 版本、是否装车万女仆，以及**两端是否同版本**（协议 12）。
 - 规则争议：请引用 [`规则总表-v2.md`](规则总表-v2.md) 的条目号。
 
 ## 许可
 
 **保留所有权利（All Rights Reserved）**，详见 [`LICENSE`](LICENSE) 与 [`NOTICE`](NOTICE)。
-简单说：
 
 - ✅ 个人游玩、录视频、直播、写图文（注明作者即可）
 - ✅ 整合包直接附带**未修改**的官方 jar（注明出处）
 - ❌ 二次分发修改版、商业化、上传到未经授权的下载站
 
-需要额外授权请开 Issue 联系。
-
 ## English
 
-**Mahjong Table** is a Forge 1.20.1 mod that adds a playable, full-rules four-player mahjong
-table to Minecraft: 136 tiles, a real rules engine (chow / pong / kong / win / scoring / draw),
-four seats, bots, a diamond-based wallet, server-authoritative multiplayer with reconnect,
-and optional Touhou Little Maid integration (maids can sit down and play).
+**Mahjong Table** is a full-rules four-player mahjong mod for Minecraft **Forge 1.20.1**:
+136 tiles, a real rules engine (chow / pong / kong / win / scoring / draw), a Chinese-style 4×4
+table with three table themes and three tile sets, first-person tile picking, wait hints,
+11 original synthesized sound effects, bots, a diamond wallet, server-authoritative multiplayer
+with reconnect, and optional Touhou Little Maid integration.
 
-Put `mahjong-0.6.0.jar` into `mods/` (client **and** server). No dependencies.
-Craft: 1 die (2 emeralds from a mason) + 4 planks. Place on flat 5×5 ground, right-click to sit.
-Keys: `M` table, `N` map, `R` sort hand, `J` seat panel.
+Drop `mahjong-0.9.3.1.jar` into `mods/` on **both client and server** (protocol 12, same version).
+No dependencies. Craft: 1 die (2 emeralds from a mason) + 4 planks. Place on flat ground,
+right-click to sit. Keys: `O` table · `K` interact · `N` map · `R` sort hand · `J` seat panel.
 
 **Note:** the in-game screens are currently Chinese-only; item and keybind names are translated.
 

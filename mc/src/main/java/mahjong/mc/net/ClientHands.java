@@ -21,7 +21,7 @@ import mahjong.mc.layout.HandOrder;
 public final class ClientHands {
 
     /** 一份手牌视图。 */
-    public record View(int seat, int[] kinds, int[][] melds) {
+    public record View(long session, int hand, long seq, boolean drawn, int seat, int[] kinds, int[][] melds) {
     }
 
     private static final Map<BlockPos, View> HANDS = new HashMap<>();
@@ -36,10 +36,18 @@ public final class ClientHands {
     }
 
     public static void put(ClientboundHand msg) {
-        int[] ordered = HandOrder.apply(msg.kinds, mode);
-        View old = HANDS.put(msg.table, new View(msg.seat, ordered, msg.melds));
+        if (msg.seat < 0) {
+            clear();
+            ClientSeatStates.clear();
+            return;
+        }
+        View old = HANDS.get(msg.table);
+        if (old != null && old.session == msg.session && old.seq > msg.seq) return;
+        HANDS.clear(); // 一名玩家只能坐一桌
+        int[] ordered = HandOrder.apply(msg.kinds, mode, msg.hasDraw);
+        HANDS.put(msg.table, new View(msg.session, msg.handNumber, msg.seq, msg.hasDraw, msg.seat, ordered, msg.melds));
         // 只有真的换了牌才 +1：服务端每个动作都会发一次手牌包，不能每次都让界面重建
-        if (old == null || old.seat() != msg.seat
+        if (old == null || old.session != msg.session || old.hand != msg.handNumber || old.seat() != msg.seat
                 || !Arrays.equals(old.kinds(), ordered)
                 || !sameMelds(old.melds(), msg.melds)) {
             version++;
@@ -62,7 +70,8 @@ public final class ClientHands {
         HandOrder.Mode[] all = HandOrder.Mode.values();
         mode = all[(mode.ordinal() + 1) % all.length];
         HANDS.replaceAll((pos, view) ->
-                new View(view.seat(), HandOrder.apply(view.kinds(), mode), view.melds()));
+                new View(view.session, view.hand, view.seq, view.drawn, view.seat(),
+                        HandOrder.apply(view.kinds(), mode, view.drawn), view.melds()));
         version++;
         return mode;
     }
@@ -89,6 +98,7 @@ public final class ClientHands {
     }
 
     public static void clear() {
+        version++;
         HANDS.clear();
     }
 }

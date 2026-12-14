@@ -9,7 +9,7 @@ import mahjong.core.Tile;
  *
  * <p>服务端发的顺序已经是"按 kind 升序、**刚摸到的那张放最后**"
  * （{@code SnapshotLink.handForDisplay}），{@link Layout} 把最后一个格位单独隔开当摸牌位。
- * 所以这里只做**显示偏好**：同一手牌换一种排法，<b>最后一张永远不动</b> ——
+ * 所以这里只做**显示偏好**：同一手牌换一种排法，<b>仅有摸牌时保留最后一张</b> ——
  * 换了排法还能一眼看见刚摸的是什么。</p>
  *
  * <p>纯函数、零 MC 依赖，由 {@code test-link.bat} 的 {@code LayoutTest [理牌]} 守着。</p>
@@ -50,6 +50,10 @@ public final class HandOrder {
      * @param mode  显示顺序；{@code null} 当 {@link Mode#SUIT}
      */
     public static int[] apply(int[] kinds, Mode mode) {
+        return apply(kinds, mode, true);
+    }
+
+    public static int[] apply(int[] kinds, Mode mode, boolean hasDraw) {
         if (kinds == null || kinds.length == 0) {
             return new int[0];
         }
@@ -59,9 +63,9 @@ public final class HandOrder {
             return out;
         }
         Mode m = mode == null ? Mode.SUIT : mode;
-        int drawn = out[n - 1];
-        Integer[] head = new Integer[n - 1];
-        for (int i = 0; i < n - 1; i++) {
+        int sorted = hasDraw ? n - 1 : n;
+        Integer[] head = new Integer[sorted];
+        for (int i = 0; i < sorted; i++) {
             head[i] = out[i];
         }
         int[] counts = new int[Tile.KIND_COUNT];
@@ -85,10 +89,9 @@ public final class HandOrder {
             };
             case SUIT -> (a, b) -> Integer.compare(a, b);
         });
-        for (int i = 0; i < n - 1; i++) {
+        for (int i = 0; i < sorted; i++) {
             out[i] = head[i];
         }
-        out[n - 1] = drawn;
         return out;
     }
 }

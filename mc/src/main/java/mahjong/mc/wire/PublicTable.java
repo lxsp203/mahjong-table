@@ -142,14 +142,14 @@ public record PublicTable(
             seats[s.index()] = new TableSnapshot.SeatState(
                     g.hand(s).concealedTiles(),
                     SnapshotLink.melds(g.hand(s), false),   // 公开视角：别人的暗杠是 -1
-                    SnapshotLink.kinds(g.river(s)));
+                    SnapshotLink.kinds(g.river(s)), g.drawnFor(s) >= 0);
         }
         int winner = g.winner() == null ? -1 : g.winner().index();
         return new PublicTable(t.handNumber(), t.dealer(), g.phase(), g.wall().remaining(),
                 g.wall().tailDrawn(),
                 t.dieA(), t.dieB(), t.wallStartSeat(), t.wallStartStack(), seats,
                 winner, g.winTile(),
-                winner < 0 ? null : SnapshotLink.kinds(g.hand(g.winner())),
+                winner < 0 ? null : SnapshotLink.handForDisplay(g.hand(g.winner()), g.winTile()),
                 settlementOf(t, g),
                 t.animSeq(), encodeEvents(t.recentEvents(4)));
     }
@@ -166,7 +166,7 @@ public record PublicTable(
         for (mahjong.game.GameEvent e : events) {
             out[i++] = e.type.ordinal();
             out[i++] = e.seat == null ? -1 : e.seat.index();
-            out[i++] = e.kind;
+            out[i++] = SnapshotLink.publicKind(e);
             out[i++] = e.from == null ? -1 : e.from.index();
         }
         return out;
@@ -241,13 +241,14 @@ public record PublicTable(
             tag.put("settle", saveSettlement(settlement));
         }
         // C1：动画事件（ring 里最近几条）+ 最后一条的序号
-        tag.putInt("aseq", (int) animSeq);
+        tag.putLong("aseq", animSeq);
         tag.putIntArray("aev", animEvents == null ? new int[0] : animEvents);
 
         ListTag seatsTag = new ListTag();
         for (TableSnapshot.SeatState st : seats) {
             CompoundTag s = new CompoundTag();
             s.putInt("n", st.handCount());
+            s.putBoolean("draw", st.hasDraw());
             s.putIntArray("river", st.river());
             ListTag melds = new ListTag();
             for (int[] m : st.melds()) {
@@ -270,7 +271,7 @@ public record PublicTable(
             for (int j = 0; j < meldTag.size(); j++) {
                 melds.add(meldTag.getIntArray(j));
             }
-            seats[i] = new TableSnapshot.SeatState(s.getInt("n"), melds, s.getIntArray("river"));
+            seats[i] = new TableSnapshot.SeatState(s.getInt("n"), melds, s.getIntArray("river"), s.getBoolean("draw"));
         }
         int phase = tag.getInt("phase");
         GameState.Phase[] phases = GameState.Phase.values();
@@ -289,7 +290,7 @@ public record PublicTable(
                 tag.getInt("winTile") - 1,
                 tag.contains("winnerHand") ? tag.getIntArray("winnerHand") : null,
                 tag.contains("settle", Tag.TAG_COMPOUND) ? loadSettlement(tag.getCompound("settle")) : null,
-                tag.getInt("aseq"),
+                tag.getLong("aseq"),
                 tag.getIntArray("aev"));
     }
 

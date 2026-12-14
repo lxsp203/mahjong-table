@@ -20,9 +20,12 @@ import mahjong.mc.registry.ModMenus;
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class ClientSetup {
 
-    /** D1：打开牌桌界面的快捷键。 */
+    /** 独立的键名避免旧版 options.txt 中保存的默认 M 继续冲突。 */
     public static final KeyMapping OPEN_TABLE = new KeyMapping(
-            "key.mahjong.open_table", GLFW.GLFW_KEY_M, "key.categories.mahjong");
+            "key.mahjong.table_panel", GLFW.GLFW_KEY_O, "key.categories.mahjong");
+
+    public static final KeyMapping INTERACT = new KeyMapping(
+            "key.mahjong.interact", GLFW.GLFW_KEY_K, "key.categories.mahjong");
 
     /** D2：打开平面图（俯视图）的快捷键。 */
     public static final KeyMapping OPEN_MAP = new KeyMapping(
@@ -42,6 +45,7 @@ public final class ClientSetup {
     @SubscribeEvent
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
         event.register(OPEN_TABLE);
+        event.register(INTERACT);
         event.register(OPEN_MAP);
         event.register(SORT_HAND);
         event.register(SEAT_PANEL);
@@ -55,7 +59,15 @@ public final class ClientSetup {
     /** 钱包用原版的一行容器界面（9 格、只收钻石）。1.20.1 没有 RegisterMenuScreensEvent，走 client setup。 */
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
-        event.enqueueWork(() ->
-                MenuScreens.register(ModMenus.WALLET.get(), ContainerScreen::new));
+        event.enqueueWork(() -> {
+            MenuScreens.register(ModMenus.WALLET.get(), ContainerScreen::new);
+            if (net.minecraftforge.fml.ModList.get().isLoaded("touhou_little_maid")) {
+                try {
+                    Class.forName("mahjong.mc.mob.tlm.MaidGestures").getMethod("install").invoke(null);
+                } catch (ReflectiveOperationException | LinkageError e) {
+                    MahjongMod.LOG.warn("[mahjong] 当前女仆版本只使用通用桌边动作", e);
+                }
+            }
+        });
     }
 }

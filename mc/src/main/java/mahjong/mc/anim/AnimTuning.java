@@ -28,7 +28,9 @@ public final class AnimTuning {
     public static final int MAX_MS = 260;
 
     /** 摸牌：墙 → 手牌带。 */
-    public static final int DRAW_MS = 220;
+    public static final int SORT_MS = 145;
+    public static final int MELD_STAGGER_MS = 16;
+    public static final int DRAW_MS = 250;
     /** 杠后补牌：墙尾 → 手牌带。 */
     public static final int DRAW_KONG_MS = 240;
     /** 打牌：手牌带 → 牌河。 */
@@ -40,10 +42,10 @@ public final class AnimTuning {
 
     // ---- 弧线：飞行途中额外抬高多少格 ----
 
-    public static final double LIFT_DRAW = 0.06;
-    public static final double LIFT_DRAW_KONG = 0.08;
+    public static final double LIFT_DRAW = 0.135;
+    public static final double LIFT_DRAW_KONG = 0.155;
     public static final double LIFT_DISCARD = 0.12;
-    public static final double LIFT_MELD = 0.05;
+    public static final double LIFT_MELD = 0.105;
 
     // ---- 背压 ----
 
@@ -71,14 +73,8 @@ public final class AnimTuning {
     public static final double ARM_REACH = 0.75;
     /** 目标不能比这个更近（再近手臂就缩没了，夹到最小伸展）。 */
     public static final double ARM_MIN = 0.15;
-    /**
-     * 第一人称手臂的**横截面缩放**（只改粗细，不改"指尖到目标"的长度）。
-     *
-     * <p><b>1.0 = 原版比例</b>：模型是玩家皮肤自带的 3×12×3（slim）或 4×12×4（wide），
-     * 世界坐标 1:1 就是原版手臂的粗细。2026-12-03 用户实机后要求"按原版渲染"，
-     * 之前 0.52 是把横截面缩到一半（当时为了回避"手太大"），换成 slim 皮肤后显得太细。</p>
-     */
-    public static final double ARM_SCALE = 1.0;
+    /** 近景横截面缩放。皮肤模型仍按 slim 3×12×4、wide 4×12×4 取样。 */
+    public static final double ARM_SCALE = .79;
 
     /** 肩点离地高度（格）。桌面在 0.85，站姿肩高 1.42。 */
     public static final double SHOULDER_Y = 1.42;
@@ -129,7 +125,7 @@ public final class AnimTuning {
      *
      * <p>指数平滑：0.05 秒的时间常数约 95% 在 150 ms 内到位。悬停跳格时手不会瞬移。</p>
      */
-    public static final double ARM_FOLLOW_TAU = 0.05;
+    public static final double ARM_FOLLOW_TAU = 0.047;
     /**
      * 第一人称「靠近手的那一段」（格）。<b>当前未使用</b>（2026-12-03）：
      * 改成整臂从肩画到指尖以后不再截断 —— 截断会让整条 12 px 的 UV 压进 6 px，
@@ -160,6 +156,8 @@ public final class AnimTuning {
 
     /** 从悬停上方落到牌心（抓）用多久（毫秒）。 */
     public static final int THROW_GRAB_MS = 120;
+    public static final int GRAB_TIMEOUT_MS = 1400;
+    public static final int HAND_SWITCH_MS = 72;
     /** 抓住后向前送（朝桌心）用多久（毫秒）。 */
     public static final int THROW_PUSH_MS = 160;
     /** 松手后回到桌沿 REST 用多久（毫秒）。 */

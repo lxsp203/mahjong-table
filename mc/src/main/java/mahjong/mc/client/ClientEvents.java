@@ -14,12 +14,10 @@ import net.minecraftforge.fml.common.Mod;
 import mahjong.game.GameState;
 import mahjong.game.Table;
 import mahjong.mc.MahjongMod;
-import mahjong.mc.anim.AnimEvent;
 import mahjong.mc.anim.ArmRig;
 import mahjong.mc.anim.SoundCue;
 import mahjong.mc.block.TableBlock;
 import mahjong.mc.block.TableBlockEntity;
-import mahjong.mc.layout.TableGeom;
 import mahjong.mc.net.ClientHands;
 import mahjong.mc.net.ClientSeatStates;
 import mahjong.mc.net.ClientboundSeatState;
@@ -32,7 +30,7 @@ import mahjong.mc.wire.PublicTable;
  * 它们是 static 的 —— 不清的话，换个世界 / 换台服务器后，同一个坐标上会拿旧牌面画出来。</p>
  *
  * <p>D1：轮到你时自动弹 {@link TableInputScreen}（带光标，按钮在物品栏上方）；
- * Esc 取消后本轮不再自动弹，按 {@code M} 可手动重开。</p>
+ * Esc 取消后本轮不再自动弹，按牌桌快捷键 可手动重开。</p>
  */
 @Mod.EventBusSubscriber(modid = MahjongMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
 public final class ClientEvents {
@@ -55,6 +53,7 @@ public final class ClientEvents {
     private static int clicks;
     /** 已经自动弹过结算面板的局号（D4：每局只弹一次）。 */
     private static int settlementShown = -1;
+    private static long currentSession;
 
     // ---- D5：坐下后的视角 ----
 
@@ -109,6 +108,18 @@ public final class ClientEvents {
 
     @SubscribeEvent
     public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        resetWorld();
+    }
+
+    @SubscribeEvent
+    public static void onUnload(net.minecraftforge.event.level.LevelEvent.Unload event) {
+        if (event.getLevel().isClientSide()) resetWorld();
+    }
+
+    private static void resetWorld() {
+        currentSession = 0;
+        faceSeat = -1;
+        ArmRenderer.resetArm();
         TableBlockEntity.clearClientCache();
         ClientHands.clear();
         ClientSeatStates.clear();
@@ -122,6 +133,7 @@ public final class ClientEvents {
         // E：退世界/换服时把还没消失的 toast 和 banner 清掉，免得跟到下一个世界
         UiNotice.clear();
         ClientBubbles.clear();
+        TableGuests.clear();
     }
 
     /** 玩家 Esc 关掉输入层后，同一次"该你动"不再自动弹。 */
@@ -183,7 +195,7 @@ public final class ClientEvents {
         }
         int seat = state.seat;
         float targetYaw = ArmRig.seatYaw(seat);
-        float targetPitch = (float) TableGeom.lookDownDegrees();
+        float targetPitch = TableBlock.sizeAt(mc.level, table).seatedPitch();
         if (faceSeat != seat) {
             faceSeat = seat;
             faceSettled = false;
@@ -241,13 +253,7 @@ public final class ClientEvents {
         return (to - from + 540f) % 360f - 180f;
     }
 
-    /**
-     * C4：把公开视图里"新出现的事件"变成声音。
-     *
-     * <p>声音和动画共用 {@code animSeq}，但不等动画插值：收到视图就播，摸/打/碰/杠/和
-     * 才会和动作同步。第一包只建立基线（刚进世界 / 重连不放旧事件）；序号有缺口或一次
-     * 来太多条就跳过、不补播 —— 和 {@code Animator} 的背压口径一致。</p>
-     */
+    /** 开局立即播放骰声，飞牌和副露按动画的实际落点时间播放。 */
     private static void playTableSounds() {
         BlockPos table = ClientSeatStates.latest();
         if (table == null || !ClientSeatStates.fresh(table, 1500)) {
@@ -259,27 +265,17 @@ public final class ClientEvents {
         if (view == null) {
             return;
         }
-        long seq = view.animSeq();
-        if (!table.equals(lastSoundTable) || lastSoundSeq == Long.MIN_VALUE || seq < lastSoundSeq) {
-            lastSoundTable = table;
-            lastSoundSeq = seq;
-            return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || !(mc.level.getBlockEntity(table) instanceof TableBlockEntity be)) return;
+        if (be.rollProgress(0) < 1 && (!table.equals(lastSoundTable) || view.animSeq() != lastSoundSeq)) {
+            TableSounds.play(table, SoundCue.DICE);
         }
-        long fresh = seq - lastSoundSeq;
-        if (fresh <= 0) {
-            return;
+        lastSoundTable = table;
+        lastSoundSeq = view.animSeq();
+        be.tilesFor();
+        if (be.animation() != null) {
+            for (SoundCue cue : be.animation().impacts(TableBlockEntity.nowMs())) TableSounds.play(table, cue);
         }
-        int n = AnimEvent.count(view.animEvents());
-        if (fresh <= n && fresh <= 4) {
-            int from = n - (int) fresh;
-            for (int i = from; i < n; i++) {
-                AnimEvent e = AnimEvent.unpack(view.animEvents(), i);
-                if (e != null) {
-                    TableSounds.play(table, SoundCue.forEvent(e.type()));
-                }
-            }
-        }
-        lastSoundSeq = seq;
     }
 
     @SubscribeEvent
@@ -293,13 +289,13 @@ public final class ClientEvents {
         }
         // D5：坐下之后视线也锁在座位；不然轮到你时如果正在看别处，桌上的牌就不在画面里。
         lockSeatView(mc);
-        // C4：和动画共用一份事件序号，收到视图就把新事件变成声音。
+        // C4：和动画共用一份事件序号，按落点时间消费碰撞声。
         playTableSounds();
         if (java.nio.file.Files.exists(CLICK_FLAG)) {
             maybeAutoClick(mc);
         }
         // D6：理牌（R）。放在"有界面就 return"之前 —— 但 Screen 打开时 KeyMapping 本来就不触发，
-        // 所以这里实际只在正常游玩（HUD 可见）时生效；M 详情面板里另有一颗按钮。
+        // 所以这里实际只在正常游玩（HUD 可见）时生效；牌桌详情面板里另有一颗按钮。
         while (ClientSetup.SORT_HAND.consumeClick()) {
             var mode = ClientHands.cycleMode();
             mc.player.displayClientMessage(Component.literal("理牌：" + mode.label()), true);
@@ -308,7 +304,17 @@ public final class ClientEvents {
             return;
         }
 
-        // M：局末先看结算（D4）；轮到你操作就开输入层；否则开详情
+        while (ClientSetup.INTERACT.consumeClick()) {
+            BlockPos table = ClientSeatStates.latest();
+            if (table == null || !ClientSeatStates.fresh(table, 1500)) continue;
+            var state = ClientSeatStates.get(table);
+            if (state != null && state.seat >= 0 && !TableInputScreen.needsConfirm(state)) {
+                mc.setScreen(new GuestScreen(table, false));
+                return;
+            }
+        }
+
+        // 牌桌快捷键：局末先看结算（D4）；轮到你操作就开输入层；否则开详情
         while (ClientSetup.OPEN_TABLE.consumeClick()) {
             BlockPos table = ClientSeatStates.latest();
             if (table == null) {
@@ -352,6 +358,12 @@ public final class ClientEvents {
         BlockPos table = ClientSeatStates.latest();
         if (table == null || !ClientSeatStates.fresh(table, 1500)) {
             return;
+        }
+        long session = ClientSeatStates.get(table).session;
+        if (currentSession != session) {
+            currentSession = session;
+            settlementShown = settleAt = settleHand = -1;
+            lastAuto = "";
         }
         if (hasSettlement(table)) {
             // 局末已经能看到摊牌：输入层如果还开着（可能是最后一打出牌那一层），
@@ -400,6 +412,7 @@ public final class ClientEvents {
             return;
         }
         lastAuto = sig;
+        lastClickTick = mc.player.tickCount - 4;
         mc.setScreen(new TableInputScreen(table));
     }
 
@@ -425,7 +438,8 @@ public final class ClientEvents {
     }
 
     /** 这张桌子现在有没有"摊开的结算"（D4）。 */
-    private static boolean hasSettlement(BlockPos table) {        PublicTable view = TableBlockEntity.view(table);
+    private static boolean hasSettlement(BlockPos table) {
+        PublicTable view = TableBlockEntity.view(table);
         return view != null && view.settlement() != null
                 && view.phase() == GameState.Phase.ENDED;
     }

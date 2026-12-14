@@ -16,9 +16,7 @@ package mahjong.mc.anim;
  *   REST
  * </pre>
  *
- * <p><b>牌不归这里管</b>：点击时 {@code ServerboundAction} 发出去，服务端动作后
- * {@code Animator} 收到 {@code DISCARD} 事件，牌从手牌带飞到牌河。这里只负责手的三段姿势，
- * 所以"松手"和"牌起飞"之间允许有一步网络延迟；两者都从牌心出发，视觉上接得住。</p>
+ * <p>点击后先用 {@link #pose} 落手，服务端确认后切换到 {@link #follow} 采样实际飞牌。</p>
  *
  * <p>时间线是确定的、可断言的：{@link #pose} 在任意毫秒返回一个目标点，
  * {@code AnimTest [A11]} 验三段的端点、总时长和边界。</p>
@@ -80,6 +78,25 @@ public final class ArmThrow {
                     returnElapsed / (double) AnimTuning.THROW_RETURN_MS)));
         }
         return new Pose(Phase.DONE, rest);
+    }
+
+    /** 指尖与牌共用前段轨迹，送出后脱手，剩余行程由牌独立完成。 */
+    public static Pose follow(int seat, ArmRig.Point card, Motion flight, long now) {
+        long elapsed = now - flight.startMs();
+        if (elapsed < 0) return pose(seat, card, Math.max(0, elapsed + AnimTuning.THROW_GRAB_MS));
+        long held = heldMs(flight);
+        long sample = flight.startMs() + Math.min(held, elapsed);
+        ArmRig.Point tip = new ArmRig.Point(flight.x(sample),
+                mahjong.mc.layout.TableGeom.TABLE_TOP_Y + flight.y(sample), flight.z(sample));
+        if (elapsed <= held) return new Pose(Phase.PUSH, tip);
+        double t = (elapsed - held) / (double) AnimTuning.THROW_RETURN_MS;
+        ArmRig.Point rest = ArmRig.restTarget(seat);
+        return t >= 1 ? new Pose(Phase.DONE, rest) : new Pose(Phase.RETURN, lerp(tip, rest, ease(t)));
+    }
+
+    /** 确认后手随牌运动，过了加速段便松手。 */
+    static long heldMs(Motion flight) {
+        return Math.min(AnimTuning.THROW_PUSH_MS, Math.round(flight.durMs() * .46));
     }
 
     /** 前送的终点：从牌心朝桌心 {@link AnimTuning#THROW_PUSH_INWARD}，略微抬起。 */
